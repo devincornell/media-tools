@@ -1,0 +1,19 @@
+services:
+  mongodb:
+    image: mongodb/mongodb-atlas-local
+    container_name: atlas-local
+    hostname: mongodb
+    environment:
+      - MONGODB_INITDB_ROOT_USERNAME=admin
+      - MONGODB_INITDB_ROOT_PASSWORD=pwd
+    ports:
+      - "27017:27017"
+    volumes:
+      - db:/data/db
+      - configdb:/data/configdb
+      - mongot:/data/mongot
+
+volumes:
+  db:
+  configdb:
+  mongot:
