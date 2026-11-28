@@ -18,13 +18,17 @@ from mediatools.contracts.studio import (
     IoOptionsView,
     MediaListing,
     SavedGraphView,
+    StudioAIDescription,
+    StudioAIRequest,
+    StudioAIResult,
+    StudioAIStatus,
     StudioRunAccepted,
     StudioRunRequest,
 )
 from mediatools.jobs import JobStatus
 from mediatools.video.ffmpeg.filtergraph import FilterGraphDoc, FilterSpec
 
-from ..dependencies import StudioDep
+from ..dependencies import StudioAIDep, StudioDep
 from ..settings import TEMPLATES_DIR
 
 router = APIRouter(tags=["studio"])
@@ -72,6 +76,40 @@ async def compile_graph(request: CompileRequest, studio: StudioDep) -> CompileVi
 async def import_text(request: ImportRequest, studio: StudioDep) -> ImportResult:
     '''Turn an ffmpeg command line or filtergraph text into a graph.'''
     return await studio.import_text(request.text)
+
+
+@router.get(f"{api}/ai/status")
+async def ai_status(studio_ai: StudioAIDep) -> StudioAIStatus:
+    '''Whether the ffstudio Gemini assistant is configured.'''
+    return studio_ai.status()
+
+
+@router.post(
+    f"{api}/ai/assist",
+    responses={502: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+async def ai_assist(
+    request: StudioAIRequest,
+    studio_ai: StudioAIDep,
+) -> StudioAIResult:
+    '''Ask a question or request a validated edit to the current graph.'''
+    return await studio_ai.assist(request)
+
+
+@router.post(
+    f"{api}/ai/descriptions/{{graph_id}}",
+    responses={
+        404: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+async def ai_description(
+    graph_id: str,
+    studio_ai: StudioAIDep,
+) -> StudioAIDescription:
+    '''Generate a cached plain-language summary for one saved graph.'''
+    return await studio_ai.describe_saved(graph_id)
 
 
 @router.get(f"{api}/graphs")

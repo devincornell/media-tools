@@ -8,6 +8,8 @@ from .errors import (
     InvalidUploadError,
     MediaFileNotFoundError,
     PathOutsideRootError,
+    StudioAIError,
+    StudioAIUnavailableError,
     UploadConflictError,
     UploadError,
     UploadIncompleteError,
@@ -15,7 +17,12 @@ from .errors import (
     UploadStorageFullError,
 )
 from .favorites import FavoriteService, FavoriteStore, FolderFavoriteService
-from .gallery import DirectoryIndexReader, FavoriteReader, GalleryService, VideoIndexReader
+from .gallery import (
+    DirectoryIndexReader,
+    FavoriteReader,
+    GalleryService,
+    VideoIndexReader,
+)
 
 __all__ = [
     "BrowserService",
@@ -34,6 +41,8 @@ __all__ = [
     "InvalidUploadError",
     "MediaFileNotFoundError",
     "PathOutsideRootError",
+    "StudioAIError",
+    "StudioAIUnavailableError",
     "UploadConflictError",
     "UploadError",
     "UploadIncompleteError",

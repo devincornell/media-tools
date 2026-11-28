@@ -14,11 +14,17 @@ import pytest
 pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient
+from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from apps.api.dependencies import get_studio
+from apps.api.dependencies import get_studio, get_studio_ai
 from apps.api.main import create_app
+from apps.api.settings import ServerConfig, Settings
 from mediatools.application.media_jobs import STUDIO_RENDER, MediaJobService
 from mediatools.application.studio import EXAMPLES, StudioService
+from mediatools.application.studio.ai import StudioAIService
+from mediatools.contracts.studio import GraphSaveRequest, StudioAIRequest
 from mediatools.index_db import FilterGraphRecord, GraphNameTakenError, MediaJobRecord
 from mediatools.jobs import Job, JobStatus
 from mediatools.video.ffmpeg.filtergraph import (
@@ -231,6 +237,45 @@ def test_parameters_take_defaults_and_values(catalog: FilterCatalog):
 
     c = compile_graph(_param_doc(), catalog, values={"width": "320", "start": "5"})
     assert c.ok and c.filter_complex == "[0:v]scale=h=-2:w=320[scale1]" and c.inputs[0].args == [("ss", "5")]
+
+
+def test_parameters_can_interpolate_inside_filter_values(catalog: FilterCatalog):
+    doc = _doc(
+        _io(
+            FilterNode(id="v", filter="setpts", args=["PTS/{speed}"]),
+            FilterNode(id="a", filter="atempo", args=["{speed}"]),
+        ),
+        [
+            ("in", "v", "v", "0"),
+            ("v", "0", "out", "v"),
+            ("in", "a", "a", "0"),
+            ("a", "0", "out", "a"),
+        ],
+    ).model_copy(update={"params": [GraphParam(name="speed", default="2.0")]})
+
+    compiled = compile_graph(doc, catalog, values={"speed": "0.75"})
+    assert compiled.ok, compiled.issues
+    assert "setpts=PTS/0.75" in compiled.filter_complex
+    assert "atempo=0.75" in compiled.filter_complex
+
+
+def test_parameter_references_must_exist_but_ffmpeg_tokens_are_allowed(
+    catalog: FilterCatalog,
+):
+    missing = _doc(
+        _io(FilterNode(id="v", filter="setpts", args=["PTS/{missing}"])),
+        [("in", "v", "v", "0"), ("v", "0", "out", "v")],
+    )
+    compiled = compile_graph(missing, catalog)
+    assert not compiled.ok
+    assert any("'{missing}' has no matching" in issue.message for issue in compiled.errors)
+
+    drawtext = _doc(
+        _io(FilterNode(id="t", filter="drawtext", options={"text": "%{pts}"})),
+        [("in", "v", "t", "0"), ("t", "0", "out", "v")],
+    )
+    compiled = compile_graph(drawtext, catalog)
+    assert compiled.ok, compiled.issues
 
 
 @pytest.mark.parametrize("values, message", [
@@ -520,6 +565,255 @@ def test_run_with_parameters(client: TestClient, studio: StudioService):
     record = asyncio.run(studio.records.get(job_id))
     assert record.params["filter_complex"] == "[0:v]scale=h=-2:w=320[scale1]" and record.params["param_values"] == {"width": "320"}
     assert client.get(f"/api/studio/jobs/{job_id}/graph").json()["params"][0]["default"] == "320"
+
+
+SPEED_GRAPH = {
+    "nodes": [
+        {"kind": "input", "id": "in", "name": "in"},
+        {"kind": "filter", "id": "video_speed", "filter": "setpts", "options": {"expr": "0.5*PTS"}},
+        {"kind": "filter", "id": "audio_speed", "filter": "atempo", "options": {"tempo": "2"}},
+        {"kind": "output", "id": "out", "name": "out"},
+    ],
+    "edges": [
+        {"source": "in", "source_pad": "v", "target": "video_speed", "target_pad": "0"},
+        {"source": "video_speed", "source_pad": "0", "target": "out", "target_pad": "v"},
+        {"source": "in", "source_pad": "a", "target": "audio_speed", "target_pad": "0"},
+        {"source": "audio_speed", "source_pad": "0", "target": "out", "target_pad": "a"},
+    ],
+}
+
+
+def test_ai_assistant_replaces_graph_through_validated_tool(studio: StudioService):
+    request_number = 0
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal request_number
+        request_number += 1
+        if request_number == 1:
+            return ModelResponse(parts=[ToolCallPart(
+                tool_name="replace_filtergraph",
+                args={"graph": SPEED_GRAPH, "explanation": "Double the video and audio playback speed."},
+                tool_call_id="replace-speed",
+            )])
+        return ModelResponse(parts=[TextPart("Created a 2x-speed graph with matching audio tempo.")])
+
+    assistant = StudioAIService(studio, FunctionModel(respond), model_name="test")
+    result = asyncio.run(assistant.assist(StudioAIRequest(
+        prompt="Create a filtergraph that plays the video at 2x speed.",
+        name="Untitled graph",
+        graph=FilterGraphDoc.model_validate(SIMPLE),
+    )))
+
+    assert result.changed and result.graph is not None
+    assert [n.filter for n in result.graph.nodes if isinstance(n, FilterNode)] == ["setpts", "atempo"]
+    assert result.message == "Created a 2x-speed graph with matching audio tempo."
+
+
+def test_ai_normalizes_semantic_pad_names_and_parameter_references(
+    studio: StudioService,
+):
+    graph = {
+        "params": [
+            {
+                "name": "speed",
+                "description": "Playback speed.",
+                "default": "2.0",
+            }
+        ],
+        "nodes": [
+            {"kind": "input", "id": "in", "name": "in"},
+            {
+                "kind": "filter",
+                "id": "v_speed",
+                "filter": "setpts",
+                "args": ["PTS/speed"],
+            },
+            {
+                "kind": "filter",
+                "id": "a_speed",
+                "filter": "atempo",
+                "args": ["speed"],
+            },
+            {"kind": "output", "id": "out", "name": "out"},
+        ],
+        "edges": [
+            {
+                "source": "in",
+                "source_pad": "v",
+                "target": "v_speed",
+                "target_pad": "default",
+            },
+            {
+                "source": "v_speed",
+                "source_pad": "default",
+                "target": "out",
+                "target_pad": "v",
+            },
+            {
+                "source": "in",
+                "source_pad": "a",
+                "target": "a_speed",
+                "target_pad": "default",
+            },
+            {
+                "source": "a_speed",
+                "source_pad": "default",
+                "target": "out",
+                "target_pad": "a",
+            },
+        ],
+    }
+    request_number = 0
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal request_number
+        request_number += 1
+        if request_number == 1:
+            return ModelResponse(parts=[ToolCallPart(
+                tool_name="replace_filtergraph",
+                args={"graph": graph, "explanation": "Add one shared speed control."},
+                tool_call_id="replace-speed-control",
+            )])
+        return ModelResponse(parts=[TextPart("Added a shared speed parameter.")])
+
+    assistant = StudioAIService(studio, FunctionModel(respond), model_name="test")
+    result = asyncio.run(assistant.assist(StudioAIRequest(
+        prompt="Add a controllable playback speed factor.",
+        name="Speed",
+        graph=FilterGraphDoc.model_validate(SIMPLE),
+    )))
+
+    assert result.changed and not result.issues and result.graph is not None
+    assert all(edge.source_pad != "default" for edge in result.graph.edges)
+    assert all(edge.target_pad != "default" for edge in result.graph.edges)
+    filters = [node for node in result.graph.nodes if isinstance(node, FilterNode)]
+    assert filters[0].args == ["PTS/{speed}"] and filters[1].args == ["{speed}"]
+    compiled = asyncio.run(studio.compile(result.graph, {"speed": "1.25"}))
+    assert compiled.ok
+    assert "setpts=PTS/1.25" in compiled.filter_complex
+    assert "atempo=1.25" in compiled.filter_complex
+
+
+def test_ai_assistant_answers_without_changing_graph(studio: StudioService):
+    model = FunctionModel(lambda messages, info: ModelResponse(
+        parts=[TextPart("The graph makes the image half as wide.")]
+    ))
+    assistant = StudioAIService(studio, model, model_name="test")
+    result = asyncio.run(assistant.assist(StudioAIRequest(
+        prompt="What does this graph do?",
+        name="Half width",
+        graph=FilterGraphDoc.model_validate(SIMPLE),
+    )))
+
+    assert not result.changed and result.graph is None
+    assert "half as wide" in result.message
+
+
+def test_ai_assistant_can_explain_an_incomplete_graph(studio: StudioService):
+    model = FunctionModel(lambda messages, info: ModelResponse(
+        parts=[TextPart("This graph is unfinished, so it cannot run yet.")]
+    ))
+    assistant = StudioAIService(studio, model, model_name="test")
+    result = asyncio.run(assistant.assist(StudioAIRequest(
+        prompt="What is missing?",
+        name="Incomplete",
+        graph=FilterGraphDoc(nodes=[InputNode(id="in")], edges=[]),
+    )))
+
+    assert not result.changed and any(issue.level == "error" for issue in result.issues)
+
+
+def test_ai_assistant_allows_complex_tool_loops(studio: StudioService):
+    calls = 0
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if calls <= 10:
+            return ModelResponse(parts=[ToolCallPart(
+                tool_name="read_filtergraph",
+                args={},
+                tool_call_id=f"read-{calls}",
+            )])
+        return ModelResponse(parts=[TextPart(
+            "This graph passes video and audio straight to the output."
+        )])
+
+    assistant = StudioAIService(studio, FunctionModel(respond), model_name="test")
+    result = asyncio.run(assistant.assist(StudioAIRequest(
+        prompt="Explain the graph after checking it carefully.",
+        name="Straight through",
+        graph=FilterGraphDoc.model_validate(SIMPLE),
+    )))
+
+    assert not result.changed and calls == 11
+    assert "passes video and audio" in result.message
+
+
+def test_ai_usage_limit_has_actionable_message():
+    detail = StudioAIService._validation_detail(
+        UsageLimitExceeded("The request limit was reached.")
+    )
+
+    assert detail is not None
+    assert "Break it into smaller edits" in detail
+
+
+def test_ai_description_is_plain_text_and_cached_by_revision(studio: StudioService):
+    saved = asyncio.run(studio.create_graph(GraphSaveRequest(
+        name="Half width",
+        description="Technical author notes",
+        graph=FilterGraphDoc.model_validate(SIMPLE),
+    )))
+    calls = 0
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        return ModelResponse(parts=[TextPart(
+            "This makes a video narrower while keeping its proportions, like shrinking it to half width."
+        )])
+
+    assistant = StudioAIService(studio, FunctionModel(respond), model_name="test")
+    first = asyncio.run(assistant.describe_saved(saved.id))
+    second = asyncio.run(assistant.describe_saved(saved.id))
+
+    assert first == second and calls == 1
+    assert "shrinking" in first.description and "scale" not in first.description
+
+
+def test_ai_endpoints_report_unavailable_without_key(studio: StudioService):
+    app = create_app()
+    app.dependency_overrides[get_studio_ai] = lambda: StudioAIService(studio)
+    ai_client = TestClient(app)
+    assert ai_client.get("/api/studio/ai/status").json() == {"enabled": False, "model": None}
+    response = ai_client.post("/api/studio/ai/assist", json={
+        "prompt": "What does this do?",
+        "name": "Half",
+        "graph": SIMPLE,
+    })
+    assert response.status_code == 503 and "GEMINI_API_KEY" in response.json()["detail"]
+
+
+def test_gemini_key_settings_are_secret_and_blank_is_disabled(
+    studio_root: Path, tmp_path: Path
+):
+    thumbs = tmp_path / "thumbs"
+    thumbs.mkdir()
+    base = {
+        "site_root_path": studio_root,
+        "site_thumb_path": thumbs,
+        "site_mongodb_url": "mongodb://127.0.0.1:27017",
+        "site_database_name": "settings_test",
+    }
+
+    disabled = ServerConfig.from_settings(Settings(**base, gemini_api_key="  "))
+    assert disabled.gemini_api_key is None
+
+    enabled = ServerConfig.from_settings(Settings(**base, gemini_api_key="example-secret"))
+    assert enabled.gemini_api_key is not None
+    assert enabled.gemini_api_key.get_secret_value() == "example-secret"
+    assert "example-secret" not in repr(enabled.gemini_api_key)
 
 
 # ---------------------------------------------------------------------------

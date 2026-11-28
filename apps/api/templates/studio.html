@@ -93,6 +93,7 @@
                     <button type="button" role="tab" data-btab="ffmpeg" aria-selected="true"><i class="fas fa-terminal"></i> ffmpeg</button>
                     <button type="button" role="tab" data-btab="problems"><i class="fas fa-triangle-exclamation"></i> Problems <span id="problemCount" class="count"></span></button>
                     <button type="button" role="tab" data-btab="runs"><i class="fas fa-play"></i> Runs <span id="runCount" class="count"></span></button>
+                    <button type="button" role="tab" data-btab="ai" title="AI assistant"><i class="fas fa-wand-magic-sparkles"></i> AI</button>
                     <span class="tb-spacer"></span>
                     <button type="button" class="small btn-ghost btn-icon" id="btnBottomToggle" title="Collapse / expand" aria-label="Collapse panel"><i class="fas fa-chevron-down"></i></button>
                 </div>
@@ -120,6 +121,18 @@
                         <thead><tr><th>Graph</th><th>Input &rarr; output</th><th>Status</th><th>Progress</th><th>Started</th><th></th></tr></thead>
                         <tbody id="runRows"></tbody>
                     </table>
+                </div>
+                <div class="btab-panel" data-bpanel="ai" hidden>
+                    <form id="aiForm" class="ai-form">
+                        <label for="aiPrompt">Ask about or update the current graph</label>
+                        <textarea id="aiPrompt" rows="3" maxlength="8000"
+                            placeholder="What does this graph do?  Make a graph that plays video at 2x speed..."></textarea>
+                        <div class="ai-actions">
+                            <span id="aiStatus" class="hint">Checking AI availability…</span>
+                            <button type="submit" class="primary" id="aiSubmit" disabled><i class="fas fa-wand-magic-sparkles"></i> Ask AI</button>
+                        </div>
+                    </form>
+                    <div id="aiResponse" class="ai-response" aria-live="polite"></div>
                 </div>
             </div>
         </section>

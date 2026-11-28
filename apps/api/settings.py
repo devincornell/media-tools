@@ -4,6 +4,7 @@ import dataclasses
 import typing
 from pathlib import Path
 
+import pydantic
 import pydantic_settings
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -26,6 +27,17 @@ class Settings(pydantic_settings.BaseSettings):
     site_worker_concurrency: int = 4
     site_job_lease_seconds: float = 60.0
     site_flow_cache_path: Path = DEFAULT_FLOW_CACHE_PATH
+    gemini_api_key: typing.Annotated[
+        pydantic.SecretStr | None,
+        pydantic.Field(description="Gemini API key used by the optional ffstudio AI features."),
+    ] = None
+
+    @pydantic.field_validator("gemini_api_key", mode="before")
+    @classmethod
+    def _empty_gemini_key_is_unset(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 @dataclasses.dataclass(frozen=True)
@@ -40,6 +52,7 @@ class ServerConfig:
     worker_concurrency: int = 4
     job_lease_seconds: float = 60.0
     flow_cache_path: Path = DEFAULT_FLOW_CACHE_PATH
+    gemini_api_key: pydantic.SecretStr | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> typing.Self:
@@ -69,4 +82,5 @@ class ServerConfig:
             job_lease_seconds=settings.site_job_lease_seconds,
             # Created on first use, so it need not exist yet.
             flow_cache_path=settings.site_flow_cache_path.expanduser().resolve(),
+            gemini_api_key=settings.gemini_api_key,
         )

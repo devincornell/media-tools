@@ -10,6 +10,8 @@ from mediatools.application import (
     InvalidJobRequestError,
     MediaFileNotFoundError,
     PathOutsideRootError,
+    StudioAIError,
+    StudioAIUnavailableError,
     UploadError,
 )
 from mediatools.contracts import ErrorResponse
@@ -50,6 +52,10 @@ async def _unavailable(request: Request, exc: Exception) -> JSONResponse:
     return _error(503, str(exc))
 
 
+async def _bad_gateway(request: Request, exc: Exception) -> JSONResponse:
+    return _error(502, str(exc))
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DirectoryNotIndexedError, _not_found)
     app.add_exception_handler(MediaFileNotFoundError, _not_found)
@@ -61,3 +67,5 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(UnknownFilterError, _not_found)
     app.add_exception_handler(GraphConflictError, _conflict)
     app.add_exception_handler(FFmpegUnavailableError, _unavailable)
+    app.add_exception_handler(StudioAIUnavailableError, _unavailable)
+    app.add_exception_handler(StudioAIError, _bad_gateway)

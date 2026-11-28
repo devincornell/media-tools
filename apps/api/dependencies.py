@@ -13,6 +13,7 @@ from mediatools.application import (
 from mediatools.application.folder_picker import FolderPicker
 from mediatools.application.media_jobs import MediaJobService
 from mediatools.application.studio import StudioService
+from mediatools.application.studio.ai import StudioAIService
 from mediatools.application.uploads import UploadService
 from mediatools.contracts import JobConfigView
 from mediatools.jobs import JobManager
@@ -64,6 +65,10 @@ def get_studio(request: Request) -> StudioService:
     return request.app.state.studio
 
 
+def get_studio_ai(request: Request) -> StudioAIService:
+    return request.app.state.studio_ai
+
+
 GalleryDep = Annotated[GalleryService, Depends(get_gallery)]
 BrowserDep = Annotated[BrowserService, Depends(get_browser)]
 FavoritesDep = Annotated[FavoriteService, Depends(get_favorites)]
@@ -75,3 +80,4 @@ JobManagerDep = Annotated[JobManager, Depends(get_job_manager)]
 MediaJobsDep = Annotated[MediaJobService, Depends(get_media_jobs)]
 JobConfigDep = Annotated[JobConfigView, Depends(get_job_config)]
 StudioDep = Annotated[StudioService, Depends(get_studio)]
+StudioAIDep = Annotated[StudioAIService, Depends(get_studio_ai)]

@@ -34,6 +34,7 @@ from .syntax import format_filter
 
 MAX_DEPTH = 8
 _CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+_PARAMETER_REF = re.compile(r"(?<!%)\{([A-Za-z][A-Za-z0-9_-]*)\}")
 
 
 class Issue(pydantic.BaseModel):
@@ -182,6 +183,14 @@ class _Compiler:
             if key not in names:
                 self.issue("error", f"The graph has no parameter '{key}'.")
         used = {p for n in doc.nodes for p in n.params.values()}
+        for node in doc.nodes:
+            texts = (
+                [*node.args, *node.options.values()]
+                if isinstance(node, FilterNode)
+                else node.options.values()
+            )
+            for text in texts:
+                used.update(name for name in names if f"{{{name}}}" in text)
         for p in doc.params:
             if p.name not in used:
                 self.issue("warning", f"Parameter '{p.name}' isn't used by any option.")
@@ -249,8 +258,6 @@ class _Compiler:
 
     def _bind(self, node: _AnyNode, values: Mapping[str, str], where: str, context: str) -> _AnyNode:
         '''The node with its parameter-bound options replaced by the parameters' values.'''
-        if not node.params:
-            return node
         options = dict(node.options)
         for key, name in node.params.items():
             if name not in values:
@@ -259,7 +266,28 @@ class _Compiler:
             options.pop(key, None)
             if values[name] != "":
                 options[key] = values[name]
-        return node.model_copy(update={"options": options})
+        values_to_check = [*options.values()]
+        if isinstance(node, FilterNode):
+            values_to_check.extend(node.args)
+        for text in values_to_check:
+            for name in _PARAMETER_REF.findall(text):
+                if name not in values:
+                    self.issue(
+                        "error",
+                        f"{context}Parameter reference '{{{name}}}' has no matching graph parameter.",
+                        where,
+                    )
+        for name, value in values.items():
+            options = {
+                key: text.replace(f"{{{name}}}", value)
+                for key, text in options.items()
+            }
+        if not isinstance(node, FilterNode):
+            return node.model_copy(update={"options": options})
+        args = list(node.args)
+        for name, value in values.items():
+            args = [text.replace(f"{{{name}}}", value) for text in args]
+        return node.model_copy(update={"args": args, "options": options})
 
     def _expand_graph(self, node: GraphNode, fid: str, stack: tuple[str, ...], where: str, context: str) -> NodePads:
         ref = self.refs.get(node.graph_id)

@@ -92,6 +92,51 @@ class ImportResult(_Contract):
     issues: list[Issue]
 
 
+class StudioAIGraphView(_Contract):
+    """Editor state and validation details exposed to the ffstudio assistant."""
+
+    name: Annotated[str, Field(description="Current graph name.")]
+    description: Annotated[str, Field(description="Current human-authored graph description.")]
+    graph: Annotated[FilterGraphDoc, Field(description="Exact editable graph exposed to AI tools.")]
+    pads: Annotated[
+        dict[str, NodePads],
+        Field(description="Input/output pad definitions keyed by node ID; edge endpoints must use each pad's `key`."),
+    ]
+    valid: Annotated[bool, Field(description="Whether ffstudio can compile and run the graph.")]
+    filter_complex: Annotated[str, Field(description="Compiled ffmpeg filtergraph, or empty when invalid.")]
+    command: Annotated[str, Field(description="Example ffmpeg command with placeholder paths.")]
+    issues: Annotated[list[Issue], Field(description="Compiler errors, warnings, and informational messages.")]
+
+
+class StudioAIRequest(_Contract):
+    """Ask the assistant a question or request a graph edit."""
+
+    prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    description: Annotated[str, Field(max_length=4000)] = ""
+    graph: Annotated[FilterGraphDoc, Field(description="Current browser editor graph the assistant may inspect or replace.")]
+
+
+class StudioAIResult(_Contract):
+    """Assistant answer and the validated replacement graph, if it changed."""
+
+    message: Annotated[str, Field(description="Answer or explanation shown to the user.")]
+    changed: Annotated[bool, Field(description="True when the assistant replaced the editor graph.")]
+    graph: Annotated[FilterGraphDoc | None, Field(description="Validated replacement graph, or null when no edit was made.")]
+    issues: Annotated[list[Issue], Field(description="Validation messages for the resulting graph.")]
+
+
+class StudioAIStatus(_Contract):
+    enabled: Annotated[bool, Field(description="Whether the server has a Gemini API key and assistant support.")]
+    model: Annotated[str | None, Field(description="Configured Gemini model name, or null when disabled.")]
+
+
+class StudioAIDescription(_Contract):
+    graph_id: Annotated[str, Field(description="Saved graph described by the AI.")]
+    revision: Annotated[int, Field(description="Graph revision used for the description.")]
+    description: Annotated[str, Field(description="Plain-language description for a non-technical person.")]
+
+
 class ExampleView(_Contract):
     id: str
     title: str

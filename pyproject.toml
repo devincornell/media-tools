@@ -88,6 +88,7 @@ optional = [
 ]
 api = [
     "fastapi>=0.136.1",
+    "pydantic-ai>=2.67.0",
     "pydantic-settings>=2.14.0",
     "uvicorn[standard]>=0.46.0",
 ]

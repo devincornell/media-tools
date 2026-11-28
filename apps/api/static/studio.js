@@ -80,7 +80,7 @@ function quoteArgs(a) {
     return a.split("'").map(p => (p ? `'${p}'` : '')).join("\\'");
 }
 function formatFilter(node) {
-    const parts = node.args.map(a => escapeValue(a, true))
+    const parts = effectiveArgs(node).map(a => escapeValue(a, true))
         .concat(Object.entries(effectiveOptions(node)).map(([k, v]) => `${k}=${escapeValue(v)}`));
     const joined = quoteArgs(parts.join(':'));
     return joined ? `${node.filter}=${joined}` : node.filter;
@@ -101,6 +101,8 @@ const S = {
     io: { inputs: [], outputs: [] },
     library: [],
     libById: new Map(),
+    aiEnabled: false,
+    aiDescriptions: new Map(),
     examples: [],
     history: { undo: [], redo: [] },
     portOffsets: new Map(),
@@ -249,11 +251,25 @@ function effectiveOptions(node) {
         const v = paramOf(name)?.default ?? '';
         if (v !== '') out[key] = v;
     }
+    for (const p of S.doc.params) {
+        for (const key of Object.keys(out)) out[key] = out[key].replaceAll(`{${p.name}}`, p.default);
+    }
     return out;
 }
 
+function effectiveArgs(node) {
+    let args = [...(node.args || [])];
+    for (const p of S.doc.params) args = args.map(value => value.replaceAll(`{${p.name}}`, p.default));
+    return args;
+}
+
 const boundKey = (node, keys) => keys.find(k => k in (node.params || {})) ?? null;
-const paramUses = (name) => S.doc.nodes.flatMap(n => Object.entries(n.params || {}).filter(([, p]) => p === name).map(([key]) => ({ node: n, key })));
+const explicitParamUses = (name) => S.doc.nodes.flatMap(n => Object.entries(n.params || {}).filter(([, p]) => p === name).map(([key]) => ({ node: n, key })));
+const templateParamUses = (name) => S.doc.nodes.flatMap(n => [
+    ...(n.args || []).flatMap((value, index) => value.includes(`{${name}}`) ? [{ node: n, key: `argument ${index + 1}` }] : []),
+    ...Object.entries(n.options || {}).filter(([, value]) => value.includes(`{${name}}`)).map(([key]) => ({ node: n, key })),
+]);
+const paramUses = (name) => [...explicitParamUses(name), ...templateParamUses(name)];
 
 function uniqueParamName(base) {
     base = String(base).replace(/[^A-Za-z0-9_-]/g, '_').replace(/^[^A-Za-z]+/, '').slice(0, 28) || 'param';
@@ -293,16 +309,26 @@ function unbindParam(node, key) {
 function renameParam(oldName, newName) {
     mutate(() => {
         paramOf(oldName).name = newName;
-        for (const { node, key } of paramUses(oldName)) node.params[key] = newName;
+        for (const { node, key } of explicitParamUses(oldName)) node.params[key] = newName;
+        for (const n of S.doc.nodes) {
+            n.args = (n.args || []).map(value => value.replaceAll(`{${oldName}}`, `{${newName}}`));
+            n.options = Object.fromEntries(Object.entries(n.options || {}).map(([key, value]) =>
+                [key, value.replaceAll(`{${oldName}}`, `{${newName}}`)]));
+        }
     });
 }
 
 function removeParam(name) {
     mutate(() => {
         const v = paramOf(name)?.default ?? '';
-        for (const { node, key } of paramUses(name)) {
+        for (const { node, key } of explicitParamUses(name)) {
             delete node.params[key];
             if (v !== '') node.options[key] = v;
+        }
+        for (const n of S.doc.nodes) {
+            n.args = (n.args || []).map(value => value.replaceAll(`{${name}}`, v));
+            n.options = Object.fromEntries(Object.entries(n.options || {}).map(([key, value]) =>
+                [key, value.replaceAll(`{${name}}`, v)]));
         }
         S.doc.params = S.doc.params.filter(p => p.name !== name);
     });
@@ -1631,7 +1657,8 @@ function graphParamsSection() {
     });
     return section(['Parameters ', el('span', { class: 'hint' }, `${S.doc.params.length}`)],
         el('p', { class: 'hint' }, 'Values of the graph that can be changed when running it, or on its node when it is used inside another graph. ',
-            'To add one, click ', icon('fa-sliders'), ' next to an option of a node.'),
+            'To add one, click ', icon('fa-sliders'), ' next to an option of a node, or use ', el('code', {}, '{parameter}'),
+            ' inside an option or positional value to include a parameter as part of an expression.'),
         cards);
 }
 
@@ -1781,6 +1808,7 @@ async function loadLibrary() {
     renderLibrary();
     renderPalette();
     renderAll();
+    loadAiDescriptions();
 }
 
 function renderLibrary() {
@@ -1795,6 +1823,10 @@ function renderLibrary() {
     host.replaceChildren(...items.map(g => el('div', { class: `card${g.id === S.meta.id ? ' current' : ''}` },
         el('h4', {}, g.name),
         g.description ? el('p', {}, g.description) : null,
+        S.aiEnabled ? el('p', { class: 'hint ai-summary' },
+            icon('fa-wand-magic-sparkles'),
+            ' AI summary: ',
+            S.aiDescriptions.get(`${g.id}@${g.revision}`) || 'Generating…') : null,
         el('div', { class: 'meta' }, g.tags.map(t => el('span', { class: 'chip' }, t)), g.filters.slice(0, 6).map(f => el('span', { class: 'chip mono' }, f))),
         el('div', { class: 'meta' }, el('span', { class: 'hint' }, `in ${g.interface.inputs.map(p => p.name).join(', ') || '—'} · out ${g.interface.outputs.map(p => p.name).join(', ') || '—'} · ${new Date(g.updated_at).toLocaleDateString()}`)),
         g.params.length ? el('div', { class: 'meta' }, el('span', { class: 'hint' }, icon('fa-sliders'), ` ${g.params.map(p => p.name).join(', ')}`)) : null,
@@ -1803,6 +1835,27 @@ function renderLibrary() {
             el('button', { type: 'button', class: 'small', title: 'Use it as one node in the current graph', disabled: g.id === S.meta.id, onclick: () => addNode('graph', { graph_id: g.id }) }, icon('fa-plus'), ' Add as node'),
             el('button', { type: 'button', class: 'small btn-ghost btn-danger', title: 'Delete from library', onclick: () => deleteSaved(g) }, icon('fa-trash'))))));
     if (!items.length) host.append(el('p', { class: 'hint' }, 'No saved graphs match.'));
+}
+
+async function loadAiDescriptions() {
+    if (!S.aiEnabled) return;
+    const queue = S.library.filter(g => !S.aiDescriptions.has(`${g.id}@${g.revision}`));
+    if (!queue.length) return;
+    const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (queue.length) {
+            const graph = queue.shift();
+            const key = `${graph.id}@${graph.revision}`;
+            S.aiDescriptions.set(key, 'Generating…');
+            try {
+                const result = await api(`${API}/ai/descriptions/${encodeURIComponent(graph.id)}`, { method: 'POST' });
+                S.aiDescriptions.set(key, result.description);
+            } catch (e) {
+                S.aiDescriptions.set(key, 'Unavailable. Try again after the server restarts.');
+            }
+        }
+    });
+    await Promise.all(workers);
+    renderLibrary();
 }
 
 async function openSaved(id) {
@@ -2292,6 +2345,66 @@ $('btnGuide').addEventListener('click', () => $('guideDialog').showModal());
 $('btnRun').addEventListener('click', openRun);
 $('showLabels').addEventListener('change', (ev) => { S.showLabels = ev.target.checked; renderEdges(); });
 
+async function refreshAiStatus() {
+    try {
+        const status = await api(`${API}/ai/status`);
+        S.aiEnabled = status.enabled;
+        $('aiStatus').textContent = status.enabled
+            ? `Powered by ${status.model}`
+            : 'Set GEMINI_API_KEY and restart the server to enable the assistant.';
+        $('aiPrompt').disabled = !status.enabled;
+        $('aiSubmit').disabled = !status.enabled;
+    } catch (e) {
+        $('aiStatus').textContent = `AI assistant unavailable: ${e.message}`;
+        $('aiPrompt').disabled = true;
+        $('aiSubmit').disabled = true;
+    }
+}
+
+$('aiForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const prompt = $('aiPrompt').value.trim();
+    if (!prompt || !S.aiEnabled) return;
+    $('aiSubmit').disabled = true;
+    $('aiStatus').textContent = 'Working…';
+    $('aiResponse').className = 'ai-response';
+    $('aiResponse').textContent = '';
+    try {
+        const result = await api(`${API}/ai/assist`, {
+            method: 'POST',
+            body: {
+                prompt,
+                name: S.meta.name,
+                description: S.meta.description,
+                graph: S.doc,
+            },
+        });
+        if (result.changed && result.graph) {
+            const graph = clone(result.graph);
+            await ensureSpecs(graph.nodes.filter(n => n.kind === 'filter').map(n => n.filter));
+            mutate(() => { S.doc = normalizeDoc(graph); });
+            if (S.doc.nodes.some(n => !n.position)) {
+                autoLayout(false);
+                renderAll();
+            }
+            fitView();
+        }
+        $('aiResponse').textContent = result.message;
+        if (result.changed) toast('AI updated the graph. Use Undo to revert it.');
+        $('aiPrompt').value = '';
+    } catch (e) {
+        $('aiResponse').className = 'ai-response error';
+        $('aiResponse').textContent = e.message;
+    } finally {
+        $('aiSubmit').disabled = !S.aiEnabled;
+        $('aiStatus').textContent = S.aiEnabled ? 'Ready' : 'AI assistant unavailable.';
+    }
+});
+
+$('aiPrompt').addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') $('aiForm').requestSubmit();
+});
+
 document.addEventListener('keydown', (ev) => {
     const mod = ev.ctrlKey || ev.metaKey;
     if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); save(); return; }
@@ -2327,6 +2440,7 @@ async function init() {
     } catch (e) {
         toast(`Could not read the ffmpeg filter list: ${e.message}`, true);
     }
+    await refreshAiStatus();
     await loadLibrary();
     loadExamples();
     api('/api/job-config').then(cfg => {

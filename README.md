@@ -76,7 +76,7 @@ Notebooks that download sample videos read the archive URL from the `TEST_ZIP_FI
 
 ## Gallery server
 
-`apps/api/` is a FastAPI app that serves an indexed media directory (see `mediatools.index_db`). It is not part of the installed package. Configure it with `SITE_*` environment variables or a `.env` file in the repo root:
+`apps/api/` is a FastAPI app that serves an indexed media directory (see `mediatools.index_db`). It is not part of the installed package. Configure it with environment variables or a `.env` file in the repo root. See [`.env.example`](.env.example) for the complete, documented configuration inventory.
 
 | Variable | Required | Description |
 |---|---|---|
@@ -91,6 +91,7 @@ Notebooks that download sample videos read the archive URL from the `TEST_ZIP_FI
 | `SITE_WORKER_CONCURRENCY` | no | Jobs one worker runs at once (default 4). |
 | `SITE_JOB_LEASE_SECONDS` | no | How long a job stays claimed without a heartbeat before another worker may resume it (default 60). |
 | `SITE_FLOW_CACHE_PATH` | no | Where optical flow jobs cache computed flow (default `~/.cache/mediatools/optical_flow`, the same folder the `scripts/optical_flow_video.py` default uses, so cached flow is shared). Created on first use. Needs about 1 MB per frame at the default 360 rows. |
+| `GEMINI_API_KEY` | no | Gemini API key for the ffstudio AI assistant. When unset, graph editing and rendering still work, but AI prompts and generated library descriptions are unavailable. |
 
 Run locally from the repo root:
 
@@ -100,7 +101,7 @@ uv run --group api uvicorn apps.api.main:app --reload
 uv run --group api python -m apps.api --root-path /path/to/media -p 8000
 ```
 
-Run in Docker (reads `SITE_*` from `.env`; runs as UID/GID 1000 by default, set `UID`/`GID` to match the owner of your media):
+Run in Docker (reads the documented settings from `.env`; runs as UID/GID 1000 by default, set `UID`/`GID` to match the owner of your media):
 
 ```bash
 docker compose up -d --build
@@ -126,6 +127,14 @@ Tests: `uv run --group api pytest tests/test_api.py tests/test_fileops.py`.
 - **After uploading:** optionally queues a rescan (and thumbnail generation) of the destination.
 - Paths are validated on the server (no absolute paths, `..`, or control characters) and can only land inside the gallery root. API: `POST /api/uploads/check` and `PUT /api/uploads/file?dest=…&path=…`.
 - Like everything else, uploads are unauthenticated: anyone who can reach the server can write files into the gallery.
+
+### ffstudio
+
+The `/studio` node editor builds, imports, compiles, saves, and runs ffmpeg filtergraphs. When `GEMINI_API_KEY` is configured, the **AI assistant** tab can explain the loaded workflow, update it from a prompt, or replace it with a newly generated graph. The server exposes the exact validated graph, filter catalog, and compiler as AI tools, and only accepts graph replacements that pass the normal ffstudio compiler. AI changes stay in the unsaved editor and can be reversed with Undo.
+
+Graph parameters may replace a whole option value or appear inside an expression as `{parameter_name}`. This lets one shared value, such as playback speed, drive several filters that transform that value differently. The library also generates a plain-language summary for each saved graph, aimed at people who do not know ffmpeg. Summaries are cached in memory by graph revision; changing and saving the graph produces a fresh summary. The API key remains server-side and is never returned to the browser.
+
+ffstudio AI endpoints are unauthenticated like the rest of the gallery server. Keep the server on a trusted network because AI requests use the configured Gemini quota.
 
 ### Jobs
 

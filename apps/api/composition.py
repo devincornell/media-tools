@@ -17,6 +17,7 @@ from mediatools.application.media_jobs import (
     build_handlers,
 )
 from mediatools.application.studio import StudioService, build_studio_handlers
+from mediatools.application.studio.ai import StudioAIService
 from mediatools.application.uploads import UploadService
 from mediatools.index_db import (
     FavoriteCollection,
@@ -41,6 +42,7 @@ class Services:
     job_manager: JobManager
     media_jobs: MediaJobService
     studio: StudioService
+    studio_ai: StudioAIService
     worker: JobWorker
 
 
@@ -74,6 +76,15 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         jobs=manager,
         records=records,
     )
+    studio = StudioService(
+        root_path=config.root_path,
+        source_roots=config.copy_source_roots,
+        catalog=FilterCatalog(),
+        store=graphs,
+        jobs=manager,
+        records=records,
+        media_jobs=media_jobs,
+    )
     return Services(
         gallery=GalleryService(
             root_path=config.root_path,
@@ -91,15 +102,8 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         uploads=UploadService(root_path=config.root_path),
         job_manager=manager,
         media_jobs=media_jobs,
-        studio=StudioService(
-            root_path=config.root_path,
-            source_roots=config.copy_source_roots,
-            catalog=FilterCatalog(),
-            store=graphs,
-            jobs=manager,
-            records=records,
-            media_jobs=media_jobs,
-        ),
+        studio=studio,
+        studio_ai=StudioAIService.from_gemini(studio, config.gemini_api_key),
         worker=JobWorker(
             repo,
             {**build_handlers(deps), **build_studio_handlers(deps)},

@@ -26,6 +26,14 @@ class GraphConflictError(GalleryError):
     '''A save or delete clashes with another graph (name taken, changed meanwhile, still in use).'''
 
 
+class StudioAIUnavailableError(GalleryError):
+    '''The ffstudio assistant is disabled because no Gemini API key is configured.'''
+
+
+class StudioAIError(GalleryError):
+    '''A Gemini request failed or could not produce a valid filtergraph.'''
+
+
 class UploadError(GalleryError):
     '''Base class for upload failures; `status_code` is the HTTP status the API reports.'''
 

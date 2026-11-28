@@ -44,7 +44,7 @@ body.studio { height: 100vh; overflow: hidden; display: flex; flex-direction: co
 .sidebar, .inspector { min-height: 0; overflow: hidden; background: var(--surface); display: flex; flex-direction: column; }
 .sidebar { border-right: 1px solid var(--border); }
 .inspector { border-left: 1px solid var(--border); overflow-y: auto; padding: var(--s-4); }
-.center { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.center { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 @media (max-width: 1100px) { .studio-main { grid-template-columns: 240px 1fr 300px; } }
 
 .tabs { display: flex; align-items: center; gap: 2px; padding: var(--s-2) var(--s-2) 0; border-bottom: 1px solid var(--border); flex: none; }
@@ -165,9 +165,16 @@ span.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%;
 /* ------------------------------------------------------------- bottom panel */
 
 .bottom { flex: none; height: 230px; display: flex; flex-direction: column; background: var(--surface); border-top: 1px solid var(--border); }
+.bottom > .tabs { overflow-x: auto; overflow-y: hidden; }
+.bottom > .tabs > * { flex: none; }
 .bottom.collapsed { height: 41px; }
 .bottom.collapsed .btab-panel { display: none; }
 .btab-panel { flex: 1; min-height: 0; overflow: auto; padding: var(--s-2) var(--s-4) var(--s-3); }
+.ai-form { display: grid; gap: var(--s-2); }
+.ai-form textarea { width: 100%; resize: vertical; min-height: 4.5rem; }
+.ai-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.ai-response { margin-top: var(--s-2); white-space: pre-wrap; font-size: 13px; line-height: 1.5; }
+.ai-response.error { color: var(--danger); }
 .code-head { display: flex; align-items: center; justify-content: space-between; margin-top: var(--s-1); font-size: 12px; }
 pre.code { margin: 2px 0 var(--s-2); padding: var(--s-2) var(--s-3); font: 12px/1.6 var(--mono); white-space: pre-wrap; word-break: break-all; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-md); min-height: 2.2em; }
 .problems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
