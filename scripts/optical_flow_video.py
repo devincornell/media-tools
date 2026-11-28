@@ -7,13 +7,14 @@ giving it a filename:
   --overlay-output FILE    the source frame with the flow drawn on top: a color-wheel
                            layer (hue = direction, brightness = speed) blended in, plus a
                            sparse grid of motion arrows.
-  --particles-output FILE  particles on a black background that drift with the flow. A
+  --particles-output FILE  particles that drift with the flow (on black by default). A
                            particle's velocity is the flow at its exact sub-pixel position
                            (bilinear interpolation). Each frame's flow is integrated in
                            --particle-substeps smaller steps, re-sampling the velocity each
                            time so paths curve with the field. Particles that leave the
                            frame or reach --particle-lifetime frames respawn at random.
                            Trails come from fading the previous frame by --particle-fade.
+                           Source audio is kept unless --no-particle-audio is used.
 
 Computed flow is cached on disk, one file per frame pair, keyed by the video (path, size,
 modification time), the algorithm and its parameters, `--step`, and `--cache-height`. Any
@@ -86,6 +87,10 @@ def main() -> None:
     particles.add_argument("--particle-white", action="store_true", help="draw particles white, not colored by direction")
     particles.add_argument("--particle-height", type=int, default=720,
                            help="particle video height, keeping aspect (0 = source size)")  # fmt: skip
+    particles.add_argument("--particle-overlay", action="store_true",
+                           help="draw particles over the source video instead of black")
+    particles.add_argument("--no-particle-audio", action="store_false", dest="particle_keep_audio",
+                           help="omit the source audio from the particle video")
     args = parser.parse_args()
 
     if not 0.0 <= args.alpha <= 1.0:
@@ -142,6 +147,8 @@ def main() -> None:
             seed=args.particle_seed,
             white=args.particle_white,
             height=args.particle_height,
+            keep_audio=args.particle_keep_audio,
+            overlay_source=args.particle_overlay,
         )
     if overlay_options is None and particle_options is None:
         print("no outputs requested; pass --overlay-output and/or --particles-output to render")

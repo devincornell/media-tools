@@ -2,7 +2,8 @@
 
 OpenCV's pip build can only write MPEG-4 Part 2 ("mp4v"), which browsers, QuickTime and
 most built-in players reject. This pipes raw frames into ffmpeg/libx264 instead, producing
-yuv420p H.264 with the index at the front of the file (faststart).
+yuv420p H.264 with the index at the front of the file (faststart). When an
+`audio_source` is provided, its audio streams are copied into the result.
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ class H264Writer:
         crf: int = 20,
         preset: str = "fast",
         max_width: int = DEFAULT_MAX_WIDTH,
+        audio_source: Path | None = None,
     ) -> None:
         ffmpeg = shutil.which("ffmpeg")
         if ffmpeg is None:
@@ -44,11 +46,19 @@ class H264Writer:
             ffmpeg, "-y", "-loglevel", "error",
             "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{size[0]}x{size[1]}", "-framerate", f"{fps:.6f}",
             "-i", "-",
+        ]  # fmt: skip
+        if audio_source is not None:
+            command.extend(["-i", str(audio_source)])
+        command.extend(["-map", "0:v:0"])
+        if audio_source is not None:
+            command.extend(["-map", "1:a?"])
+        command.extend([
             "-vf", scale,
             "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p",
-            "-movflags", "+faststart",
-            str(output),
-        ]  # fmt: skip
+        ])
+        if audio_source is not None:
+            command.extend(["-c:a", "copy", "-shortest"])
+        command.extend(["-movflags", "+faststart", str(output)])
         self._process = subprocess.Popen(command, stdin=subprocess.PIPE)
 
     def write(self, frame: np.ndarray) -> None:

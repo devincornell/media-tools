@@ -270,38 +270,31 @@
                         <div class="checks wide">
                             <label class="check"><input type="checkbox" id="fRecompute"> Recompute cached flow</label>
                         </div>
-                        <p class="muted wide" style="margin: 0; font-size: 13px">Flow is cached per frame pair and reused by later jobs with the same video and settings. Leave both outputs empty to only fill the cache.</p>
+                        <p class="muted wide" style="margin: 0; font-size: 13px">Flow is cached per frame pair and reused by later jobs with the same video and settings. Disable both outputs to only fill the cache.</p>
                     </div>
                 </fieldset>
                 <fieldset>
-                    <legend>Outputs (relative to gallery root, .mp4)</legend>
-                    <div class="grid">
-                        <label class="wide">Overlay video (flow drawn over the source; empty to skip)
+                    <legend><label class="check"><input type="checkbox" id="fOverlayEnabled" checked> Overlay video</label></legend>
+                    <div class="grid" id="fOverlayFields">
+                        <label class="wide">Output path (relative to gallery root, .mp4)
                             <span class="field"><input type="text" id="fOverlay" placeholder="optical_flow/clip_overlay.mp4"><button type="button" data-pick="fOverlay">Browse&hellip;</button></span>
                         </label>
-                        <label class="wide">Particle video (particles drifting with the flow; empty to skip)
-                            <span class="field"><input type="text" id="fParticles" placeholder="optical_flow/clip_particles.mp4"><button type="button" data-pick="fParticles">Browse&hellip;</button></span>
-                        </label>
-                        <div class="checks wide">
-                            <label class="check"><input type="checkbox" id="fOverwrite"> Overwrite existing outputs</label>
-                        </div>
-                    </div>
-                </fieldset>
-                <details>
-                    <summary>Overlay options</summary>
-                    <div class="grid">
                         <label>Color opacity <input type="number" id="fAlpha" value="0.5" min="0" max="1" step="0.05"></label>
                         <label>Full-brightness flow (px) <input type="number" id="fMaxFlow" min="0.01" step="any" placeholder="2% of width"></label>
                         <label>Arrow spacing (px, 0 = none) <input type="number" id="fArrowEvery" value="48" min="0" max="512"></label>
                         <label>Arrow length multiplier <input type="number" id="fArrowScale" value="3" min="0.1" max="50" step="any"></label>
                         <div class="checks wide">
                             <label class="check"><input type="checkbox" id="fSideBySide"> Original side by side</label>
+                            <label class="check"><input type="checkbox" id="fOverlayOverwrite"> Overwrite existing overlay video</label>
                         </div>
                     </div>
-                </details>
-                <details>
-                    <summary>Particle options</summary>
-                    <div class="grid">
+                </fieldset>
+                <fieldset>
+                    <legend><label class="check"><input type="checkbox" id="fParticlesEnabled" checked> Particle video</label></legend>
+                    <div class="grid" id="fParticlesFields">
+                        <label class="wide">Output path (relative to gallery root, .mp4)
+                            <span class="field"><input type="text" id="fParticles" placeholder="optical_flow/clip_particles.mp4"><button type="button" data-pick="fParticles">Browse&hellip;</button></span>
+                        </label>
                         <label>Particles <input type="number" id="fPCount" value="4000" min="1" max="100000"></label>
                         <label>Lifetime (frames) <input type="number" id="fPLifetime" value="90" min="1" max="10000"></label>
                         <label>Trail fade (0&ndash;0.99) <input type="number" id="fPFade" value="0.85" min="0" max="0.99" step="0.01"></label>
@@ -310,9 +303,12 @@
                         <label>Random seed <input type="number" id="fPSeed" value="0"></label>
                         <div class="checks wide">
                             <label class="check"><input type="checkbox" id="fPWhite"> White particles (no direction color)</label>
+                            <label class="check"><input type="checkbox" id="fPOverlay"> Overlay particles on the source video</label>
+                            <label class="check"><input type="checkbox" id="fPKeepAudio" checked> Keep original audio</label>
+                            <label class="check"><input type="checkbox" id="fParticlesOverwrite"> Overwrite existing particle video</label>
                         </div>
                     </div>
-                </details>
+                </fieldset>
             </div>
             <div class="montage" data-for="studio">
                 <fieldset>
@@ -538,6 +534,11 @@ function updateForm() {
     document.querySelectorAll('[data-algo]').forEach(n => n.classList.toggle('hidden', n.dataset.algo !== algo));
     $('fVideoSourceBtn').classList.toggle('hidden', copyRoots.length === 0);
     $('fCacheSourceBtn').classList.toggle('hidden', copyRoots.length === 0);
+    for (const [enabled, fields] of [['fOverlayEnabled', 'fOverlayFields'], ['fParticlesEnabled', 'fParticlesFields']]) {
+        $(fields).querySelectorAll('input, select, button, textarea').forEach(control => {
+            control.disabled = !$(enabled).checked;
+        });
+    }
     document.querySelectorAll('.thumb-opt').forEach(n => n.classList.toggle('hidden', !$('thumbs').checked));
     if (kind === 'studio') loadGraphList();
 }
@@ -589,14 +590,18 @@ function buildRequest(kind) {
                 dis_preset: $('fDisPreset').value, raft_variant: $('fRaftVariant').value,
                 raft_max_height: Number($('fRaftHeight').value), raft_flow_updates: opt('fRaftUpdates'),
                 recompute: $('fRecompute').checked, cache_dir: text('fCacheDir'),
-                overlay_output: text('fOverlay'), side_by_side: $('fSideBySide').checked,
+                overlay_output: $('fOverlayEnabled').checked ? text('fOverlay') : null,
+                overlay_overwrite: $('fOverlayOverwrite').checked,
+                side_by_side: $('fSideBySide').checked,
                 alpha: Number($('fAlpha').value), max_flow: opt('fMaxFlow'),
                 arrow_every: Number($('fArrowEvery').value), arrow_scale: Number($('fArrowScale').value),
-                particles_output: text('fParticles'), particle_count: Number($('fPCount').value),
+                particles_output: $('fParticlesEnabled').checked ? text('fParticles') : null,
+                particles_overwrite: $('fParticlesOverwrite').checked,
+                particle_count: Number($('fPCount').value),
                 particle_lifetime: Number($('fPLifetime').value), particle_fade: Number($('fPFade').value),
                 particle_substeps: Number($('fPSubsteps').value), particle_height: Number($('fPHeight').value),
                 particle_seed: Number($('fPSeed').value), particle_white: $('fPWhite').checked,
-                overwrite: $('fOverwrite').checked,
+                particle_keep_audio: $('fPKeepAudio').checked, particle_overlay: $('fPOverlay').checked,
             };
         }
     }
@@ -907,8 +912,14 @@ function prefillMediaJob(item) {
                 fParticles: 'particles_output', fPCount: 'particle_count',
                 fPLifetime: 'particle_lifetime', fPFade: 'particle_fade',
                 fPSubsteps: 'particle_substeps', fPHeight: 'particle_height',
-                fPSeed: 'particle_seed', fPWhite: 'particle_white', fOverwrite: 'overwrite',
+                fPSeed: 'particle_seed', fPWhite: 'particle_white',
             })) setField(id, p[key]);
+            setField('fOverlayEnabled', Boolean(p.overlay_output));
+            setField('fParticlesEnabled', Boolean(p.particles_output));
+            setField('fOverlayOverwrite', Boolean(p.overlay_overwrite || p.overwrite));
+            setField('fParticlesOverwrite', Boolean(p.particles_overwrite || p.overwrite));
+            setField('fPKeepAudio', p.particle_keep_audio ?? true);
+            setField('fPOverlay', p.particle_overlay ?? false);
             break;
         default:
             throw new Error(`Cannot prefill job kind: ${item.kind}`);
@@ -1169,6 +1180,8 @@ async function init() {
     $('sGraph').addEventListener('change', chooseGraph);
     $('dryRun').addEventListener('change', updateForm);
     $('fAlgorithm').addEventListener('change', updateForm);
+    $('fOverlayEnabled').addEventListener('change', updateForm);
+    $('fParticlesEnabled').addEventListener('change', updateForm);
     $('mMode').addEventListener('change', () => {
         const byRatio = $('mMode').value === 'ratio';
         $('mTargetLabel').classList.toggle('hidden', byRatio);

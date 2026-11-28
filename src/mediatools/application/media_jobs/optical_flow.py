@@ -79,8 +79,8 @@ class OpticalFlowHandler(_Base):
         from ...vision import FlowSettings, FlowVideo, OpticalFlowError
 
         source = self._source(req.video)
-        overlay = self._output(req.overlay_output, req.overwrite)
-        particles = self._output(req.particles_output, req.overwrite)
+        overlay = self._output(req.overlay_output, req.overlay_overwrite or req.overwrite)
+        particles = self._output(req.particles_output, req.particles_overwrite or req.overwrite)
         outputs = [o for o in (overlay, particles) if o is not None]
         settings = FlowSettings(
             algorithm=req.algorithm,
@@ -188,6 +188,8 @@ class OpticalFlowHandler(_Base):
             seed=req.particle_seed,
             white=req.particle_white,
             height=req.particle_height,
+            keep_audio=req.particle_keep_audio,
+            overlay_source=req.particle_overlay,
         )
         total = len(flow.pairs)
         written = 0

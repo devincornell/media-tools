@@ -668,9 +668,17 @@ def test_optical_flow_job_caches_and_resumes(tree: dict[str, Path]):
         # Everything is cached now; an existing output is only replaced when asked.
         with pytest.raises(InvalidJobRequestError, match="already exists"):
             await s.media_jobs.submit(OpticalFlowRequest(**flow, overlay_output="flow/overlay.mp4"))
-        status, out = await submit_and_run(s, OpticalFlowRequest(**flow, overlay_output="flow/overlay.mp4", overwrite=True))
+        status, out = await submit_and_run(s, OpticalFlowRequest(
+            **flow, overlay_output="flow/overlay.mp4", overlay_overwrite=True,
+        ))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert out["result"]["flows_computed"] == 0 and out["result"]["flows_cached"] == 11
+
+        # The former all-output overwrite flag still works for saved older requests.
+        status, out = await submit_and_run(s, OpticalFlowRequest(
+            **flow, particles_output="flow/particles.mp4", overwrite=True,
+        ))
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
 
         # A different setting is a different cache; --recompute redoes the cached pairs.
         status, out = await submit_and_run(s, OpticalFlowRequest(**{**flow, "dis_preset": "fast"}, max_frames=2))

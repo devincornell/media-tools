@@ -14,6 +14,7 @@ import pytest
 
 pytest.importorskip("ultralytics")
 
+from mediatools.contracts import OpticalFlowRequest
 from mediatools.vision import (
     FlowCache,
     FlowSettings,
@@ -48,6 +49,17 @@ def frame_count(path: Path) -> int:
     codec, frames = out.split(",")
     assert codec == "h264"
     return int(frames)
+
+
+def stream_types(path: Path) -> set[str]:
+    out = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+            "-of", "csv=p=0", str(path),
+        ],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return {line.strip() for line in out.splitlines() if line.strip()}
 
 
 def test_cache_key_and_folder_name_are_stable(tmp_path: Path):
@@ -118,6 +130,77 @@ def test_render_writes_h264_and_stops_at_the_first_uncached_pair(sliding_video: 
          str(particles.output)], capture_output=True, text=True, check=True,
     ).stdout.strip()
     assert size == "96,64"
+
+
+@needs_ffmpeg
+def test_particle_video_keeps_audio_by_default_and_can_overlay_source(
+    sliding_video: Path, tmp_path: Path
+):
+    source = tmp_path / "with_audio.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-loglevel", "error", "-y",
+            "-i", str(sliding_video),
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.6",
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
+            "-shortest", str(source),
+        ],
+        check=True,
+    )
+    flow = FlowVideo(
+        source,
+        FlowSettings(dis_preset="ultrafast"),
+        tmp_path / "cache",
+        max_frames=3,
+    )
+    list(flow.compute(flow.missing()))
+
+    output = tmp_path / "particles.mp4"
+    options = ParticleOptions(
+        output=output,
+        count=100,
+        height=64,
+        seed=1,
+        overlay_source=True,
+    )
+    assert list(flow.render(None, options)) == [1, 2, 3]
+    assert stream_types(output) == {"audio", "video"}
+    capture = cv2.VideoCapture(str(output))
+    try:
+        success, frame = capture.read()
+        assert success and float(frame.mean()) > 20
+    finally:
+        capture.release()
+
+    silent = tmp_path / "particles_silent.mp4"
+    list(flow.render(None, ParticleOptions(
+        output=silent,
+        count=100,
+        height=64,
+        seed=1,
+        keep_audio=False,
+    )))
+    assert stream_types(silent) == {"video"}
+
+
+def test_optical_flow_job_request_has_independent_output_controls():
+    request = OpticalFlowRequest(
+        video="/v.mp4",
+        overlay_output="overlay.mp4",
+        particles_output="particles.mp4",
+        overlay_overwrite=True,
+    )
+    assert request.overlay_overwrite is True
+    assert request.particles_overwrite is False
+    assert request.particle_keep_audio is True
+    assert request.particle_overlay is False
+
+    legacy = OpticalFlowRequest(
+        video="/v.mp4",
+        particles_output="particles.mp4",
+        overwrite=True,
+    )
+    assert legacy.overwrite is True
 
 
 @needs_ffmpeg

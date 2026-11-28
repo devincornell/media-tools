@@ -160,10 +160,18 @@ class MediaJobService:
                 raise InvalidJobRequestError(str(e)) from e
             if cache_dir.exists() and not cache_dir.is_dir():
                 raise InvalidJobRequestError(f"Cache directory is not a folder: {request.cache_dir}")
-        outputs = [self._under_root(o) for o in (request.overlay_output, request.particles_output) if o is not None]
-        for output in outputs:
-            if output.exists() and not request.overwrite:
-                raise InvalidJobRequestError(f"Output already exists: {output.relative_to(self.root_path)}")
+        requested = (
+            (request.overlay_output, request.overlay_overwrite),
+            (request.particles_output, request.particles_overwrite),
+        )
+        outputs: list[Path] = []
+        for relative, overwrite in requested:
+            if relative is None:
+                continue
+            output = self._under_root(relative)
+            if output.exists() and not (overwrite or request.overwrite):
+                raise InvalidJobRequestError(f"Output already exists: {relative}")
+            outputs.append(output)
         # The job is listed under its first output's folder; with no output it only fills the flow cache.
         return outputs[0].parent if outputs else self.root_path
 

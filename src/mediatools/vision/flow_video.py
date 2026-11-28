@@ -38,7 +38,7 @@ class OverlayOptions:
 
 @dataclasses.dataclass(frozen=True)
 class ParticleOptions:
-    """Particles on a black background that drift with the flow."""
+    """Particles that drift with the flow, optionally over the source video."""
 
     output: Path
     count: int = 4000
@@ -48,6 +48,8 @@ class ParticleOptions:
     seed: int = 0
     white: bool = False  # draw white instead of coloring by direction
     height: int = 720  # output height, keeping aspect (0 = source size)
+    keep_audio: bool = True
+    overlay_source: bool = False
 
 
 class FlowVideo:
@@ -129,10 +131,14 @@ class FlowVideo:
         cap = overlay_writer = particle_writer = None
         system = canvas = None
         try:
-            if overlay is not None:
+            needs_source = overlay is not None or (
+                particles is not None and particles.overlay_source
+            )
+            if needs_source:
                 cap = cv2.VideoCapture(str(self.video))
                 if not cap.isOpened():
                     raise OpticalFlowError(f"Could not open video: {self.video}")
+            if overlay is not None:
                 size = (self.width * 2 if overlay.side_by_side else self.width, self.height)
                 overlay_writer = H264Writer(overlay.output, out_fps, size)
                 max_flow = overlay.max_flow or 0.02 * self.width * step
@@ -144,18 +150,29 @@ class FlowVideo:
                     particles.count, self.width, self.height, particles.lifetime, np.random.default_rng(particles.seed)
                 )
                 canvas = np.zeros((size[1], size[0], 3), dtype=np.uint8)
-                particle_writer = H264Writer(particles.output, out_fps, size)
+                particle_writer = H264Writer(
+                    particles.output,
+                    out_fps,
+                    size,
+                    audio_source=self.video if particles.keep_audio else None,
+                )
 
             for k in self.pairs:
                 if not self.cache.has(k):
                     break  # the video ended before this pair
                 flow = self.cache.load(k)
-                if overlay is not None and cap is not None and overlay_writer is not None:
+                frame = None
+                if cap is not None:
                     success, frame = cap.read()
                     if not success:
                         raise OpticalFlowError(f"Video ended after {k} frames.")
                     for _ in range(step - 1):
                         cap.grab()
+                if (
+                    overlay is not None
+                    and frame is not None
+                    and overlay_writer is not None
+                ):
                     overlay_writer.write(compose_overlay(
                         frame, flow, max_flow, overlay.alpha, overlay.arrow_every, overlay.arrow_scale,  # type: ignore[arg-type]
                         overlay.side_by_side,
@@ -164,7 +181,15 @@ class FlowVideo:
                     previous, alive = system.advance(flow.vectors, particles.substeps)
                     canvas = (canvas * np.float32(particles.fade)).astype(np.uint8)
                     draw_particles(canvas, previous[alive], system.positions[alive], scale, particles.white, thickness)
-                    particle_writer.write(canvas)
+                    if particles.overlay_source and frame is not None:
+                        background = cv2.resize(
+                            frame,
+                            (canvas.shape[1], canvas.shape[0]),
+                            interpolation=cv2.INTER_AREA,
+                        )
+                        particle_writer.write(cv2.add(background, canvas))
+                    else:
+                        particle_writer.write(canvas)
                 yield k + 1  # frames written so far
         finally:
             if cap is not None:

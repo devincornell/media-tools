@@ -217,6 +217,7 @@ class OpticalFlowRequest(_Contract):
     cache_dir: Annotated[str | None, Field(description="Absolute folder to cache flow in, created if missing; must be inside the server's default flow cache folder, the gallery root or a copy source root. Omit for the server default.")] = None
 
     overlay_output: Annotated[str | None, Field(description="Write the overlay video (flow drawn over the source) to this `.mp4` path relative to the gallery root.")] = None
+    overlay_overwrite: Annotated[bool, Field(description="Replace the overlay output if it already exists.")] = False
     side_by_side: Annotated[bool, Field(description="Overlay video: show the original frame next to the overlay.")] = False
     alpha: Annotated[float, Field(ge=0, le=1, description="Overlay video: opacity of the flow color layer.")] = 0.5
     max_flow: Annotated[float | None, Field(gt=0, description="Overlay video: flow in pixels that maps to full brightness. Default 2% of the width per step.")] = None
@@ -224,6 +225,7 @@ class OpticalFlowRequest(_Contract):
     arrow_scale: Annotated[float, Field(gt=0, le=50, description="Overlay video: arrow length multiplier.")] = 3.0
 
     particles_output: Annotated[str | None, Field(description="Write the particle video (particles drifting with the flow on black) to this `.mp4` path relative to the gallery root.")] = None
+    particles_overwrite: Annotated[bool, Field(description="Replace the particle output if it already exists.")] = False
     particle_count: Annotated[int, Field(ge=1, le=100_000, description="Particle video: number of particles.")] = 4000
     particle_lifetime: Annotated[int, Field(ge=1, le=10_000, description="Particle video: frames before a particle respawns elsewhere.")] = 90
     particle_fade: Annotated[float, Field(ge=0, lt=1, description="Particle video: fraction of the previous frame kept each frame; higher gives longer trails.")] = 0.85
@@ -231,7 +233,9 @@ class OpticalFlowRequest(_Contract):
     particle_seed: Annotated[int, Field(description="Particle video: seed for particle placement.")] = 0
     particle_white: Annotated[bool, Field(description="Particle video: draw white instead of coloring by direction.")] = False
     particle_height: Annotated[int, Field(ge=0, le=4320, description="Particle video: output height keeping the aspect ratio; 0 uses the source size.")] = 720
-    overwrite: Annotated[bool, Field(description="Replace output files that already exist.")] = False
+    particle_keep_audio: Annotated[bool, Field(description="Particle video: retain the source video's audio when it has an audio stream.")] = True
+    particle_overlay: Annotated[bool, Field(description="Particle video: draw particles over the source video instead of a black background.")] = False
+    overwrite: Annotated[bool, Field(description="Legacy compatibility flag retained for older clients; when true, replace both enabled outputs.")] = False
 
     @model_validator(mode="after")
     def _valid_outputs(self) -> OpticalFlowRequest:
