@@ -42,7 +42,7 @@
                 <i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span>
             </a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs">
-                <i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">Studio</span>
+                <i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span>
             </a>
         </nav>
     </header>
@@ -73,9 +73,14 @@
                     <span><i class="fas fa-hard-drive" aria-hidden="true"></i>{{ files_size_str }}</span>
                 </p>
             </div>
-            <button type="button" class="btn btn-primary" id="clipStreamBtn" data-folder="{{ page_path_rel }}" onclick="openClipStream(this.dataset.folder)" title="Random clips from this folder and all subfolders">
-                <i class="fas fa-shuffle" aria-hidden="true"></i> Shuffle clips
-            </button>
+            <div style="display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center;">
+                <button type="button" class="btn" id="rescanBtn" data-folder="{{ page_path_rel }}" onclick="rescanFolder(this)" title="Rescan this folder for new or removed files">
+                    <i class="fas fa-rotate" aria-hidden="true"></i> Rescan
+                </button>
+                <button type="button" class="btn btn-primary" id="clipStreamBtn" data-folder="{{ page_path_rel }}" onclick="openClipStream(this.dataset.folder)" title="Random clips from this folder and all subfolders">
+                    <i class="fas fa-shuffle" aria-hidden="true"></i> Shuffle clips
+                </button>
+            </div>
         </div>
 
         <div class="toolbar" role="toolbar" aria-label="Gallery controls">
@@ -737,6 +742,24 @@
             if (!confirm(`Permanently delete ${what}? This can't be undone.`)) return;
             const error = await queueCardJob(card, 'delete-item', { path });
             if (error) alert(`Could not start the delete: ${error}`);
+        }
+
+        async function rescanFolder(btn) {
+            const path = btn.dataset.folder || '.';
+            btn.disabled = true;
+            try {
+                const response = await fetch('/api/jobs/reindex', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path }),
+                });
+                if (!response.ok) throw new Error(await apiError(response));
+                setJobsPanel(true);
+            } catch (err) {
+                alert(`Could not start rescan: ${err.message}`);
+            } finally {
+                btn.disabled = false;
+            }
         }
 
         // Resolves to an error message, or null once the job is queued.

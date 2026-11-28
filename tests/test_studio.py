@@ -400,7 +400,7 @@ def studio_root(tmp_path: Path, sample_videos: Path) -> Path:
 @pytest.fixture
 def studio(studio_root: Path, catalog: FilterCatalog) -> StudioService:
     jobs, records = FakeJobs(), FakeRecords()
-    media_jobs = MediaJobService(root_path=studio_root, copy_source_roots=(), jobs=jobs, records=records)  # type: ignore[arg-type]
+    media_jobs = MediaJobService(root_path=studio_root, copy_source_roots=(), flow_cache_path=studio_root / "flow_cache", jobs=jobs, records=records)  # type: ignore[arg-type]
     return StudioService(root_path=studio_root, source_roots=(), catalog=catalog, store=FakeGraphs(),
                          jobs=jobs, records=records, media_jobs=media_jobs)  # type: ignore[arg-type]
 

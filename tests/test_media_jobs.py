@@ -678,6 +678,15 @@ def test_optical_flow_job_caches_and_resumes(tree: dict[str, Path]):
         status, out = await submit_and_run(s, OpticalFlowRequest(**flow, max_frames=3, recompute=True))
         assert out["result"]["flows_computed"] == 3 and out["result"]["flows_cached"] == 0
 
+        # A cache directory chosen per job starts empty and leaves the default cache alone.
+        custom = tree["flow_cache"] / "custom"
+        before = len(list(tree["flow_cache"].glob("x-*/*.npy")))
+        status, out = await submit_and_run(s, OpticalFlowRequest(**flow, max_frames=2, cache_dir=str(custom)))
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert out["result"]["flows_computed"] == 2
+        assert len(list(custom.glob("x-*/*.npy"))) == 2
+        assert len(list(tree["flow_cache"].glob("x-*/*.npy"))) == before
+
     run_services(tree, body, site_flow_cache_path=tree["flow_cache"])
 
 
@@ -691,12 +700,16 @@ def test_optical_flow_submission_validation(tree: dict[str, Path]):
             OpticalFlowRequest(video=str(tree["root"] / "trip")),  # a folder
             OpticalFlowRequest(video=inside, overlay_output="../escape.mp4"),
             OpticalFlowRequest(video=inside, particles_output="a/clip1.mp4"),  # exists, no overwrite
+            OpticalFlowRequest(video=inside, cache_dir="/tmp/elsewhere"),  # outside the allowed roots
+            OpticalFlowRequest(video=inside, cache_dir="flow_cache"),  # must be absolute
+            OpticalFlowRequest(video=inside, cache_dir=inside),  # a file, not a folder
         ):
             with pytest.raises(InvalidJobRequestError):
                 await s.media_jobs.submit(req)
         assert (await s.media_jobs.list()).total == 0
         # Videos in a copy source root are fine to read.
         await s.media_jobs.submit(OpticalFlowRequest(video=str(tree["batch"] / "new1.mp4")))
+        await s.media_jobs.submit(OpticalFlowRequest(video=inside, cache_dir=str(tree["root"] / "new" / "cache")))
 
     run_services(tree, body, site_flow_cache_path=tree["flow_cache"])
 

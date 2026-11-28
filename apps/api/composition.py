@@ -70,6 +70,7 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
     media_jobs = MediaJobService(
         root_path=config.root_path,
         copy_source_roots=config.copy_source_roots,
+        flow_cache_path=config.flow_cache_path,
         jobs=manager,
         records=records,
     )

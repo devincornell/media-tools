@@ -26,3 +26,14 @@ def resolve_allowed_source(source: str, allowed_roots: Iterable[Path]) -> Path:
     if not any(path.is_relative_to(os.path.normpath(root)) for root in allowed_roots):
         raise PathOutsideRootError(f"Source is not inside an allowed copy source root: {source}")
     return path
+
+
+def resolve_flow_cache_dir(cache_dir: str, default: Path, allowed_roots: Iterable[Path]) -> Path:
+    '''Require an optical flow cache folder to be absolute and inside `default` or one of `allowed_roots`.'''
+    try:
+        return resolve_allowed_source(cache_dir, (default, *allowed_roots))
+    except PathOutsideRootError as e:
+        raise PathOutsideRootError(
+            "Cache directory must be an absolute path inside the default flow cache folder, "
+            f"the gallery root or a copy source root: {cache_dir}"
+        ) from e

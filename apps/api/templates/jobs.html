@@ -55,6 +55,13 @@
         .err { color: var(--danger); font-size: 13px; }
         .target { font: 13px var(--mono); overflow-wrap: anywhere; }
 
+        .jm-overlay { position: fixed; inset: 0; z-index: 900; display: flex; align-items: flex-start; justify-content: center; padding: 4vh var(--s-4); overflow-y: auto; background: rgba(0, 0, 0, 0.6); }
+        .jm-box { width: min(980px, 100%); margin: auto 0; padding: var(--s-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg, 12px); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+        .jm-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-4); }
+        .jm-head h2 { margin: 0; }
+        .jm-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-top: var(--s-4); }
+        .preview { margin: 0; padding-left: 1.2rem; font: 12px/1.6 var(--mono); overflow-wrap: anywhere; color: var(--text-2); }
+
         pre { max-height: 24rem; margin: 0; padding: var(--s-3); overflow: auto; font: 12px/1.6 var(--mono); white-space: pre-wrap; word-break: break-all; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); }
         pre.log { max-height: 30rem; }
     </style>
@@ -70,7 +77,7 @@
             <a href="/browse" title="Browse all files"><i class="fas fa-folder-tree" aria-hidden="true"></i><span class="label">Library</span></a>
             <a href="/upload" title="Upload files"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i><span class="label">Upload</span></a>
             <a href="/jobs" aria-current="page" title="Background jobs"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
-            <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">Studio</span></a>
+            <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
         </nav>
     </header>
 
@@ -78,27 +85,41 @@
     <div class="page-head">
         <div>
             <h1>Jobs</h1>
-            <p class="page-sub">Rescans, thumbnails, cleanup, conversions, moves, montages and optical flow run in the background.</p>
+            <p class="page-sub">Current and past background jobs. Use <b>+</b> to start a new one.</p>
         </div>
-        <a class="btn" id="backLink" href="/page/"><i class="fas fa-arrow-left" aria-hidden="true"></i> Back to gallery</a>
+        <div class="row">
+            <a class="btn" id="backLink" href="/page/"><i class="fas fa-arrow-left" aria-hidden="true"></i> Back to gallery</a>
+            <button type="button" class="primary" id="newJobBtn" title="Start a new job"><i class="fas fa-plus" aria-hidden="true"></i> New job</button>
+        </div>
     </div>
-    <section class="panel">
-        <h2><i class="fas fa-plus" aria-hidden="true"></i> New job</h2>
+    <div id="queuedMsg" class="msg ok"></div>
+    <div id="newJob" class="jm-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="newJobTitle">
+      <div class="jm-box">
+        <div class="jm-head">
+            <h2 id="newJobTitle"><i class="fas fa-plus" aria-hidden="true"></i> New job</h2>
+            <button type="button" class="btn-ghost btn-icon" id="newJobClose" aria-label="Close"><i class="fas fa-xmark" aria-hidden="true"></i></button>
+        </div>
         <form id="jobForm">
             <div class="row">
                 <label>Task
                     <select id="kind">
                         <option value="reindex">Rescan index</option>
-                        <option value="thumbnails">Generate thumbnails</option>
                         <option value="cleanup">Clean up videos</option>
-                        <option value="convert_mp4">Convert to MP4</option>
                         <option value="move">Move into gallery + rescan</option>
                         <option value="montage">Create montage</option>
                         <option value="optical_flow">Optical flow</option>
+                        <option value="studio">ffstudio graph</option>
+                        <option value="thumbnails" data-rerun-only hidden>Generate thumbnails (run again)</option>
+                        <option value="convert_mp4" data-rerun-only hidden>Convert to MP4 (run again)</option>
+                        <option value="move_item" data-rerun-only hidden>Move item (run again)</option>
+                        <option value="delete_item" data-rerun-only hidden>Delete item (run again)</option>
                     </select>
                 </label>
-                <label data-for="reindex thumbnails cleanup convert_mp4">Directory (relative to gallery root)
+                <label data-for="reindex thumbnails convert_mp4 cleanup">Directory (relative to gallery root)
                     <span class="field"><input type="text" id="path" value="."><button type="button" data-pick="path">Browse&hellip;</button></span>
+                </label>
+                <label data-for="move_item delete_item">Item path (relative to gallery root)
+                    <span class="field"><input type="text" id="itemPath"><button type="button" data-pick="itemPath">Browse item&hellip;</button></span>
                 </label>
                 <label data-for="move">Source directory (absolute)
                     <span class="field"><input type="text" id="source" placeholder="/path/inside/an/allowed/root"><button type="button" data-pick="source">Browse&hellip;</button></span>
@@ -106,10 +127,35 @@
                 <label data-for="move">Destination (relative to gallery root; created if missing)
                     <span class="field"><input type="text" id="dest" placeholder="new/folder"><button type="button" data-pick="dest">Browse&hellip;</button></span>
                 </label>
-                <label data-for="thumbnails move">Parallel workers
-                    <input type="number" id="workers" min="1" max="16">
+                <label data-for="move">Parallel workers
+                    <input type="number" id="workers" value="4" min="1" max="16">
                 </label>
-                <label class="check" data-for="thumbnails"><input type="checkbox" id="overwrite"> Regenerate existing</label>
+            </div>
+            <div class="row" data-for="thumbnails" style="margin-top: 0.75rem">
+                <label>Parallel workers
+                    <input type="number" id="thumbOnlyWorkers" value="2" min="1" max="16">
+                </label>
+                <label class="check"><input type="checkbox" id="thumbOnlyOverwrite"> Regenerate existing thumbnails</label>
+            </div>
+            <div class="row" data-for="move_item" style="margin-top: 0.75rem">
+                <label>Destination folder (relative to gallery root)
+                    <span class="field"><input type="text" id="itemDest" value="."><button type="button" data-pick="itemDest">Browse&hellip;</button></span>
+                </label>
+                <label>New name (optional)
+                    <input type="text" id="itemName">
+                </label>
+                <label>Parallel workers
+                    <input type="number" id="itemWorkers" value="4" min="1" max="16">
+                </label>
+                <label class="check"><input type="checkbox" id="itemMerge"> Merge folder contents into destination</label>
+            </div>
+            <p class="danger" data-for="delete_item">This permanently deletes the item and everything inside it.</p>
+            <div class="row" data-for="reindex" style="margin-top: 0.75rem">
+                <label class="check"><input type="checkbox" id="thumbs"> Also generate thumbnails</label>
+                <label class="thumb-opt">Thumbnail workers
+                    <input type="number" id="thumbWorkers" value="2" min="1" max="16">
+                </label>
+                <label class="check thumb-opt"><input type="checkbox" id="overwrite"> Regenerate existing thumbnails</label>
             </div>
             <div class="row" data-for="cleanup" style="margin-top: 0.75rem">
                 <label class="check"><input type="checkbox" id="deleteEmpty" checked> Empty files</label>
@@ -214,6 +260,13 @@
                             <select id="fDisPreset"><option>ultrafast</option><option>fast</option><option selected>medium</option></select>
                         </label>
                         <label>Cache height (rows, 0 = full) <input type="number" id="fCacheHeight" value="360" min="0" max="4320"></label>
+                        <label class="wide">Cache directory (absolute; empty for the server default)
+                            <input type="text" id="fCacheDir" spellcheck="false">
+                            <span class="field">
+                                <button type="button" class="small" data-pick="fCacheGallery">Choose in gallery&hellip;</button>
+                                <button type="button" class="small" data-pick="fCacheSource" id="fCacheSourceBtn">Choose in source roots&hellip;</button>
+                            </span>
+                        </label>
                         <div class="checks wide">
                             <label class="check"><input type="checkbox" id="fRecompute"> Recompute cached flow</label>
                         </div>
@@ -261,14 +314,46 @@
                     </div>
                 </details>
             </div>
+            <div class="montage" data-for="studio">
+                <fieldset>
+                    <legend>Graph</legend>
+                    <div class="grid">
+                        <label class="wide">Saved graph or example
+                            <select id="sGraph"><option value="">Choose a graph&hellip;</option></select>
+                        </label>
+                        <p id="sInfo" class="muted wide" style="margin: 0; font-size: 13px">Graphs are built and saved in <a href="/studio">ffstudio</a>.</p>
+                    </div>
+                </fieldset>
+                <fieldset id="sInputsBox" class="hidden">
+                    <legend>Inputs</legend>
+                    <p class="muted" style="margin: 0 0 var(--s-3); font-size: 13px">One file per line, relative to the gallery root or absolute inside a source root. Give <b>several files for one input</b> to run the graph once per file.</p>
+                    <div class="grid" id="sInputs"></div>
+                </fieldset>
+                <fieldset id="sOutputsBox" class="hidden">
+                    <legend>Outputs (relative to gallery root)</legend>
+                    <p class="muted" style="margin: 0 0 var(--s-3); font-size: 13px">File names may use <code>{stem}</code> <code>{name}</code> <code>{ext}</code> <code>{graph}</code> <code>{n}</code> <code>{date}</code> <code>{output}</code>.</p>
+                    <div class="grid" id="sOutputs"></div>
+                </fieldset>
+                <fieldset id="sParamsBox" class="hidden">
+                    <legend>Parameters</legend>
+                    <div class="grid" id="sParams"></div>
+                </fieldset>
+                <div id="sRunBox" class="hidden">
+                    <div class="checks"><label class="check"><input type="checkbox" id="sOverwrite"> Overwrite existing outputs</label></div>
+                    <div class="muted" id="sSummary" style="margin-top: var(--s-3); font-size: 13px"></div>
+                    <ol class="preview" id="sPreview"></ol>
+                </div>
+            </div>
             <p id="moveDisabled" class="danger hidden" data-for="move">Move jobs are disabled: set SITE_COPY_SOURCE_ROOTS on the server.</p>
             <p id="workerOff" class="muted hidden">This server isn't running a job worker; jobs will wait for a separate worker process.</p>
-            <div class="row" style="margin-top: 0.75rem">
-                <button type="submit" class="primary">Queue job</button>
+            <div class="jm-foot">
+                <button type="submit" class="primary" id="submitBtn">Queue job</button>
+                <button type="button" id="cancelBtn">Cancel</button>
+                <div id="formMsg" class="msg" style="margin: 0"></div>
             </div>
-            <div id="formMsg" class="msg"></div>
         </form>
-    </section>
+      </div>
+    </div>
 
     <section class="panel scroll">
         <div class="history-head">
@@ -286,7 +371,7 @@
                         <option value="">All</option>
                         <option value="reindex">Rescan</option><option value="thumbnails">Thumbnails</option>
                         <option value="cleanup">Cleanup</option><option value="convert_mp4">Convert</option>
-                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="montage">Montage</option><option value="optical_flow">Optical flow</option><option value="studio">Studio render</option>
+                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="montage">Montage</option><option value="optical_flow">Optical flow</option><option value="studio">ffstudio render</option>
                     </select>
                 </label>
             </div>
@@ -302,12 +387,18 @@
 </main>
 
 <script src="/static/picker.js"></script>
+<script src="/static/studiorun.js"></script>
 <script>
-const KIND_LABEL = { reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert', move: 'Move + rescan', move_item: 'Move', delete_item: 'Delete', montage: 'Montage', optical_flow: 'Optical flow', studio: 'Studio render' };
-const ENDPOINT = { reindex: 'reindex', thumbnails: 'thumbnails', cleanup: 'cleanup', convert_mp4: 'convert-mp4', move: 'move', montage: 'montage', optical_flow: 'optical-flow' };
+const KIND_LABEL = { reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert', move: 'Move + rescan', move_item: 'Move', delete_item: 'Delete', montage: 'Montage', optical_flow: 'Optical flow', studio: 'ffstudio render' };
+const ENDPOINT = {
+    reindex: 'reindex', thumbnails: 'thumbnails', cleanup: 'cleanup', convert_mp4: 'convert-mp4',
+    move: 'move', move_item: 'move-item', delete_item: 'delete-item',
+    montage: 'montage', optical_flow: 'optical-flow',
+};
 const ACTIVE = new Set(['queued', 'running']);
 const expanded = new Set();
 const $ = (id) => document.getElementById(id);
+let newJobDefaults = null;
 
 function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -329,6 +420,7 @@ function errorText(body, fallback) {
 // ---------------------------------------------------------------- folder picker
 let copyRoots = [];
 let galleryRoot = null;
+let cfgFlowCache = null;
 const baseName = (p) => p.replace(/\/+$/, '').split('/').pop();
 
 function destFor(rel) {
@@ -359,6 +451,15 @@ function openPicker(field) {
             scope: field === 'fVideoGallery' ? 'gallery' : 'source', pickVideo: true, title: 'Choose a video',
             start: current ? current.split('/').slice(0, -1).join('/') : null,
             onChoose: (L, video) => setFlowVideo(video.path, video.rel),
+        });
+        return;
+    }
+    if (field === 'fCacheGallery' || field === 'fCacheSource') {
+        const current = $('fCacheDir').value.trim();
+        FolderPicker.open({
+            scope: field === 'fCacheGallery' ? 'gallery' : 'source', title: 'Choose the flow cache folder',
+            start: current || null, allowNewFolder: field === 'fCacheGallery',
+            onChoose: (L) => { $('fCacheDir').value = L.path; },
         });
         return;
     }
@@ -401,6 +502,18 @@ function openPicker(field) {
             scope: 'source', title: 'Choose the folder to move', start: current || null,
             onChoose: (L) => { $('source').value = L.path; },
         });
+    } else if (field === 'itemPath') {
+        FolderPicker.open({
+            scope: 'gallery', title: 'Choose an item to move or delete',
+            note: (L) => `Choose folder ${L.rel || '.'}`,
+            startRel: current.split('/').slice(0, -1).join('/'),
+            onChoose: (L) => { $('itemPath').value = L.rel || '.'; },
+        });
+    } else if (field === 'itemDest') {
+        FolderPicker.open({
+            scope: 'gallery', title: 'Choose the destination folder', startRel: current,
+            onChoose: (L) => { $('itemDest').value = L.rel || '.'; },
+        });
     } else if (field === 'dest') {
         FolderPicker.open({
             scope: 'gallery', title: 'Choose where to move it', startRel: current.split('/').slice(0, -1).join('/'),
@@ -424,19 +537,32 @@ function updateForm() {
     const algo = $('fAlgorithm').value;
     document.querySelectorAll('[data-algo]').forEach(n => n.classList.toggle('hidden', n.dataset.algo !== algo));
     $('fVideoSourceBtn').classList.toggle('hidden', copyRoots.length === 0);
+    $('fCacheSourceBtn').classList.toggle('hidden', copyRoots.length === 0);
+    document.querySelectorAll('.thumb-opt').forEach(n => n.classList.toggle('hidden', !$('thumbs').checked));
+    if (kind === 'studio') loadGraphList();
 }
 
 function buildRequest(kind) {
     const workers = Number($('workers').value);
     switch (kind) {
-        case 'reindex': case 'convert_mp4': return { path: $('path').value || '.' };
-        case 'thumbnails': return { path: $('path').value || '.', overwrite: $('overwrite').checked, workers };
+        case 'reindex': return { path: $('path').value || '.' };
+        case 'thumbnails': return {
+            path: $('path').value || '.',
+            overwrite: $('kind').querySelector(':checked')?.dataset.rerunOnly != null ? $('thumbOnlyOverwrite').checked : $('overwrite').checked,
+            workers: $('kind').querySelector(':checked')?.dataset.rerunOnly != null ? Number($('thumbOnlyWorkers').value) : Number($('thumbWorkers').value),
+        };
+        case 'convert_mp4': return { path: $('path').value || '.' };
         case 'cleanup': return {
             path: $('path').value || '.', delete_empty: $('deleteEmpty').checked,
             delete_unprobable: $('deleteUnprobable').checked, delete_duplicates: $('deleteDuplicates').checked,
             dry_run: $('dryRun').checked,
         };
         case 'move': return { source: $('source').value, dest: $('dest').value, workers };
+        case 'move_item': return {
+            path: $('itemPath').value, dest: $('itemDest').value || '.', name: $('itemName').value.trim() || null,
+            merge_into_dest: $('itemMerge').checked, workers: Number($('itemWorkers').value),
+        };
+        case 'delete_item': return { path: $('itemPath').value };
         case 'montage': {
             const optInt = (id) => ($(id).value === '' ? null : Number($(id).value));
             const byRatio = $('mMode').value === 'ratio';
@@ -462,7 +588,7 @@ function buildRequest(kind) {
                 algorithm: $('fAlgorithm').value, cache_height: Number($('fCacheHeight').value),
                 dis_preset: $('fDisPreset').value, raft_variant: $('fRaftVariant').value,
                 raft_max_height: Number($('fRaftHeight').value), raft_flow_updates: opt('fRaftUpdates'),
-                recompute: $('fRecompute').checked,
+                recompute: $('fRecompute').checked, cache_dir: text('fCacheDir'),
                 overlay_output: text('fOverlay'), side_by_side: $('fSideBySide').checked,
                 alpha: Number($('fAlpha').value), max_flow: opt('fMaxFlow'),
                 arrow_every: Number($('fArrowEvery').value), arrow_scale: Number($('fArrowScale').value),
@@ -476,24 +602,369 @@ function buildRequest(kind) {
     }
 }
 
+async function post(url, body) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(errorText(data, `HTTP ${res.status}`));
+    return data;
+}
+
+// Returns the ids of the queued jobs.
+async function queue(kind) {
+    if (kind === 'studio') {
+        const { items, error } = studioItems();
+        if (error) throw new Error(error);
+        const data = await post('/api/studio/run', {
+            graph: ST.doc, graph_id: ST.graphId, graph_name: ST.name, items, params: ST.params, overwrite: $('sOverwrite').checked,
+        });
+        return data.jobs.map(j => j.job_id);
+    }
+    const body = buildRequest(kind);
+    if (kind === 'cleanup' && !body.dry_run && !confirm(`Permanently delete matching files under "${body.path}"?`)) return null;
+    if (kind === 'move' && !confirm(`Move everything from\n${body.source}\ninto\n${body.dest}?\nThe source folder is removed afterwards. Files whose names clash with different files already there are kept under a numbered name.`)) return null;
+    if (kind === 'move_item' && !confirm(`Move "${body.path}" into "${body.dest}" with the same settings?`)) return null;
+    if (kind === 'delete_item' && !confirm(`Permanently delete "${body.path}"? This can't be undone.`)) return null;
+    const ids = [(await post(`/api/jobs/${ENDPOINT[kind]}`, body)).job_id];
+    if (kind === 'reindex' && $('thumbs').checked) {
+        try {
+            ids.push((await post(`/api/jobs/${ENDPOINT.thumbnails}`, buildRequest('thumbnails'))).job_id);
+        } catch (e) {
+            throw new Error(`Rescan queued (${ids[0].slice(0, 8)}), but thumbnails failed: ${e.message}`);
+        }
+    }
+    return ids;
+}
+
 async function submitJob(event) {
     event.preventDefault();
-    const kind = $('kind').value;
-    const body = buildRequest(kind);
-    if (kind === 'cleanup' && !body.dry_run && !confirm(`Permanently delete matching files under "${body.path}"?`)) return;
-    if (kind === 'move' && !confirm(`Move everything from\n${body.source}\ninto\n${body.dest}?\nThe source folder is removed afterwards. Files whose names clash with different files already there are kept under a numbered name.`)) return;
     const msg = $('formMsg');
     msg.className = 'msg'; msg.textContent = 'Submitting...';
+    $('submitBtn').disabled = true;
     try {
-        const res = await fetch(`/api/jobs/${ENDPOINT[kind]}`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        });
-        const data = await res.json().catch(() => null);
-        if (!res.ok) throw new Error(errorText(data, `HTTP ${res.status}`));
-        msg.className = 'msg ok'; msg.textContent = `Queued job ${data.job_id.slice(0, 8)}`;
+        const ids = await queue($('kind').value);
+        if (ids === null) { msg.textContent = ''; return; }
+        msg.textContent = '';
+        closeNewJob();
+        $('queuedMsg').textContent = ids.length === 1 ? `Queued job ${ids[0].slice(0, 8)}` : `Queued ${ids.length} jobs: ${ids.map(i => i.slice(0, 8)).join(', ')}`;
         refresh();
     } catch (e) {
         msg.className = 'msg error'; msg.textContent = e.message;
+        refresh();
+    } finally {
+        $('submitBtn').disabled = false;
+    }
+}
+
+function resetNewJob() {
+    $('jobForm').reset();
+    if (newJobDefaults) {
+        for (const [id, state] of newJobDefaults.entries()) {
+            const field = $(id);
+            if (!field) continue;
+            if (state.checked == null) field.value = state.value;
+            else field.checked = state.checked;
+        }
+    }
+    document.querySelectorAll('[data-rerun-only]').forEach(option => {
+        option.hidden = true;
+    });
+    $('kind').value = newJobDefaults?.get('kind')?.value || 'reindex';
+    ++ST.seq;
+    studioReset();
+    $('sGraph').querySelectorAll('[data-previous-run]').forEach(option => option.remove());
+    $('sGraph').value = '';
+    $('sInfo').replaceChildren('Graphs are built and saved in ', el('a', { href: '/studio' }, 'ffstudio'), '.');
+    $('sOverwrite').checked = false;
+    updateForm();
+}
+
+function openNewJob(reset = false) {
+    if (reset) resetNewJob();
+    $('formMsg').textContent = '';
+    $('newJob').classList.remove('hidden');
+    updateForm();
+    $('kind').focus();
+}
+
+function closeNewJob() { $('newJob').classList.add('hidden'); }
+
+// ---------------------------------------------------------------- ffstudio graphs
+const ST = { listed: false, examples: [], doc: null, graphId: null, name: '', compiled: null, inputs: {}, outputs: {}, params: {}, seq: 0 };
+const dirOf = (p) => (p.includes('/') ? p.split('/').slice(0, -1).join('/') : '.');
+
+async function getJson(url, opts) {
+    const res = await fetch(url, opts);
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(errorText(data, `HTTP ${res.status}`));
+    return data;
+}
+
+async function loadGraphList() {
+    if (ST.listed) return;
+    ST.listed = true;
+    try {
+        const [graphs, examples] = await Promise.all([getJson('/api/studio/graphs'), getJson('/api/studio/examples')]);
+        ST.examples = examples.items;
+        const select = $('sGraph');
+        if (graphs.items.length) {
+            select.append(el('optgroup', { label: 'Saved graphs' }, ...graphs.items.map(g => el('option', { value: `saved:${g.id}` }, g.name))));
+        }
+        select.append(el('optgroup', { label: 'Examples' }, ...examples.items.map(x => el('option', { value: `example:${x.id}` }, `${x.category}: ${x.title}`))));
+    } catch (e) {
+        ST.listed = false;
+        $('sInfo').textContent = `Could not load graphs: ${e.message}`;
+    }
+}
+
+function studioReset() {
+    for (const id of ['sInputsBox', 'sOutputsBox', 'sParamsBox', 'sRunBox']) $(id).classList.add('hidden');
+    ST.doc = null; ST.compiled = null;
+}
+
+async function chooseGraph() {
+    const value = $('sGraph').value;
+    const seq = ++ST.seq;
+    studioReset();
+    const info = $('sInfo');
+    if (!value) { info.replaceChildren('Graphs are built and saved in ', el('a', { href: '/studio' }, 'ffstudio'), '.'); return; }
+    info.textContent = 'Loading...';
+    try {
+        const [type, id] = [value.slice(0, value.indexOf(':')), value.slice(value.indexOf(':') + 1)];
+        let doc, name, description, link;
+        if (type === 'saved') {
+            const g = await getJson(`/api/studio/graphs/${encodeURIComponent(id)}`);
+            ({ graph: doc, name, description } = g);
+            link = `/studio?graph=${encodeURIComponent(id)}`;
+        } else {
+            const x = ST.examples.find(e => e.id === id);
+            doc = x.graph; name = x.title; description = x.summary; link = '/studio';
+        }
+        const compiled = await getJson('/api/studio/compile', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ graph: doc, params: {} }),
+        });
+        if (seq !== ST.seq) return;
+        const open = el('a', { href: link }, 'Open in ffstudio');
+        if (!compiled.ok) {
+            const problems = compiled.issues.filter(i => i.severity !== 'warning').map(i => i.message);
+            info.replaceChildren(el('span', { class: 'danger' }, `This graph has problems: ${problems.join('; ') || 'see ffstudio'}. `), open);
+            return;
+        }
+        if (!compiled.outputs.length) { info.replaceChildren(el('span', { class: 'danger' }, 'This graph has no output node. '), open); return; }
+        Object.assign(ST, { doc, name, graphId: type === 'saved' ? id : null, compiled, inputs: {}, outputs: {}, params: {} });
+        for (const i of compiled.inputs) ST.inputs[i.node] = i.sample_path ? [i.sample_path] : [];
+        for (const o of compiled.outputs) ST.outputs[o.node] = { dir: 'studio', name: o.filename, dirTouched: false };
+        info.replaceChildren(description ? `${description} ` : '', open);
+        renderStudio();
+    } catch (e) {
+        if (seq === ST.seq) info.replaceChildren(el('span', { class: 'danger' }, e.message));
+    }
+}
+
+function addInputFile(node, path) {
+    const files = ST.inputs[node];
+    if (!files.includes(path)) files.push(path);
+    $(`sIn-${node}`).value = files.join('\n');
+    updateStudio();
+}
+
+function renderStudio() {
+    const c = ST.compiled;
+    $('sInputs').replaceChildren(...c.inputs.map(i => {
+        const area = el('textarea', { id: `sIn-${i.node}`, rows: '2', spellcheck: 'false', placeholder: 'trips/clip.mp4' });
+        area.value = ST.inputs[i.node].join('\n');
+        area.addEventListener('input', () => { ST.inputs[i.node] = area.value.split('\n').map(x => x.trim()).filter(Boolean); updateStudio(); });
+        const pick = (scope) => FolderPicker.open({
+            scope, pickVideo: true, title: `Add a video to input "${i.name}"`,
+            onChoose: (L, video) => addInputFile(i.node, scope === 'gallery' ? video.rel : video.path),
+        });
+        return el('label', { class: 'wide' }, i.name, area, el('span', { class: 'field' },
+            el('button', { type: 'button', class: 'small', onclick: () => pick('gallery') }, 'Add from gallery\u2026'),
+            copyRoots.length ? el('button', { type: 'button', class: 'small', onclick: () => pick('source') }, 'Add from source roots\u2026') : null));
+    }));
+    $('sOutputs').replaceChildren(...c.outputs.flatMap(o => {
+        const r = ST.outputs[o.node];
+        const dir = el('input', { type: 'text', id: `sDir-${o.node}`, spellcheck: 'false' });
+        dir.value = r.dir;
+        dir.addEventListener('input', () => { r.dir = dir.value.trim() || '.'; r.dirTouched = true; updateStudio(); });
+        const name = el('input', { type: 'text', spellcheck: 'false' });
+        name.value = r.name;
+        name.addEventListener('input', () => { r.name = name.value.trim(); updateStudio(); });
+        const browse = el('button', { type: 'button', onclick: () => FolderPicker.open({
+            scope: 'gallery', title: `Folder for output "${o.name}"`, startRel: r.dir === '.' ? '' : r.dir, allowNewFolder: true,
+            onChoose: (L) => { r.dir = L.rel || '.'; r.dirTouched = true; dir.value = r.dir; updateStudio(); },
+        }) }, 'Browse\u2026');
+        return [
+            el('label', {}, `${o.name}: folder`, el('span', { class: 'field' }, dir, browse)),
+            el('label', {}, `${o.name}: file name`, name),
+        ];
+    }));
+    const params = ST.doc.params || [];
+    $('sParams').replaceChildren(...params.map(p => {
+        const input = el('input', { type: 'text', spellcheck: 'false', placeholder: 'empty: leave the options unset', title: p.description || p.name });
+        input.value = p.name in ST.params ? ST.params[p.name] : p.default;
+        input.addEventListener('input', () => { if (input.value === p.default) delete ST.params[p.name]; else ST.params[p.name] = input.value; });
+        return el('label', {}, p.name, input, p.description ? el('span', { class: 'muted', style: 'font-size: 12px' }, p.description) : null);
+    }));
+    $('sInputsBox').classList.toggle('hidden', !c.inputs.length);
+    $('sOutputsBox').classList.remove('hidden');
+    $('sParamsBox').classList.toggle('hidden', !params.length);
+    $('sRunBox').classList.remove('hidden');
+    updateStudio();
+}
+
+function studioItems() {
+    if (!ST.compiled) return { error: 'Choose a graph.' };
+    return StudioRun.buildItems(ST.compiled, ST.inputs, ST.outputs, ST.name);
+}
+
+function updateStudio() {
+    const c = ST.compiled;
+    // Until a folder is chosen, outputs go next to the (first) input file, as in ffstudio.
+    const primary = c.inputs.find(i => ST.inputs[i.node].length > 1) || c.inputs[0];
+    const first = primary ? ST.inputs[primary.node][0] : null;
+    for (const o of c.outputs) {
+        const r = ST.outputs[o.node];
+        if (!r.dirTouched) { r.dir = first && !first.startsWith('/') ? dirOf(first) : 'studio'; $(`sDir-${o.node}`).value = r.dir; }
+    }
+    const { items, error } = studioItems();
+    $('sSummary').className = error ? 'danger' : 'muted';
+    $('sSummary').textContent = error || `${items.length} job(s):`;
+    $('sPreview').replaceChildren(...(error ? [] : items.slice(0, 5).map(it =>
+        el('li', {}, `${Object.values(it.inputs).join(' + ') || '(no inputs)'} \u2192 ${Object.values(it.outputs).join(', ')}`))),
+        ...(!error && items.length > 5 ? [el('li', { style: 'list-style: none' }, `\u2026 and ${items.length - 5} more`)] : []));
+}
+
+function setField(id, value) {
+    const field = $(id);
+    if (field.type === 'checkbox') field.checked = Boolean(value);
+    else field.value = value == null ? '' : String(value);
+}
+
+function datetimeField(value) {
+    if (!value) return '';
+    return String(value).slice(0, 19);
+}
+
+function prefillMediaJob(item) {
+    const p = item.params;
+    switch (item.kind) {
+        case 'reindex':
+            setField('path', p.path);
+            break;
+        case 'thumbnails':
+            setField('path', p.path);
+            setField('thumbOnlyWorkers', p.workers);
+            setField('thumbOnlyOverwrite', p.overwrite);
+            break;
+        case 'convert_mp4':
+            setField('path', p.path);
+            break;
+        case 'cleanup':
+            for (const [id, key] of Object.entries({
+                path: 'path', deleteEmpty: 'delete_empty', deleteUnprobable: 'delete_unprobable',
+                deleteDuplicates: 'delete_duplicates', dryRun: 'dry_run',
+            })) setField(id, p[key]);
+            break;
+        case 'move':
+            setField('source', p.source);
+            setField('dest', p.dest);
+            setField('workers', p.workers);
+            break;
+        case 'move_item':
+            setField('itemPath', p.path);
+            setField('itemDest', p.dest);
+            setField('itemName', p.name);
+            setField('itemMerge', p.merge_into_dest);
+            setField('itemWorkers', p.workers);
+            break;
+        case 'delete_item':
+            setField('itemPath', p.path);
+            break;
+        case 'montage':
+            setField('mSources', (p.sources || []).join('\n'));
+            setField('mStart', datetimeField(p.start));
+            setField('mEnd', datetimeField(p.end));
+            setField('mName', p.name_contains);
+            setField('mOutput', p.output);
+            setField('mMode', p.clip_ratio == null ? 'target' : 'ratio');
+            setField('mTarget', p.target_duration == null ? '' : Number(p.target_duration) / 60);
+            setField('mRatio', p.clip_ratio);
+            for (const [id, key] of Object.entries({
+                mDuration: 'clip_duration', mWidth: 'width', mHeight: 'height', mFps: 'fps',
+                mWorkers: 'workers', mSeed: 'random_seed', mMaxPer: 'max_clips_per_video',
+                mMaxTotal: 'max_total_clips', mShuffle: 'shuffle_clips', mCuda: 'use_cuda',
+                mOverwrite: 'overwrite',
+            })) setField(id, p[key]);
+            break;
+        case 'optical_flow':
+            for (const [id, key] of Object.entries({
+                fVideo: 'video', fMaxFrames: 'max_frames', fStep: 'step', fAlgorithm: 'algorithm',
+                fCacheHeight: 'cache_height', fCacheDir: 'cache_dir', fDisPreset: 'dis_preset',
+                fRaftVariant: 'raft_variant', fRaftHeight: 'raft_max_height',
+                fRaftUpdates: 'raft_flow_updates', fRecompute: 'recompute',
+                fOverlay: 'overlay_output', fSideBySide: 'side_by_side', fAlpha: 'alpha',
+                fMaxFlow: 'max_flow', fArrowEvery: 'arrow_every', fArrowScale: 'arrow_scale',
+                fParticles: 'particles_output', fPCount: 'particle_count',
+                fPLifetime: 'particle_lifetime', fPFade: 'particle_fade',
+                fPSubsteps: 'particle_substeps', fPHeight: 'particle_height',
+                fPSeed: 'particle_seed', fPWhite: 'particle_white', fOverwrite: 'overwrite',
+            })) setField(id, p[key]);
+            break;
+        default:
+            throw new Error(`Cannot prefill job kind: ${item.kind}`);
+    }
+    if (item.kind === 'montage') $('mMode').dispatchEvent(new Event('change'));
+}
+
+async function prefillStudioJob(item) {
+    const p = item.params;
+    $('sInfo').textContent = 'Loading previous run...';
+    const compiled = await post('/api/studio/compile', { graph: p.graph, params: p.param_values || {} });
+    if (!compiled.ok) {
+        const problems = compiled.issues.filter(i => i.severity !== 'warning').map(i => i.message);
+        throw new Error(`The saved graph can't be run as-is: ${problems.join('; ') || 'open it in ffstudio first'}`);
+    }
+    const inputs = {};
+    for (const input of compiled.inputs) inputs[input.node] = p.inputs?.[input.node] ? [p.inputs[input.node]] : [];
+    const outputs = {};
+    for (const output of compiled.outputs) {
+        const path = p.outputs?.[output.node] || '';
+        outputs[output.node] = { dir: dirOf(path), name: path.split('/').pop(), dirTouched: true };
+    }
+    Object.assign(ST, {
+        doc: p.graph, graphId: p.graph_id || null, name: p.graph_name || 'Untitled graph',
+        compiled, inputs, outputs, params: { ...(p.param_values || {}) },
+    });
+    $('sGraph').querySelectorAll('[data-previous-run]').forEach(option => option.remove());
+    const option = el('option', { value: `previous:${item.job.id}`, 'data-previous-run': '' }, `${ST.name} (previous run)`);
+    $('sGraph').append(option);
+    $('sGraph').value = option.value;
+    $('sOverwrite').checked = Boolean(p.overwrite);
+    $('sInfo').replaceChildren(`Previous ${ST.name} run. `, el('a', { href: '/studio' }, 'Open in ffstudio'));
+    renderStudio();
+}
+
+async function runAgain(item) {
+    resetNewJob();
+    const option = $('kind').querySelector(`option[value="${item.kind}"]`);
+    if (!option) {
+        $('formMsg').className = 'msg error';
+        $('formMsg').textContent = `This job kind cannot be run again: ${item.kind}`;
+        openNewJob();
+        return;
+    }
+    if (option.dataset.rerunOnly != null) option.hidden = false;
+    $('kind').value = item.kind;
+    $('formMsg').textContent = '';
+    openNewJob();
+    try {
+        if (item.kind === 'studio') await prefillStudioJob(item);
+        else prefillMediaJob(item);
+        updateForm();
+        $('kind').focus();
+    } catch (e) {
+        $('formMsg').className = 'msg error';
+        $('formMsg').textContent = e.message;
     }
 }
 
@@ -631,6 +1102,7 @@ function render(page) {
     for (const item of page.items) {
         const job = item.job;
         const actions = el('td', {});
+        actions.append(el('button', { class: 'small', onclick: () => runAgain(item) }, 'Run again'), ' ');
         actions.append(el('button', { class: 'small', onclick: () => {
             if (expanded.has(job.id)) { expanded.delete(job.id); } else { expanded.add(job.id); fetchLogs(job.id); }
             render(page);
@@ -687,11 +1159,14 @@ async function init() {
     try {
         const cfg = await (await fetch('/api/job-config')).json();
         copyRoots = cfg.copy_source_roots;
+        cfgFlowCache = cfg.flow_cache_path;
         $('workerOff').classList.toggle('hidden', cfg.worker_enabled);
         galleryRoot = (await (await fetch('/api/fs/roots')).json()).find(r => r.scope === 'gallery')?.path ?? null;
     } catch (e) { /* config is optional for rendering */ }
     document.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => openPicker(b.dataset.pick)));
-    $('kind').addEventListener('change', () => { $('workers').value = $('kind').value === 'move' ? 4 : 2; updateForm(); });
+    $('kind').addEventListener('change', updateForm);
+    $('thumbs').addEventListener('change', updateForm);
+    $('sGraph').addEventListener('change', chooseGraph);
     $('dryRun').addEventListener('change', updateForm);
     $('fAlgorithm').addEventListener('change', updateForm);
     $('mMode').addEventListener('change', () => {
@@ -702,13 +1177,26 @@ async function init() {
     $('jobForm').addEventListener('submit', submitJob);
     $('filterStatus').addEventListener('change', refresh);
     $('filterKind').addEventListener('change', refresh);
-    $('workers').value = 2;
-    if ([...$('kind').options].some(o => o.value === query.get('kind'))) $('kind').value = query.get('kind');
+    $('newJobBtn').addEventListener('click', () => openNewJob(true));
+    $('newJobClose').addEventListener('click', closeNewJob);
+    $('cancelBtn').addEventListener('click', closeNewJob);
+    $('newJob').addEventListener('mousedown', (ev) => { if (ev.target === $('newJob')) closeNewJob(); });
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && !$('newJob').classList.contains('hidden') && !document.querySelector('.fp-modal:not(.fp-hidden)')) closeNewJob();
+    });
+    const defaultFields = [...$('jobForm').elements].filter(field => field.id);
+    newJobDefaults = new Map(defaultFields.map(field => [field.id, {
+        value: field.value, checked: field.type === 'checkbox' ? field.checked : undefined,
+    }]));
+    const wantKind = [...$('kind').options].some(o => o.value === query.get('kind') && o.dataset.rerunOnly == null);
+    if (wantKind) $('kind').value = query.get('kind');
     // From the gallery's "Optical flow..." menu: the video path is relative to the gallery root.
     const videoRel = query.get('video_rel');
     if (videoRel && galleryRoot) setFlowVideo(`${galleryRoot.replace(/\/+$/, '')}/${videoRel}`, videoRel);
     else if (query.get('video')) setFlowVideo(query.get('video'), null);
+    if (cfgFlowCache) $('fCacheDir').placeholder = cfgFlowCache;
     updateForm();
+    if (wantKind || videoRel || query.get('video')) openNewJob();
     refresh();
 }
 init();

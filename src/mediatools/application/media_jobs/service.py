@@ -22,7 +22,7 @@ from ...contracts import (
 from ...index_db import MediaJobCollection, MediaJobRecord
 from ...jobs import Job, JobManager, JobStatus, new_job_id
 from ..errors import InvalidJobRequestError, PathOutsideRootError
-from ..paths import resolve_allowed_source, resolve_under_root
+from ..paths import resolve_allowed_source, resolve_flow_cache_dir, resolve_under_root
 from . import fileops
 from .types import (
     CLEANUP,
@@ -89,6 +89,7 @@ class MediaJobService:
 
     root_path: Path
     copy_source_roots: tuple[Path, ...]
+    flow_cache_path: Path
     jobs: JobManager
     records: MediaJobCollection
     max_attempts: int = 3
@@ -150,6 +151,15 @@ class MediaJobService:
             raise InvalidJobRequestError(str(e)) from e
         if not video.is_file():
             raise InvalidJobRequestError(f"Video not found: {request.video}")
+        if request.cache_dir is not None:
+            try:
+                cache_dir = resolve_flow_cache_dir(
+                    request.cache_dir, self.flow_cache_path, (self.root_path, *self.copy_source_roots)
+                )
+            except PathOutsideRootError as e:
+                raise InvalidJobRequestError(str(e)) from e
+            if cache_dir.exists() and not cache_dir.is_dir():
+                raise InvalidJobRequestError(f"Cache directory is not a folder: {request.cache_dir}")
         outputs = [self._under_root(o) for o in (request.overlay_output, request.particles_output) if o is not None]
         for output in outputs:
             if output.exists() and not request.overwrite:

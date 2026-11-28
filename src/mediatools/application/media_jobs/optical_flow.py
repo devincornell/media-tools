@@ -18,7 +18,7 @@ import pydantic
 from ...contracts import OpticalFlowRequest
 from ...jobs import JobContext, PermanentJobError
 from ..errors import PathOutsideRootError
-from ..paths import resolve_allowed_source
+from ..paths import resolve_allowed_source, resolve_flow_cache_dir
 from .handlers import MAX_LISTED, Result, _Base, _span
 
 if typing.TYPE_CHECKING:
@@ -92,7 +92,7 @@ class OpticalFlowHandler(_Base):
             raft_flow_updates=req.raft_flow_updates,
         )
         try:
-            flow = await asyncio.to_thread(FlowVideo, source, settings, self.deps.flow_cache_path, req.max_frames)
+            flow = await asyncio.to_thread(FlowVideo, source, settings, self._cache_dir(req.cache_dir), req.max_frames)
         except OpticalFlowError as e:
             raise PermanentJobError(str(e), code="invalid_video") from e
         total = len(flow.pairs)
@@ -218,6 +218,19 @@ class OpticalFlowHandler(_Base):
             raise PermanentJobError(str(e), code="invalid_source") from e
         if not path.is_file():
             raise PermanentJobError(f"Video not found: {video}", code="not_found")
+        return path
+
+    def _cache_dir(self, cache_dir: str | None) -> Path:
+        if cache_dir is None:
+            return self.deps.flow_cache_path
+        try:
+            path = resolve_flow_cache_dir(
+                cache_dir, self.deps.flow_cache_path, (self.deps.root_path, *self.deps.copy_source_roots)
+            )
+        except PathOutsideRootError as e:
+            raise PermanentJobError(str(e), code="invalid_cache_dir") from e
+        if path.exists() and not path.is_dir():
+            raise PermanentJobError(f"Cache directory is not a folder: {cache_dir}", code="invalid_cache_dir")
         return path
 
     def _output(self, rel: str | None, overwrite: bool) -> Path | None:

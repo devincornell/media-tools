@@ -42,6 +42,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.job_config = JobConfigView(
             copy_source_roots=[str(p) for p in config.copy_source_roots],
             worker_enabled=config.run_worker,
+            flow_cache_path=str(config.flow_cache_path),
         )
         app.state.renderer = PageRenderer()
         if config.run_worker:

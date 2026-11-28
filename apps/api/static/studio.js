@@ -1,4 +1,4 @@
-/* Studio: a node editor for ffmpeg filtergraphs.
+/* ffstudio: a node editor for ffmpeg filtergraphs.
  *
  * The document (S.doc) has the exact shape of the server's FilterGraphDoc; every edit goes through
  * mutate() (undo history, draft autosave) and is compiled by the server, which returns the filtergraph,
@@ -2021,11 +2021,7 @@ $('fileAllVideos').addEventListener('click', () => {
 
 const RUN = { inputs: {}, outputs: {}, params: {} };
 
-function slug(s) {
-    return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'graph';
-}
 const dirOf = (p) => (p.includes('/') ? p.split('/').slice(0, -1).join('/') : '.');
-const joinPath = (dir, name) => (!dir || dir === '.' ? name : `${dir.replace(/\/+$/, '')}/${name}`);
 
 function openRun() {
     const c = S.compiled;
@@ -2054,39 +2050,7 @@ function openRun() {
 }
 
 function runItems() {
-    const c = S.compiled;
-    const multi = c.inputs.filter(i => (RUN.inputs[i.node] || []).length > 1);
-    if (multi.length > 1) return { error: 'Only one input can have several files (that input is processed as a batch).' };
-    for (const i of c.inputs) if (!(RUN.inputs[i.node] || []).length) return { error: `Choose a file for input "${i.name}".` };
-    const batch = multi[0];
-    const primary = batch || c.inputs[0];
-    const files = batch ? RUN.inputs[batch.node] : [null];
-    const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const width = String(files.length).length;
-    const items = files.map((file, idx) => {
-        const inputs = {};
-        for (const i of c.inputs) inputs[i.node] = batch && i.node === batch.node ? file : RUN.inputs[i.node][0];
-        const src = primary ? inputs[primary.node] : '';
-        const base = src ? src.split('/').pop() : 'output';
-        const dot = base.lastIndexOf('.');
-        const vars = {
-            stem: dot > 0 ? base.slice(0, dot) : base, name: base, ext: dot > 0 ? base.slice(dot + 1) : '',
-            graph: slug(S.meta.name), n: String(idx + 1).padStart(width, '0'), date,
-        };
-        const outputs = {};
-        for (const o of c.outputs) {
-            const r = RUN.outputs[o.node];
-            const name = r.name.replace(/\{(\w+)\}/g, (m, k) => (k === 'output' ? o.name : k in vars ? vars[k] : m));
-            outputs[o.node] = joinPath(r.dir.trim(), name);
-        }
-        return { inputs, outputs };
-    });
-    const seen = new Set();
-    for (const it of items) for (const p of Object.values(it.outputs)) {
-        if (seen.has(p)) return { items, error: `Two runs would write ${p}: add {stem} or {n} to the file name.` };
-        seen.add(p);
-    }
-    return { items };
+    return StudioRun.buildItems(S.compiled, RUN.inputs, RUN.outputs, S.meta.name);
 }
 
 function renderRunDialog() {

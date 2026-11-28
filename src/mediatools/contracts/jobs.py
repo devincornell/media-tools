@@ -214,6 +214,7 @@ class OpticalFlowRequest(_Contract):
     raft_variant: Annotated[Literal["small", "large"], Field(description="`large` is more accurate and needs more memory.")] = "small"
     raft_flow_updates: Annotated[int | None, Field(ge=1, le=64, description="`raft` refinement iterations; the model default if omitted. More is slower, not larger in memory.")] = None
     recompute: Annotated[bool, Field(description="Ignore cached flow for the selected pairs and overwrite it.")] = False
+    cache_dir: Annotated[str | None, Field(description="Absolute folder to cache flow in, created if missing; must be inside the server's default flow cache folder, the gallery root or a copy source root. Omit for the server default.")] = None
 
     overlay_output: Annotated[str | None, Field(description="Write the overlay video (flow drawn over the source) to this `.mp4` path relative to the gallery root.")] = None
     side_by_side: Annotated[bool, Field(description="Overlay video: show the original frame next to the overlay.")] = False
@@ -249,7 +250,7 @@ class MediaJobView(_Contract):
     '''A job together with its media-specific parameters and results.'''
 
     job: Annotated[JobView, Field(description="Generic lifecycle state.")]
-    kind: Annotated[str, Field(description="Short task name: reindex, thumbnails, cleanup, convert_mp4, move, move_item, delete_item, montage, optical_flow.")]
+    kind: Annotated[str, Field(description="Short task name: reindex, thumbnails, cleanup, convert_mp4, move, move_item, delete_item, montage, optical_flow, studio.")]
     target: Annotated[str | None, Field(description="Target directory relative to the gallery root.")]
     params: Annotated[dict[str, JsonValue], Field(description="Parameters the job was submitted with.")]
     result: Annotated[dict[str, JsonValue] | None, Field(description="Handler-written result summary, once available.")]
@@ -268,3 +269,4 @@ class JobConfigView(_Contract):
 
     copy_source_roots: Annotated[list[str], Field(description="Directories that move jobs may read from. Empty disables move jobs.")]
     worker_enabled: Annotated[bool, Field(description="Whether this server process runs a job worker.")]
+    flow_cache_path: Annotated[str, Field(description="Default folder optical flow jobs cache flow in.")]
