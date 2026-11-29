@@ -42,8 +42,16 @@ test_mongo_down:
 	docker rm -f mt-test-mongo
 
 
+
 ################################## API Server ##################################
-.PHONY: serve_dwhost serve_gopro worker
+.PHONY: serve_osiris serve_dwhost serve_gopro worker
+
+serve_osiris: SERVE_ROOT = /Users/devin/Movies/site
+serve_osiris: SERVE_THUMBS = /Users/devin/Movies/site_thumbs
+serve_osiris: SERVE_DB = mediatools
+serve_osiris: SERVE_PORT = 8000
+serve_osiris: SERVE_COPY_ROOTS = /Users/devin
+serve_osiris: SERVE_SUDO = 
 
 serve_dwhost: SERVE_ROOT = /mnt/hdd-b/.sys/
 serve_dwhost: SERVE_THUMBS = /mnt/hdd-b/.dwhelper_thumbs/
@@ -62,7 +70,7 @@ serve_gopro: SERVE_COPY_ROOTS =
 # SERVE_WORKERS: jobs run at once (default 4).
 # SERVE_SUDO=sudo runs the server as root using the venv Python directly (not `uv run`, which would
 # leave root-owned files in .venv and uv's cache). No bytecode is written so the repo stays user-owned.
-serve_dwhost serve_gopro:
+serve_osiris serve_dwhost serve_gopro:
 	$(if $(SERVE_SUDO),$(SERVE_SUDO) env PYTHONDONTWRITEBYTECODE=1 .venv/bin/python,uv run --group api python) -m apps.api \
 		--root-path "$(SERVE_ROOT)" \
 		--thumb-path "$(SERVE_THUMBS)" \
@@ -70,6 +78,7 @@ serve_dwhost serve_gopro:
 		$(foreach r,$(SERVE_COPY_ROOTS),--copy-source-root "$(r)") \
 		$(if $(SERVE_WORKERS),--worker-concurrency $(SERVE_WORKERS)) \
 		--port $(SERVE_PORT)
+
 
 worker:
 	uv run --group api python -m apps.worker
