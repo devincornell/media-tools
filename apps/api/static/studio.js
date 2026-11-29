@@ -2442,20 +2442,42 @@ async function init() {
     }
     await refreshAiStatus();
     await loadLibrary();
-    loadExamples();
+    await loadExamples();
     api('/api/job-config').then(cfg => {
         if (!cfg.worker_enabled) $('workerNote').textContent = 'This server runs no job worker; runs wait for a separate worker process.';
     }).catch(() => {});
 
-    const wanted = new URLSearchParams(location.search).get('graph');
+    const query = new URLSearchParams(location.search);
+    const wanted = query.get('graph');
+    const exampleId = query.get('example');
     let draft = null;
     try { draft = JSON.parse(localStorage.getItem('studio.draft') || 'null'); } catch (e) { draft = null; }
-    if (draft?.doc && (!wanted || (draft.meta?.id === wanted && draft.dirty))) {
+    if (draft?.doc && !exampleId && (!wanted || (draft.meta?.id === wanted && draft.dirty))) {
         await loadDoc(draft.doc, draft.meta || {}, { dirty: Boolean(draft.dirty) });
+    } else if (exampleId) {
+        const example = S.examples.find(item => item.id === exampleId);
+        if (!example) {
+            toast(`Unknown ffstudio preset: ${exampleId}`, true);
+            await loadDoc(starterDoc(), {});
+        } else {
+            const doc = clone(example.graph);
+            await loadDoc(doc, {
+                name: example.title,
+                description: `${example.summary}\n\n${example.explanation}`,
+                tags: [example.category.toLowerCase()],
+            }, { dirty: true });
+        }
     } else if (wanted) {
         try {
             const g = await api(`${API}/graphs/${encodeURIComponent(wanted)}`);
-            await loadDoc(g.graph, { id: g.id, name: g.name, description: g.description, tags: g.tags, revision: g.revision });
+            const doc = clone(g.graph);
+            await loadDoc(doc, {
+                id: g.id,
+                name: g.name,
+                description: g.description,
+                tags: g.tags,
+                revision: g.revision,
+            });
         } catch (e) {
             toast(e.message, true);
             await loadDoc(starterDoc(), {});

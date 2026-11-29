@@ -438,6 +438,31 @@ def test_gallery_page_has_card_menus_and_jobs_viewer(client: TestClient):
     assert 'id="clipStream"' in html and "openClipStream(" in html
     assert html.count('class="card-menu-btn"') == 3  # two videos and the `trip` folder
     assert 'data-path="long_video.mp4"' in html and 'id="jobsPanel"' in html
+    assert "Rescan + thumbnails" in html
+    assert "> Upload here" in html and '/upload?dest=.' in html
+    assert 'id="playbackModeBtn"' in html and 'id="nextOrderBtn"' in html
+    assert 'id="playbackModeBtn"' in html and html.count('class="nav-btn playback-mode-btn"') == 1
+    assert html.count('class="nav-btn next-order-btn"') == 1
+    assert "PLAYBACK_MODES = ['stop', 'loop', 'next']" in html
+    assert "nextOrderBtn" in html and "orderButton.disabled = playbackMode !== 'next'" in html
+    assert "autoplayCountdown" not in html and "Next video starting in" not in html
+    assert "showAutoplayCountdown" not in html and "proceedToNextVideo" not in html
+    assert "if (playbackMode !== 'next') return;" in html
+    assert 'id="videoPlaylist"' not in html and "populatePlaylist(" not in html
+    assert "video-card-menu" in html and "card-metadata" in html
+    assert "renderTransformLibrary" in html and "file operations" in html.lower()
+    assert "api/studio/graphs" in html and "api/studio/examples" not in html
+    assert "kind=studio&graph=" in html and "video_rel=" in html
+    assert "/studio?graph=" not in html
+    assert "Copy relative path" not in html  # labels are generated dynamically in the JS
+    assert "Relative path" in html and "Index hash" in html
+    assert "data-details=" in html and "absolute_path" in html
+
+    jobs = client.get("/jobs").text
+    assert "selectStudioGraph" in jobs
+    assert "query.get('graph')" in jobs
+    assert "ST.inputs[first.node] = [videoRel]" in jobs
+    assert "kind === 'studio'" in jobs
 
 
 def test_favorite_folders_sort_first(tmp_path: Path):

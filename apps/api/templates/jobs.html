@@ -540,7 +540,7 @@ function updateForm() {
         });
     }
     document.querySelectorAll('.thumb-opt').forEach(n => n.classList.toggle('hidden', !$('thumbs').checked));
-    if (kind === 'studio') loadGraphList();
+    if (kind === 'studio') loadGraphList().catch(() => {});
 }
 
 function buildRequest(kind) {
@@ -694,7 +694,10 @@ function openNewJob(reset = false) {
 function closeNewJob() { $('newJob').classList.add('hidden'); }
 
 // ---------------------------------------------------------------- ffstudio graphs
-const ST = { listed: false, examples: [], doc: null, graphId: null, name: '', compiled: null, inputs: {}, outputs: {}, params: {}, seq: 0 };
+const ST = {
+    listed: false, loadPromise: null, examples: [], doc: null, graphId: null, name: '',
+    compiled: null, inputs: {}, outputs: {}, params: {}, seq: 0,
+};
 const dirOf = (p) => (p.includes('/') ? p.split('/').slice(0, -1).join('/') : '.');
 
 async function getJson(url, opts) {
@@ -706,19 +709,26 @@ async function getJson(url, opts) {
 
 async function loadGraphList() {
     if (ST.listed) return;
-    ST.listed = true;
-    try {
-        const [graphs, examples] = await Promise.all([getJson('/api/studio/graphs'), getJson('/api/studio/examples')]);
-        ST.examples = examples.items;
-        const select = $('sGraph');
-        if (graphs.items.length) {
-            select.append(el('optgroup', { label: 'Saved graphs' }, ...graphs.items.map(g => el('option', { value: `saved:${g.id}` }, g.name))));
+    if (ST.loadPromise) return ST.loadPromise;
+    ST.loadPromise = (async () => {
+        try {
+            const [graphs, examples] = await Promise.all([getJson('/api/studio/graphs'), getJson('/api/studio/examples')]);
+            ST.examples = examples.items;
+            const select = $('sGraph');
+            select.querySelectorAll('optgroup').forEach(group => group.remove());
+            if (graphs.items.length) {
+                select.append(el('optgroup', { label: 'Saved graphs' }, ...graphs.items.map(g => el('option', { value: `saved:${g.id}` }, g.name))));
+            }
+            select.append(el('optgroup', { label: 'Examples' }, ...examples.items.map(x => el('option', { value: `example:${x.id}` }, `${x.category}: ${x.title}`))));
+            ST.listed = true;
+        } catch (e) {
+            $('sInfo').textContent = `Could not load graphs: ${e.message}`;
+            throw e;
+        } finally {
+            ST.loadPromise = null;
         }
-        select.append(el('optgroup', { label: 'Examples' }, ...examples.items.map(x => el('option', { value: `example:${x.id}` }, `${x.category}: ${x.title}`))));
-    } catch (e) {
-        ST.listed = false;
-        $('sInfo').textContent = `Could not load graphs: ${e.message}`;
-    }
+    })();
+    return ST.loadPromise;
 }
 
 function studioReset() {
@@ -744,6 +754,7 @@ async function chooseGraph() {
             const x = ST.examples.find(e => e.id === id);
             doc = x.graph; name = x.title; description = x.summary; link = '/studio';
         }
+
         const compiled = await getJson('/api/studio/compile', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ graph: doc, params: {} }),
         });
@@ -762,6 +773,22 @@ async function chooseGraph() {
         renderStudio();
     } catch (e) {
         if (seq === ST.seq) info.replaceChildren(el('span', { class: 'danger' }, e.message));
+    }
+}
+
+async function selectStudioGraph(graphId, videoRel) {
+    await loadGraphList();
+    const option = Array.from($('sGraph').options).find(
+        item => item.value === `saved:${graphId}`,
+    );
+    if (!option) throw new Error('The saved ffstudio graph is no longer available.');
+    $('sGraph').value = option.value;
+    await chooseGraph();
+    if (!ST.compiled) throw new Error('The saved ffstudio graph could not be prepared for running.');
+    if (videoRel && ST.compiled.inputs.length) {
+        const first = ST.compiled.inputs[0];
+        ST.inputs[first.node] = [videoRel];
+        renderStudio();
     }
 }
 
@@ -1205,8 +1232,21 @@ async function init() {
     if (wantKind) $('kind').value = query.get('kind');
     // From the gallery's "Optical flow..." menu: the video path is relative to the gallery root.
     const videoRel = query.get('video_rel');
-    if (videoRel && galleryRoot) setFlowVideo(`${galleryRoot.replace(/\/+$/, '')}/${videoRel}`, videoRel);
-    else if (query.get('video')) setFlowVideo(query.get('video'), null);
+    if (query.get('kind') === 'studio') {
+        const graphId = query.get('graph');
+        if (graphId) {
+            try {
+                await selectStudioGraph(graphId, videoRel);
+            } catch (e) {
+                $('formMsg').className = 'msg error';
+                $('formMsg').textContent = e.message;
+            }
+        }
+    } else if (videoRel && galleryRoot) {
+        setFlowVideo(`${galleryRoot.replace(/\/+$/, '')}/${videoRel}`, videoRel);
+    } else if (query.get('video')) {
+        setFlowVideo(query.get('video'), null);
+    }
     if (cfgFlowCache) $('fCacheDir').placeholder = cfgFlowCache;
     updateForm();
     if (wantKind || videoRel || query.get('video')) openNewJob();

@@ -107,7 +107,7 @@ Run in Docker (reads the documented settings from `.env`; runs as UID/GID 1000 b
 docker compose up -d --build
 ```
 
-Browse `/page/`, `/reel/`, `/browse` (a Finder-style tree of every indexed folder and file, with each folder's recursive size and share of the library), or the JSON API under `/api` (docs at `/docs`). A typed client is included in the package:
+Browse `/page/`, `/reel/`, `/browse` (a Finder-style tree of every indexed folder and file, with each folder's recursive size and share of the library), or the JSON API under `/api` (docs at `/docs`). Gallery pages can rescan and generate thumbnails together, upload into the current folder, and play videos with continuous, loop, or shuffled ordering. A video's options dialog shows copyable file details and links to optical flow and the saved ffstudio graphs in the user's library; linked graphs open with the current video assigned to their first input. A typed client is included in the package:
 
 ```python
 from mediatools.client import GalleryClient

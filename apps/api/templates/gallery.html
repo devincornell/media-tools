@@ -74,9 +74,12 @@
                 </p>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center;">
-                <button type="button" class="btn" id="rescanBtn" data-folder="{{ page_path_rel }}" onclick="rescanFolder(this)" title="Rescan this folder for new or removed files">
-                    <i class="fas fa-rotate" aria-hidden="true"></i> Rescan
+                <button type="button" class="btn" id="rescanBtn" data-folder="{{ page_path_rel }}" onclick="rescanFolder(this)" title="Rescan this folder and generate missing thumbnails">
+                    <i class="fas fa-rotate" aria-hidden="true"></i> Rescan + thumbnails
                 </button>
+                <a class="btn" href="/upload?dest={{ page_path_rel | urlencode }}" title="Upload files directly into this folder">
+                    <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload here
+                </a>
                 <button type="button" class="btn btn-primary" id="clipStreamBtn" data-folder="{{ page_path_rel }}" onclick="openClipStream(this.dataset.folder)" title="Random clips from this folder and all subfolders">
                     <i class="fas fa-shuffle" aria-hidden="true"></i> Shuffle clips
                 </button>
@@ -109,10 +112,6 @@
                     <i class="fas fa-square-check" aria-hidden="true"></i><span class="btn-label">Select</span>
                 </button>
             </div>
-            <label class="toggle" title="Play the next video automatically">
-                <input type="checkbox" id="globalAutoplayCheckbox" class="autoplay-checkbox">
-                <span>Autoplay</span>
-            </label>
             <div class="tool-group view-toggle" role="group" aria-label="Layout">
                 <button type="button" class="view-btn active" data-mode="grid" aria-pressed="true" onclick="setViewMode('grid')" title="Grid view">
                     <i class="fas fa-table-cells" aria-hidden="true"></i><span class="visually-hidden">Grid view</span>
@@ -192,6 +191,24 @@
                              data-video-title="{{ vid.vid_title }}"
                              data-video-info="{{ vid.duration_str }} | {{ vid.vid_size_str }} | {{ vid.res_str }}"
                              data-video-duration="{{ vid.duration }}"
+                             data-details='{{ {
+                                 "file_name": vid.file_name,
+                                 "absolute_path": vid.absolute_path,
+                                 "relative_path": vid.vid_path_rel,
+                                 "duration": vid.duration_str,
+                                 "size": vid.vid_size_str,
+                                 "resolution": vid.res_str,
+                                 "format": vid.format_long_name,
+                                 "video_codec": vid.video_codec,
+                                 "audio_codec": vid.audio_codec,
+                                 "pixel_format": vid.pixel_format,
+                                 "frame_rate": vid.frame_rate_str,
+                                 "bit_rate": vid.bit_rate_str,
+                                 "streams": vid.stream_count,
+                                 "created": vid.created,
+                                 "modified": vid.modified,
+                                 "hash": vid.hash
+                             } | tojson }}'
                              onclick="openPlayer(this)">
                             <div class="thumbnail-image-wrapper">
                                 <div class="thumbnail-info-popover">
@@ -237,6 +254,24 @@
                              data-video-title="{{ vid.vid_title }}"
                              data-video-info="{{ vid.duration_str }} | {{ vid.vid_size_str }} | {{ vid.res_str }}"
                              data-video-duration="{{ vid.duration }}"
+                             data-details='{{ {
+                                 "file_name": vid.file_name,
+                                 "absolute_path": vid.absolute_path,
+                                 "relative_path": vid.vid_path_rel,
+                                 "duration": vid.duration_str,
+                                 "size": vid.vid_size_str,
+                                 "resolution": vid.res_str,
+                                 "format": vid.format_long_name,
+                                 "video_codec": vid.video_codec,
+                                 "audio_codec": vid.audio_codec,
+                                 "pixel_format": vid.pixel_format,
+                                 "frame_rate": vid.frame_rate_str,
+                                 "bit_rate": vid.bit_rate_str,
+                                 "streams": vid.stream_count,
+                                 "created": vid.created,
+                                 "modified": vid.modified,
+                                 "hash": vid.hash
+                             } | tojson }}'
                              onclick="openPlayer(this)">
                             <div class="thumbnail-image-wrapper">
                                 <div class="thumbnail-info-popover">
@@ -312,16 +347,6 @@
                 <i class="fas fa-times"></i>
             </button>
             
-            <!-- Auto-play Countdown Overlay -->
-            <div class="autoplay-countdown" id="autoplayCountdown">
-                <div>Next video starting in</div>
-                <div class="countdown-number" id="countdownNumber">3</div>
-                <div class="countdown-actions">
-                    <button class="countdown-btn" onclick="proceedToNextVideo()">Play Now</button>
-                    <button class="countdown-btn secondary" onclick="cancelAutoplay()">Cancel</button>
-                </div>
-            </div>
-            
             <div class="player-info">
                 <h2 class="player-title" id="videoTitle"></h2>
                 <p class="player-details" id="videoInfo"></p>
@@ -350,13 +375,15 @@
                     <option value="8">8×</option>
                 </select>
                 
-                <div class="autoplay-control">
-                    <label class="autoplay-label">
-                        <input type="checkbox" id="autoplayCheckbox" class="autoplay-checkbox">
-                        <span class="autoplay-text">
-                            <i class="fas fa-play-circle"></i> 
-                        </span>
-                    </label>
+                <div class="player-mode-group" role="group" aria-label="Playback modes">
+                    <button type="button" class="nav-btn playback-mode-btn" id="playbackModeBtn" onclick="cyclePlaybackMode()" title="Stop after this video">
+                        <i class="fas fa-stop" aria-hidden="true"></i>
+                        <span class="visually-hidden">Stop after this video</span>
+                    </button>
+                    <button type="button" class="nav-btn next-order-btn" id="nextOrderBtn" aria-pressed="false" onclick="toggleNextOrder()" title="Play videos in gallery order" disabled>
+                        <i class="fas fa-list-ol" aria-hidden="true"></i>
+                        <span class="visually-hidden">Play videos in gallery order</span>
+                    </button>
                 </div>
                 
                 <button class="nav-btn" onclick="navigateVideo(1)" title="Next Video">
@@ -379,18 +406,6 @@
                     </div>
                 </div>
                 
-                <!-- Video Playlist -->
-                <div class="video-playlist" id="videoPlaylist">
-                    <div class="playlist-header">
-                        <h3>Playlist</h3>
-                        <button class="playlist-toggle" onclick="togglePlaylist()" title="Toggle Playlist">
-                            <i class="fas fa-chevron-up"></i>
-                        </button>
-                    </div>
-                    <div class="playlist-content" id="playlistContent">
-                        <!-- Playlist items will be populated by JavaScript -->
-                    </div>
-                </div>
             </div>
         </div>
     </div>
@@ -491,6 +506,17 @@
         };
 
         let currentThumbnail = null;
+        const PLAYBACK_MODES = ['stop', 'loop', 'next'];
+        const savedPlaybackMode = localStorage.getItem('videoPlaybackMode');
+        let playbackMode = PLAYBACK_MODES.includes(savedPlaybackMode)
+            ? savedPlaybackMode
+            : localStorage.getItem('videoLoop') === 'true'
+                ? 'loop'
+                : localStorage.getItem('videoAutoplay') === 'true'
+                    ? 'next'
+                    : 'stop';
+        let shuffleNext = localStorage.getItem('videoShuffle') === 'true';
+        const shufflePlayed = new Set();
         let currentViewMode = 'grid';
 
         // View Mode Toggle
@@ -634,10 +660,12 @@
 
         function closeCardMenu() {
             openMenu?.remove();
+            openMenu?.backdrop?.remove();
             openMenu = null;
         }
 
         function placeCardMenu(menu, button) {
+            if (menu.classList.contains('video-card-menu')) return;
             const anchor = button.getBoundingClientRect();
             const size = menu.getBoundingClientRect();
             const left = Math.max(8, Math.min(anchor.right - size.width, window.innerWidth - size.width - 8));
@@ -656,16 +684,14 @@
 
             const isFolder = card.dataset.type === 'folder';
             const isFavorite = card.dataset.favorite === 'true';
-            const menu = jobEl('div', 'card-menu', null);
+            const menu = jobEl('div', `card-menu ${isFolder ? 'simple-card-menu' : 'video-card-menu'}`, null);
             menu.card = card;
-            menu.setAttribute('role', 'menu');
-
-            const info = jobEl('div', 'card-menu-info');
-            info.hidden = true;
-            info.append(...Array.from(card.querySelector('.thumbnail-info-popover').childNodes, n => n.cloneNode(true)));
+            menu.setAttribute('role', 'dialog');
+            menu.setAttribute('aria-modal', 'true');
+            menu.setAttribute('aria-label', `Options for ${card.dataset.path}`);
 
             const item = (icon, label, className, action) => {
-                const btn = jobEl('button', `card-menu-item ${className}`);
+                const btn = jobEl('button', `card-menu-item ${className || ''}`);
                 btn.type = 'button';
                 btn.setAttribute('role', 'menuitem');
                 btn.append(jobEl('i', icon), label);
@@ -673,22 +699,157 @@
                 return btn;
             };
             const run = (fn) => () => { closeCardMenu(); fn(card); };
+            const actionGroup = (title, icon, children, expanded = false) => {
+                const details = jobEl('details', 'card-action-group');
+                details.open = expanded;
+                const summary = jobEl('summary');
+                summary.append(jobEl('i', icon), title, jobEl('i', 'fas fa-chevron-right chevron'));
+                details.append(summary, ...children);
+                return details;
+            };
+            const title = jobEl('div', 'card-menu-title');
+            title.append(jobEl('span', null, card.dataset.path.split('/').pop()));
+            const close = jobEl('button', 'card-menu-close');
+            close.type = 'button';
+            close.title = 'Close';
+            close.setAttribute('aria-label', 'Close');
+            close.append(jobEl('i', 'fas fa-xmark'));
+            close.onclick = closeCardMenu;
+            title.append(close);
 
-            menu.append(...[
-                jobEl('div', 'card-menu-title', card.dataset.path.split('/').pop()),
-                info,
-                item(isFavorite ? 'fas fa-star' : 'far fa-star', isFavorite ? 'Remove favorite' : 'Add to favorites', 'fav', run(toggleFavorite)),
+            const body = jobEl('div', 'card-menu-body');
+            const detailsPane = jobEl('section', 'card-menu-details');
+            detailsPane.setAttribute('aria-label', 'Item details');
+            if (!isFolder) {
+                const details = JSON.parse(card.dataset.details || '{}');
+                const copyRow = (label, value) => {
+                    const row = jobEl('div', 'card-copy-row');
+                    const valueNode = jobEl('span', 'card-menu-value', value || '—');
+                    valueNode.title = value || '';
+                    const copy = jobEl('button', 'card-copy-btn');
+                    copy.type = 'button';
+                    copy.title = `Copy ${label.toLowerCase()}`;
+                    copy.setAttribute('aria-label', `Copy ${label.toLowerCase()}`);
+                    copy.append(jobEl('i', 'fas fa-copy'));
+                    copy.onclick = () => copyText(value || '');
+                    row.append(jobEl('span', 'card-detail-label', label), valueNode, copy);
+                    return row;
+                };
+                detailsPane.append(
+                    jobEl('h3', null, 'File details'),
+                    copyRow('Filename', details.file_name),
+                    copyRow('Absolute path', details.absolute_path),
+                    copyRow('Relative path', details.relative_path),
+                    copyRow('Index hash', details.hash),
+                );
+                const metadata = [
+                    ['Duration', details.duration],
+                    ['File size', details.size],
+                    ['Resolution', details.resolution],
+                    ['Container', details.format],
+                    ['Video codec', details.video_codec],
+                    ['Audio codec', details.audio_codec],
+                    ['Pixel format', details.pixel_format],
+                    ['Frame rate', details.frame_rate],
+                    ['Bitrate', details.bit_rate],
+                    ['Streams', details.streams],
+                    ['Media created', details.created],
+                    ['File modified', details.modified],
+                ];
+                const list = jobEl('dl', 'card-metadata');
+                for (const [label, value] of metadata) {
+                    list.append(jobEl('dt', null, label), jobEl('dd', null, value == null || value === '' ? '—' : String(value)));
+                }
+                detailsPane.append(list);
+            } else {
+                detailsPane.append(jobEl('h3', null, 'Folder details'));
+                const info = Array.from(card.querySelector('.thumbnail-info-popover').childNodes, n => n.cloneNode(true));
+                detailsPane.append(...info);
+            }
+
+            const actions = jobEl('nav', 'card-menu-actions');
+            actions.setAttribute('aria-label', 'Actions');
+            actions.append(item(
+                isFavorite ? 'fas fa-star' : 'far fa-star',
+                isFavorite ? 'Remove favorite' : 'Add to favorites',
+                'fav',
+                run(toggleFavorite),
+            ));
+            actions.append(actionGroup('File operations', 'fas fa-file-pen', [
                 item('fas fa-share', 'Move to...', '', run(startMove)),
                 item('fas fa-pen', 'Rename...', '', run(startRename)),
-                item('fas fa-circle-info', 'Info', '', () => { info.hidden = !info.hidden; placeCardMenu(menu, button); }),
-                card.dataset.type === 'video'
-                    ? item('fas fa-wind', 'Optical flow...', '', run(c => { location.href = `/jobs?kind=optical_flow&video_rel=${encodeURIComponent(c.dataset.path)}`; }))
-                    : null,
                 item('fas fa-trash', isFolder ? 'Delete folder...' : 'Delete...', 'danger', run(startDelete)),
-            ].filter(Boolean));
+            ], true));
+            if (!isFolder) {
+                const libraryHost = jobEl('div', 'card-transform-library', 'Loading saved ffstudio graphs…');
+                const transforms = actionGroup('Transformations', 'fas fa-wand-magic-sparkles', [
+                    item('fas fa-wind', 'Optical flow…', '', run(c => {
+                        location.href = `/jobs?kind=optical_flow&video_rel=${encodeURIComponent(c.dataset.path)}`;
+                    })),
+                    jobEl('div', 'card-menu-subtitle', 'Saved ffstudio graphs'),
+                    libraryHost,
+                ], true);
+                actions.append(transforms);
+                renderTransformLibrary(libraryHost, card);
+            }
+            body.append(detailsPane, actions);
+            menu.append(title, body);
+            if (!isFolder) {
+                menu.backdrop = jobEl('div', 'card-menu-backdrop');
+                menu.backdrop.onclick = closeCardMenu;
+                document.body.append(menu.backdrop);
+            }
             document.body.append(menu);
             placeCardMenu(menu, button);
             openMenu = menu;
+        }
+
+        async function renderTransformLibrary(host, card) {
+            try {
+                const response = await fetch('/api/studio/graphs');
+                if (!response.ok) throw new Error(await apiError(response));
+                const page = await response.json();
+                if (!page.items.length) {
+                    host.replaceChildren(jobEl(
+                        'p',
+                        'card-library-empty',
+                        'No saved graphs yet. Save a graph in ffstudio to use it here.',
+                    ));
+                    return;
+                }
+                host.replaceChildren(...page.items.map(graph => {
+                    const button = jobEl('button', 'card-menu-item library-item');
+                    button.type = 'button';
+                    button.title = graph.description || graph.name;
+                    button.append(
+                        jobEl('i', 'fas fa-diagram-project'),
+                        jobEl('span', 'library-title', graph.name),
+                    );
+                    button.onclick = () => {
+                        closeCardMenu();
+                        location.href = `/jobs?kind=studio&graph=${encodeURIComponent(graph.id)}&video_rel=${encodeURIComponent(card.dataset.path)}`;
+                    };
+                    return button;
+                }));
+            } catch (error) {
+                host.className = 'card-transform-library error';
+                host.textContent = `Could not load saved ffstudio graphs: ${error.message}`;
+            }
+        }
+
+        async function copyText(value) {
+            try {
+                await navigator.clipboard.writeText(value);
+            } catch (error) {
+                const field = document.createElement('textarea');
+                field.value = value;
+                field.style.position = 'fixed';
+                field.style.opacity = '0';
+                document.body.append(field);
+                field.select();
+                document.execCommand('copy');
+                field.remove();
+            }
         }
 
         async function startMove(card) {
@@ -748,15 +909,19 @@
             const path = btn.dataset.folder || '.';
             btn.disabled = true;
             try {
-                const response = await fetch('/api/jobs/reindex', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ path }),
-                });
-                if (!response.ok) throw new Error(await apiError(response));
+                for (const endpoint of ['reindex', 'thumbnails']) {
+                    const response = await fetch(`/api/jobs/${endpoint}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ path }),
+                    });
+                    if (!response.ok) {
+                        throw new Error(`${endpoint === 'reindex' ? 'rescan' : 'thumbnails'}: ${await apiError(response)}`);
+                    }
+                }
                 setJobsPanel(true);
             } catch (err) {
-                alert(`Could not start rescan: ${err.message}`);
+                alert(`Could not start rescan and thumbnails: ${err.message}`);
             } finally {
                 btn.disabled = false;
             }
@@ -1264,6 +1429,10 @@
 
         // Video Player Functions
         function openPlayer(thumbnailElement) {
+            const playerWasOpen = document.getElementById('videoPlayer').style.display === 'block';
+            if (!playerWasOpen && playbackMode === 'next' && shuffleNext) {
+                shufflePlayed.clear();
+            }
             currentThumbnail = thumbnailElement;
             const videoSrc = thumbnailElement.dataset.videoSrc;
             const videoTitle = thumbnailElement.dataset.videoTitle;
@@ -1277,10 +1446,9 @@
             document.getElementById('videoElement').load();
             document.getElementById('videoPlayer').style.display = 'block';
             document.body.style.overflow = 'hidden';
-            
-            // Populate and show playlist
-            populatePlaylist();
-            updateActivePlaylistItem(thumbnailElement);
+            document.getElementById('videoElement').loop = playbackMode === 'loop';
+            if (shuffleNext && playbackMode === 'next') shufflePlayed.add(thumbnailElement);
+            renderPlaybackControls();
             
             // Set up auto-play event listener
             setupAutoPlayListener();
@@ -1288,7 +1456,6 @@
 
         function setupAutoPlayListener() {
             const video = document.getElementById('videoElement');
-            const autoplayCheckbox = document.getElementById('autoplayCheckbox');
             
             // Remove existing event listener to avoid duplicates
             video.removeEventListener('ended', handleVideoEnd);
@@ -1298,63 +1465,14 @@
         }
 
         function handleVideoEnd() {
-            const autoplayCheckbox = document.getElementById('autoplayCheckbox');
-            
-            if (autoplayCheckbox.checked) {
-                // Check if there's a next video
-                const allVideoThumbnails = Array.from(document.querySelectorAll('.thumbnail[data-video-src]'));
-                const currentIndex = allVideoThumbnails.indexOf(currentThumbnail);
-                
-                if (currentIndex < allVideoThumbnails.length - 1) {
-                    // There is a next video, show countdown
-                    showAutoplayCountdown();
-                } else {
-                    // No more videos, just finish
-                    console.log('Reached end of playlist');
-                }
+            if (playbackMode === 'loop') {
+                const video = document.getElementById('videoElement');
+                video.currentTime = 0;
+                video.play();
+                return;
             }
-        }
-
-        let autoplayCountdownInterval;
-        let autoplayCountdownTimeLeft;
-
-        function showAutoplayCountdown() {
-            const countdownOverlay = document.getElementById('autoplayCountdown');
-            const countdownNumber = document.getElementById('countdownNumber');
-            
-            autoplayCountdownTimeLeft = 0; // 5 second countdown
-            countdownNumber.textContent = autoplayCountdownTimeLeft;
-            countdownOverlay.style.display = 'block';
-            
-            autoplayCountdownInterval = setInterval(() => {
-                if (autoplayCountdownTimeLeft <= 0) {
-                    clearInterval(autoplayCountdownInterval);
-                    proceedToNextVideo();
-                }
-                autoplayCountdownTimeLeft--;
-                countdownNumber.textContent = autoplayCountdownTimeLeft;
-                
-            }, 1000);
-        }
-
-        function proceedToNextVideo() {
-            const countdownOverlay = document.getElementById('autoplayCountdown');
-            countdownOverlay.style.display = 'none';
-            
-            if (autoplayCountdownInterval) {
-                clearInterval(autoplayCountdownInterval);
-            }
-            
+            if (playbackMode !== 'next') return;
             navigateVideo(1);
-        }
-
-        function cancelAutoplay() {
-            const countdownOverlay = document.getElementById('autoplayCountdown');
-            countdownOverlay.style.display = 'none';
-            
-            if (autoplayCountdownInterval) {
-                clearInterval(autoplayCountdownInterval);
-            }
         }
 
         function closePlayer() {
@@ -1363,8 +1481,6 @@
             video.pause();
             // Remove auto-play event listener
             video.removeEventListener('ended', handleVideoEnd);
-            // Clean up countdown
-            cancelAutoplay();
             // Close dropdown if open
             const dropdown = document.getElementById('actionMenuDropdown');
             if (dropdown) dropdown.classList.remove('show');
@@ -1391,7 +1507,6 @@
 
             if (!e.target.closest('.card-menu')) closeCardMenu();
         });
-        window.addEventListener('scroll', closeCardMenu, true);
         window.addEventListener('resize', closeCardMenu);
         window.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape') return;
@@ -1419,19 +1534,22 @@
         // Navigation functions for buttons
         function navigateVideo(direction) {
             if (!currentThumbnail) return;
+            const nextThumbnail = nextVideoThumbnail(direction);
+            if (nextThumbnail) openPlayer(nextThumbnail);
+        }
 
-            const allVideoThumbnails = Array.from(document.querySelectorAll('.thumbnail[data-video-src]'));
-            const currentIndex = allVideoThumbnails.indexOf(currentThumbnail);
-            let nextIndex;
-
-            if (direction === -1) {
-                nextIndex = (currentIndex - 1 + allVideoThumbnails.length) % allVideoThumbnails.length;
-            } else {
-                nextIndex = (currentIndex + 1) % allVideoThumbnails.length;
+        function nextVideoThumbnail(direction) {
+            const videos = Array.from(document.querySelectorAll('.thumbnail[data-video-src]'));
+            const currentIndex = videos.indexOf(currentThumbnail);
+            if (!videos.length || currentIndex < 0) return null;
+            if (direction > 0 && playbackMode === 'next' && shuffleNext && videos.length > 1) {
+                const candidates = videos.filter(item => !shufflePlayed.has(item));
+                if (!candidates.length) return null;
+                return candidates[Math.floor(Math.random() * candidates.length)];
             }
-
-            const nextThumbnail = allVideoThumbnails[nextIndex];
-            openPlayer(nextThumbnail);
+            const nextIndex = currentIndex + direction;
+            if (nextIndex >= 0 && nextIndex < videos.length) return videos[nextIndex];
+            return direction < 0 ? videos[videos.length - 1] : null;
         }
 
         function navigateImage(direction) {
@@ -1454,69 +1572,6 @@
             }
         }
 
-        // Playlist Functions
-        function populatePlaylist() {
-            const playlistContent = document.getElementById('playlistContent');
-            const allVideoThumbnails = Array.from(document.querySelectorAll('.thumbnail[data-video-src]'));
-            
-            playlistContent.innerHTML = '';
-            
-            allVideoThumbnails.forEach((thumbnail, index) => {
-                const videoTitle = thumbnail.dataset.videoTitle;
-                const thumbnailImg = thumbnail.querySelector('img');
-                const thumbnailSrc = thumbnailImg ? thumbnailImg.src : '';
-                
-                const playlistItem = document.createElement('div');
-                playlistItem.className = 'playlist-item';
-                playlistItem.dataset.videoIndex = index;
-                playlistItem.title = videoTitle;
-                playlistItem.onclick = () => selectVideoFromPlaylist(thumbnail);
-                
-                playlistItem.innerHTML = `
-                    <img src="${thumbnailSrc}" class="playlist-thumbnail" loading="lazy">
-                `;
-                
-                playlistContent.appendChild(playlistItem);
-            });
-        }
-
-        function selectVideoFromPlaylist(thumbnailElement) {
-            openPlayer(thumbnailElement);
-        }
-
-        function updateActivePlaylistItem(thumbnailElement) {
-            // Remove active class from all items
-            document.querySelectorAll('.playlist-item').forEach(item => {
-                item.classList.remove('active');
-            });
-            
-            // Find and highlight the current video
-            const allVideoThumbnails = Array.from(document.querySelectorAll('.thumbnail[data-video-src]'));
-            const currentIndex = allVideoThumbnails.indexOf(thumbnailElement);
-            
-            if (currentIndex !== -1) {
-                const playlistItems = document.querySelectorAll('.playlist-item');
-                if (playlistItems[currentIndex]) {
-                    playlistItems[currentIndex].classList.add('active');
-                    // Scroll to active item
-                    playlistItems[currentIndex].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                }
-            }
-        }
-
-        function togglePlaylist() {
-            const playlist = document.getElementById('videoPlaylist');
-            const toggleIcon = document.querySelector('.playlist-toggle i');
-            
-            playlist.classList.toggle('collapsed');
-            
-            if (playlist.classList.contains('collapsed')) {
-                toggleIcon.className = 'fas fa-chevron-down';
-            } else {
-                toggleIcon.className = 'fas fa-chevron-up';
-            }
-        }
-
         function formatDuration(duration) {
             if (!duration) return '0:00';
             const seconds = parseFloat(duration);
@@ -1528,13 +1583,6 @@
         // Enhanced Keyboard Controls
         document.body.addEventListener('keydown', function(e) {
             if (e.key === "Escape") {
-                // Cancel autoplay countdown if active
-                const countdownOverlay = document.getElementById('autoplayCountdown');
-                if (countdownOverlay.style.display === 'block') {
-                    cancelAutoplay();
-                    return;
-                }
-                
                 closePlayer();
                 closeImageLightbox();
                 return;
@@ -1613,20 +1661,7 @@
                 }
                 e.preventDefault();
             } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                if (!currentThumbnail) return;
-
-                const allThumbnails = Array.from(document.querySelectorAll('.thumbnail[data-video-src]'));
-                const currentIndex = allThumbnails.indexOf(currentThumbnail);
-                let nextIndex;
-
-                if (e.key === "ArrowLeft") {
-                    nextIndex = (currentIndex - 1 + allThumbnails.length) % allThumbnails.length;
-                } else {
-                    nextIndex = (currentIndex + 1) % allThumbnails.length;
-                }
-
-                const nextThumbnail = allThumbnails[nextIndex];
-                openPlayer(nextThumbnail);
+                navigateVideo(e.key === "ArrowLeft" ? -1 : 1);
                 e.preventDefault();
             }
         });
@@ -1684,8 +1719,7 @@
                         const deltaX = e.changedTouches[0].clientX - touchStartX;
                         const elapsedTime = Date.now() - touchStartTime;
 
-                        // Ignore if swipe started inside the playlist or controls
-                        if (e.target.closest('#videoPlaylist') || e.target.closest('.player-controls')) return;
+                        if (e.target.closest('.player-controls')) return;
 
                         if (elapsedTime < 800 && Math.abs(deltaY) > 50 && Math.abs(deltaY) > Math.abs(deltaX) * 1.2) {
                             if (id === 'videoPlayer' && modal.style.display === 'block') {
@@ -1739,24 +1773,7 @@
             // Randomize subfolder thumbnails on page load
             randomizeSubfolderThumbnails();
             
-            // Restore autoplay checkbox state
-            const autoplayCheckbox = document.getElementById('autoplayCheckbox');
-            const globalAutoplayCheckbox = document.getElementById('globalAutoplayCheckbox');
-            const savedAutoplayState = localStorage.getItem('videoAutoplay') === 'true';
-            
-            if (autoplayCheckbox) autoplayCheckbox.checked = savedAutoplayState;
-            if (globalAutoplayCheckbox) globalAutoplayCheckbox.checked = savedAutoplayState;
-            
-            // Save autoplay state when changed
-            const handleAutoplayChange = function(e) {
-                const isChecked = e.target.checked;
-                localStorage.setItem('videoAutoplay', isChecked);
-                if (autoplayCheckbox) autoplayCheckbox.checked = isChecked;
-                if (globalAutoplayCheckbox) globalAutoplayCheckbox.checked = isChecked;
-            };
-            
-            if (autoplayCheckbox) autoplayCheckbox.addEventListener('change', handleAutoplayChange);
-            if (globalAutoplayCheckbox) globalAutoplayCheckbox.addEventListener('change', handleAutoplayChange);
+            renderPlaybackControls();
 
             // Restore overlay visibility state
             if (localStorage.getItem('hideCardOverlays') === 'true') {
@@ -1778,6 +1795,70 @@
             // Initialize swipe gestures
             setupSwipeGestures();
         });
+
+        const PLAYBACK_MODE_UI = {
+            stop: {
+                icon: 'fas fa-stop',
+                label: 'Stop after this video',
+            },
+            loop: {
+                icon: 'fas fa-repeat',
+                label: 'Loop this video',
+            },
+            next: {
+                icon: 'fas fa-forward-step',
+                label: 'Play the next video',
+            },
+        };
+
+        function renderPlaybackControls() {
+            const modeButton = document.getElementById('playbackModeBtn');
+            const orderButton = document.getElementById('nextOrderBtn');
+            const modeUi = PLAYBACK_MODE_UI[playbackMode];
+            if (modeButton) {
+                modeButton.querySelector('i').className = modeUi.icon;
+                modeButton.querySelector('.visually-hidden').textContent = modeUi.label;
+                modeButton.title = `${modeUi.label}; click to change`;
+                modeButton.setAttribute('aria-label', `${modeUi.label}; click to change`);
+            }
+            if (orderButton) {
+                orderButton.disabled = playbackMode !== 'next';
+                orderButton.classList.toggle('active', playbackMode === 'next' && shuffleNext);
+                orderButton.setAttribute('aria-pressed', String(shuffleNext));
+                orderButton.querySelector('i').className = shuffleNext
+                    ? 'fas fa-shuffle'
+                    : 'fas fa-list-ol';
+                const label = shuffleNext
+                    ? 'Play next videos in random order'
+                    : 'Play next videos in gallery order';
+                orderButton.querySelector('.visually-hidden').textContent = label;
+                orderButton.title = playbackMode === 'next'
+                    ? `${label}; click to switch`
+                    : 'Choose play-next mode to enable ordering';
+                orderButton.setAttribute('aria-label', orderButton.title);
+            }
+            document.getElementById('videoElement').loop = playbackMode === 'loop';
+        }
+
+        function cyclePlaybackMode() {
+            const currentIndex = PLAYBACK_MODES.indexOf(playbackMode);
+            playbackMode = PLAYBACK_MODES[(currentIndex + 1) % PLAYBACK_MODES.length];
+            localStorage.setItem('videoPlaybackMode', playbackMode);
+            if (playbackMode === 'next') {
+                shufflePlayed.clear();
+                if (currentThumbnail) shufflePlayed.add(currentThumbnail);
+            }
+            renderPlaybackControls();
+        }
+
+        function toggleNextOrder() {
+            if (playbackMode !== 'next') return;
+            shuffleNext = !shuffleNext;
+            localStorage.setItem('videoShuffle', String(shuffleNext));
+            shufflePlayed.clear();
+            if (currentThumbnail) shufflePlayed.add(currentThumbnail);
+            renderPlaybackControls();
+        }
 
         // Keyboard: Enter/Space opens a focused video card; "/" jumps to search.
         document.addEventListener('keydown', (e) => {

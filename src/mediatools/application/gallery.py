@@ -184,14 +184,35 @@ class GalleryService:
                 pass
 
         try:
-            aspect = vid_doc.probe.video.aspect_ratio
+            video = vid_doc.probe.video
+            aspect = video.aspect_ratio
             res_str = vid_doc.probe.resolution_str()
         except (NoVideoStreamError, NoResolutionError):
+            video = None
             aspect = 1.0
             res_str = ""
+        frame_rate = ""
+        if video is not None and video.avg_frame_rate:
+            try:
+                numerator, denominator = video.avg_frame_rate.split("/", 1)
+                fps = float(numerator) / float(denominator)
+                frame_rate = f"{fps:.3f}".rstrip("0").rstrip(".")
+            except (ValueError, ZeroDivisionError):
+                frame_rate = video.avg_frame_rate
+        bitrate = ""
+        if vid_doc.probe.bit_rate is not None:
+            bps = vid_doc.probe.bit_rate
+            bitrate = (
+                f"{bps / 1_000_000:.2f} Mbps"
+                if bps >= 1_000_000
+                else f"{bps / 1_000:.0f} Kbps"
+            )
+        audio = vid_doc.probe.audio_streams[0] if vid_doc.probe.audio_streams else None
 
         return VideoSummary(
             vid_path_rel=str(vid_path.relative_to(self.root_path)),
+            file_name=vid_path.name,
+            absolute_path=str(vid_path),
             thumb_exists=self._has_thumb(vid_doc.file_hash),
             idx=fname_to_id(vid_path.stem),
             vid_title=fname_to_title(vid_path.stem),
@@ -200,6 +221,16 @@ class GalleryService:
             duration=vid_doc.probe.duration,
             duration_str=vid_doc.probe.duration_str(),
             res_str=res_str,
+            format_name=vid_doc.probe.format_name,
+            format_long_name=vid_doc.probe.format_long_name,
+            video_codec=video.codec_name or "" if video is not None else "",
+            audio_codec=audio.codec_name or "" if audio is not None else "",
+            pixel_format=video.pix_fmt or "" if video is not None else "",
+            frame_rate_str=frame_rate,
+            bit_rate_str=bitrate,
+            stream_count=vid_doc.probe.nb_streams,
+            modified_ts=vid_doc.stat.st_mtime,
+            modified=vid_doc.stat.modified_at_str(),
             aspect=aspect,
             hash=vid_doc.file_hash,
             is_clip=vid_doc.probe.duration < self.max_clip_duration,
