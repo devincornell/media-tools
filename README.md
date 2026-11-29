@@ -282,7 +282,7 @@ Requires the `vision` extra. Every algorithm implements the `OpticalFlowEstimato
 |---|---|---|
 | `FarnebackFlow` | OpenCV, classical | CPU, no downloads |
 | `DisFlow` | OpenCV, classical | CPU, much faster than Farneback; presets `ultrafast`, `fast`, `medium` |
-| `RaftFlow` | RAFT (torchvision), deep learning | GPU recommended; weights download on first use |
+| `RaftFlow` | RAFT (torchvision), deep learning | Automatically uses CUDA, Apple MPS, or CPU; weights download on first use |
 
 ```python
 from mediatools.vision import RaftFlow, estimate_video_flow
@@ -293,7 +293,7 @@ for flow in estimate_video_flow("my_video.mp4", estimator):   # one FlowField pe
     preview = flow.to_bgr()                                    # HSV color-wheel visualization
 ```
 
-`FlowField.vectors` is read-only, with channel 0 the horizontal and channel 1 the vertical displacement from frame 1 to frame 2. `RaftFlow` is memory-safe for ~8GB GPUs: RAFT's memory use grows with the square of the pixel count (all-pairs correlation volume), so it downscales frames to at most `max_height` rows, runs in fp16 on CUDA, then upscales the flow to the input resolution and rescales the vectors to match. Raise `max_height` for more detail if memory allows, or use `variant="large"` for accuracy. Running out of memory raises `DeviceMemoryError`; other errors derive from `OpticalFlowError`.
+`FlowField.vectors` is read-only, with channel 0 the horizontal and channel 1 the vertical displacement from frame 1 to frame 2. `RaftFlow` automatically prefers CUDA, then Apple's Metal Performance Shaders (MPS), then CPU; pass `device="cpu"` or `device="mps"` to override selection. On Apple Silicon, MPS uses the GPU and unified memory but runs in float32. `RaftFlow` is memory-safe for ~8GB GPUs: RAFT's memory use grows with the square of the pixel count (all-pairs correlation volume), so it downscales frames to at most `max_height` rows, runs in fp16 on CUDA, then upscales the flow to the input resolution and rescales the vectors to match. Raise `max_height` for more detail if memory allows, or use `variant="large"` for accuracy. Running out of memory raises `DeviceMemoryError`; other errors derive from `OpticalFlowError`.
 
 For a whole video, `FlowVideo` estimates flow per frame pair, caches it on disk, and renders it as an overlay video and/or a particle video. The same code backs the app's [optical flow job](#jobs) and the command-line script `scripts/optical_flow_video.py`:
 
@@ -309,7 +309,7 @@ for frames_written in flow.render(OverlayOptions(Path("overlay.mp4")), ParticleO
     pass                                      # outputs are H.264 MP4 (needs ffmpeg)
 ```
 
-The cache folder is named after the video and a hash of its path, size, modification time and the flow settings (`algorithm`, its parameters, `step`, `cache_height`), with one `.npy` file per frame pair. Extending `max_frames`, or shrinking it again, never recomputes a cached pair; changing a setting selects a different folder, and nothing is deleted automatically. Flow is stored downscaled to `cache_height` rows as float16 (about 1 MB per frame at 360 rows, 3.7 MB at 720); `FlowSettings.cache_height = 0` stores full resolution. `compute` and `render` are generators, so a caller can report progress or stop between frame pairs.
+The cache folder is named after the video and a hash of its path, size, modification time and the flow settings (`algorithm`, its parameters, `step`, `cache_height`), with one `.npy` file per frame pair. Extending `max_frames`, or shrinking it again, never recomputes a cached pair; changing a setting selects a different folder, and nothing is deleted automatically. Flow is stored downscaled to `cache_height` rows as float16 (about 1 MB per frame at 360 rows, 3.7 MB at 720); `FlowSettings.cache_height = 0` stores full resolution. `compute` and `render` are generators, so a caller can report progress or stop between frame pairs. Rendered H.264 output automatically uses ffmpeg's VideoToolbox hardware encoder on macOS when available and falls back to libx264 on other platforms.
 
 ## Development
 

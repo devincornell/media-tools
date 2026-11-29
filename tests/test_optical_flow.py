@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from mediatools.vision import (
+    DeviceUnavailableError,
     DisFlow,
     FarnebackFlow,
     FlowField,
@@ -15,7 +16,7 @@ from mediatools.vision import (
     RaftFlow,
     estimate_video_flow,
 )
-from mediatools.vision.optical_flow_raft import working_size
+from mediatools.vision.optical_flow_raft import default_torch_device, working_size
 
 SHIFT_X = 6
 
@@ -96,6 +97,25 @@ class _ConstantFlowModel(torch.nn.Module):
 
 
 class TestRaftFlow:
+    def test_auto_device_prefers_cuda_then_mps_then_cpu(self, monkeypatch):
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+        assert default_torch_device() == "cuda"
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        assert default_torch_device() == "mps"
+
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+        assert default_torch_device() == "cpu"
+
+    def test_rejects_unavailable_mps(self, monkeypatch):
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+        with pytest.raises(
+            DeviceUnavailableError,
+            match="MPS device requested.*cannot use Apple Metal",
+        ):
+            RaftFlow(device="mps", model=_ConstantFlowModel())
+
     def test_working_size(self):
         assert working_size(1080, 1920, 360) == (360, 640)
         assert working_size(101, 203, 360) == (104, 200)  # small frames only snap to x8

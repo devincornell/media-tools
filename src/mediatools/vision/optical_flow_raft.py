@@ -27,6 +27,15 @@ from .optical_flow_domain import (
 _DIVISOR = 8  # RAFT's feature encoder downsamples by 8, so spatial sizes must be multiples of it.
 
 
+def default_torch_device() -> str:
+    """Choose the fastest available torch backend, preferring discrete GPU then Metal."""
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 def working_size(height: int, width: int, max_height: int) -> tuple[int, int]:
     """Size RAFT runs at: no taller than `max_height` (when possible), multiples of 8."""
     scale = min(1.0, max_height / height)
@@ -60,7 +69,7 @@ class RaftFlow:
     ) -> None:
         """
         Args:
-            device: torch device string; defaults to "cuda" when available, else "cpu".
+            device: Torch device string; defaults to CUDA, then MPS, then CPU.
             max_height: frames taller than this are downscaled before inference.
             variant: "small" (under 25MB) or "large" (more accurate, more memory).
             num_flow_updates: recurrent refinement iterations; model default if None.
@@ -74,11 +83,15 @@ class RaftFlow:
             raise ValueError(
                 f"num_flow_updates must be positive, got {num_flow_updates}."
             )
-        resolved = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        resolved = device or default_torch_device()
         self._device = torch.device(resolved)
         if self._device.type == "cuda" and not torch.cuda.is_available():
             raise DeviceUnavailableError(
                 "CUDA device requested but torch cannot see a GPU."
+            )
+        if self._device.type == "mps" and not torch.backends.mps.is_available():
+            raise DeviceUnavailableError(
+                "MPS device requested but torch cannot use Apple Metal."
             )
         self._max_height = max_height
         self._num_flow_updates = num_flow_updates
@@ -122,10 +135,14 @@ class RaftFlow:
                     flow[:, 0] *= width / new_w
                     flow[:, 1] *= height / new_h
                 result = flow[0].cpu().numpy()
-        except torch.cuda.OutOfMemoryError as e:
-            torch.cuda.empty_cache()
+        except torch.OutOfMemoryError as e:
+            if self._device.type == "cuda":
+                torch.cuda.empty_cache()
+            elif self._device.type == "mps":
+                torch.mps.empty_cache()
             raise DeviceMemoryError(
-                f"GPU ran out of memory at {new_w}x{new_h}; lower max_height."
+                f"{self._device.type.upper()} ran out of memory at {new_w}x{new_h}; "
+                "lower max_height."
             ) from e
         return FlowField.from_array(result)
 

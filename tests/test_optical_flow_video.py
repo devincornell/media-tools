@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -15,6 +16,7 @@ import pytest
 pytest.importorskip("ultralytics")
 
 from mediatools.contracts import OpticalFlowRequest
+from mediatools.video.h264_writer import H264Writer, _videotoolbox_quality
 from mediatools.vision import (
     FlowCache,
     FlowSettings,
@@ -201,6 +203,83 @@ def test_optical_flow_job_request_has_independent_output_controls():
         overwrite=True,
     )
     assert legacy.overwrite is True
+
+
+def test_h264_writer_selects_videotoolbox_on_macos(tmp_path: Path):
+    process = mock.Mock()
+    process.stdin = mock.Mock()
+    process.wait.return_value = 0
+    with (
+        mock.patch("mediatools.video.h264_writer.sys.platform", "darwin"),
+        mock.patch(
+            "mediatools.video.h264_writer._ffmpeg_has_encoder", return_value=True
+        ),
+        mock.patch(
+            "mediatools.video.h264_writer.shutil.which", return_value="/ffmpeg"
+        ),
+        mock.patch(
+            "mediatools.video.h264_writer.subprocess.Popen", return_value=process
+        ) as popen,
+    ):
+        writer = H264Writer(tmp_path / "out.mp4", 30, (320, 180), crf=20)
+        writer.close()
+
+    command = popen.call_args.args[0]
+    assert command[command.index("-c:v") + 1] == "h264_videotoolbox"
+    assert command[command.index("-q:v") + 1] == "61"
+    assert "libx264" not in command
+    assert command[command.index("-allow_sw") + 1] == "0"
+
+
+def test_h264_writer_uses_libx264_without_videotoolbox(tmp_path: Path):
+    process = mock.Mock()
+    process.stdin = mock.Mock()
+    process.wait.return_value = 0
+    with (
+        mock.patch("mediatools.video.h264_writer.sys.platform", "darwin"),
+        mock.patch(
+            "mediatools.video.h264_writer._ffmpeg_has_encoder", return_value=False
+        ),
+        mock.patch(
+            "mediatools.video.h264_writer.shutil.which", return_value="/ffmpeg"
+        ),
+        mock.patch(
+            "mediatools.video.h264_writer.subprocess.Popen", return_value=process
+        ) as popen,
+    ):
+        H264Writer(tmp_path / "out.mp4", 30, (320, 180)).close()
+
+    command = popen.call_args.args[0]
+    assert command[command.index("-c:v") + 1] == "libx264"
+    assert command[command.index("-crf") + 1] == "20"
+
+
+def test_h264_writer_rejects_unavailable_explicit_encoder(tmp_path: Path):
+    with (
+        mock.patch(
+            "mediatools.video.h264_writer._ffmpeg_has_encoder", return_value=False
+        ),
+        mock.patch(
+            "mediatools.video.h264_writer.shutil.which", return_value="/ffmpeg"
+        ),
+        pytest.raises(
+            RuntimeError,
+            match="ffmpeg does not provide the 'h264_videotoolbox' H.264 encoder",
+        ),
+    ):
+        H264Writer(
+            tmp_path / "out.mp4",
+            30,
+            (320, 180),
+            encoder="h264_videotoolbox",
+        )
+
+
+def test_videotoolbox_quality_validates_crf():
+    assert _videotoolbox_quality(0) == 100
+    assert _videotoolbox_quality(51) == 1
+    with pytest.raises(ValueError, match="crf must be between 0 and 51"):
+        _videotoolbox_quality(52)
 
 
 @needs_ffmpeg

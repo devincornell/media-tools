@@ -64,7 +64,11 @@ def main() -> None:
     parser.add_argument("video", type=Path)
     add_flow_args(parser)
     parser.add_argument("--max-frames", type=int, default=None, help="only process the first M frame pairs")
-    parser.add_argument("--device", default=None, help="torch device for RAFT, e.g. cuda or cpu")
+    parser.add_argument(
+        "--device",
+        default=None,
+        help="torch device for RAFT, e.g. cuda, mps or cpu (default: auto)",
+    )
     parser.add_argument("--recompute", action="store_true", help="ignore cached flow and overwrite it")
 
     overlay = parser.add_argument_group("overlay video")
