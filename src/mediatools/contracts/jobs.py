@@ -233,6 +233,7 @@ class OpticalFlowRequest(_Contract):
     particle_seed: Annotated[int, Field(description="Particle video: seed for particle placement.")] = 0
     particle_white: Annotated[bool, Field(description="Particle video: draw white instead of coloring by direction.")] = False
     particle_height: Annotated[int, Field(ge=0, le=4320, description="Particle video: output height keeping the aspect ratio; 0 uses the source size.")] = 720
+    particle_motion: Annotated[Literal["velocity", "acceleration"], Field(description="Particle video: use flow as direct velocity, or add flow to retained particle velocity as acceleration.")] = "velocity"
     particle_keep_audio: Annotated[bool, Field(description="Particle video: retain the source video's audio when it has an audio stream.")] = True
     particle_overlay: Annotated[bool, Field(description="Particle video: draw particles over the source video instead of a black background.")] = False
     overwrite: Annotated[bool, Field(description="Legacy compatibility flag retained for older clients; when true, replace both enabled outputs.")] = False

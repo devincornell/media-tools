@@ -16,6 +16,7 @@ import numpy as np
 from ..video.h264_writer import H264Writer
 from .flow_cache import FlowCache, FlowSettings
 from .flow_render import (
+    ParticleMotion,
     ParticleSystem,
     compose_overlay,
     draw_particles,
@@ -50,6 +51,7 @@ class ParticleOptions:
     height: int = 720  # output height, keeping aspect (0 = source size)
     keep_audio: bool = True
     overlay_source: bool = False
+    motion: ParticleMotion = "velocity"
 
 
 class FlowVideo:
@@ -147,7 +149,12 @@ class FlowVideo:
                 scale = size[0] / self.width  # simulate in source pixels, draw at output size
                 thickness = max(1, size[0] // 1280)
                 system = ParticleSystem(
-                    particles.count, self.width, self.height, particles.lifetime, np.random.default_rng(particles.seed)
+                    particles.count,
+                    self.width,
+                    self.height,
+                    particles.lifetime,
+                    np.random.default_rng(particles.seed),
+                    particles.motion,
                 )
                 canvas = np.zeros((size[1], size[0], 3), dtype=np.uint8)
                 particle_writer = H264Writer(

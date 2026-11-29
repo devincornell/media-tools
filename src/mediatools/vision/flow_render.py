@@ -1,6 +1,8 @@
 """Drawing optical flow: a color/arrow overlay on the source frame, and drifting particles."""
 from __future__ import annotations
 
+from typing import Literal
+
 import cv2
 import numpy as np
 import numpy.typing as npt
@@ -8,6 +10,7 @@ import numpy.typing as npt
 from .optical_flow_domain import BgrFrame, FlowField
 
 Positions = npt.NDArray[np.float32]  # (N, 2) x, y in source-video pixels
+ParticleMotion = Literal["velocity", "acceleration"]
 
 
 def draw_arrows(image: BgrFrame, flow: FlowField, spacing: int, scale: float) -> None:
@@ -63,11 +66,21 @@ def sample_bilinear(vectors: npt.NDArray[np.float32], positions: Positions) -> P
 class ParticleSystem:
     """Particles scattered over the frame that drift with the flow, respawning when they leave or age out."""
 
-    def __init__(self, count: int, width: int, height: int, lifetime: int, rng: np.random.Generator) -> None:
+    def __init__(
+        self,
+        count: int,
+        width: int,
+        height: int,
+        lifetime: int,
+        rng: np.random.Generator,
+        motion: ParticleMotion = "velocity",
+    ) -> None:
         self._size = np.array([width, height], dtype=np.float32)
         self._lifetime = lifetime
         self._rng = rng
+        self._motion = motion
         self.positions = self._random_positions(count)
+        self._velocity = np.zeros((count, 2), dtype=np.float32)
         # Stagger ages so particles do not all respawn on the same frame.
         self._age = rng.integers(0, lifetime, count)
 
@@ -82,12 +95,18 @@ class ParticleSystem:
         """
         previous = self.positions.copy()
         for _ in range(substeps):
-            self.positions += sample_bilinear(vectors, self.positions) / substeps
+            flow = sample_bilinear(vectors, self.positions) / substeps
+            if self._motion == "acceleration":
+                self._velocity += flow
+                self.positions += self._velocity / substeps
+            else:
+                self.positions += flow
         self._age += 1
         inside = np.all((self.positions >= 0) & (self.positions < self._size), axis=1)
         alive = inside & (self._age < self._lifetime)
         dead = ~alive
         self.positions[dead] = self._random_positions(int(dead.sum()))
+        self._velocity[dead] = 0
         self._age[dead] = 0
         return previous, alive
 

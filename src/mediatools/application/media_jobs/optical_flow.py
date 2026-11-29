@@ -188,6 +188,7 @@ class OpticalFlowHandler(_Base):
             seed=req.particle_seed,
             white=req.particle_white,
             height=req.particle_height,
+            motion=req.particle_motion,
             keep_audio=req.particle_keep_audio,
             overlay_source=req.particle_overlay,
         )

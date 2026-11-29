@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from collections.abc import Collection
 
 WHITESPACE = " \n\t\r"
 _KEY_CHARS = re.compile(r"[A-Za-z0-9_\-/.]")
@@ -100,6 +101,36 @@ def parse_args(args: str) -> tuple[list[str], list[tuple[str, str]]]:
         if pos < n:
             pos += 1  # skip ':'
     return positional, named
+
+
+def parse_named_option_blob(text: str, option_names: Collection[str]) -> list[tuple[str, str]] | None:
+    '''Parse known named options mistakenly supplied as one positional value.
+
+    Both ffmpeg's colon separator and the common comma-separated spelling are
+    accepted. A value is not considered an option blob unless its first key is
+    known to the filter.
+    '''
+    names = set(option_names)
+    key_re = re.compile(r"\s*([A-Za-z0-9_:/.-]+)\s*=\s*")
+    boundary_re = re.compile(r"[:,]\s*([A-Za-z0-9_:/.-]+)\s*=")
+    first = key_re.match(text)
+    if first is None or first.group(1) not in names:
+        return None
+
+    result: list[tuple[str, str]] = []
+    current = first
+    while current is not None:
+        key = current.group(1)
+        value_start = current.end()
+        following = next(
+            (match for match in boundary_re.finditer(text, value_start)
+             if match.group(1) in names),
+            None,
+        )
+        value_end = following.start() if following is not None else len(text)
+        result.append((key, text[value_start:value_end].strip()))
+        current = key_re.match(text, following.start(1)) if following else None
+    return result
 
 
 def _read_key(text: str, pos: int) -> tuple[str | None, int]:

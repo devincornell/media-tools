@@ -728,6 +728,7 @@ def test_optical_flow_request_rules():
         {"overlay_output": "clip.mkv"},
         {"overlay_output": "same.mp4", "particles_output": "./same.mp4"},
         {"particle_fade": 1.0},
+        {"particle_motion": "spin"},
         {"step": 0},
         {"raft_flow_updates": 0},
         {"unknown_option": True},

@@ -25,11 +25,14 @@ from ...contracts.studio import (
 )
 from ...video.ffmpeg.filtergraph import (
     FilterGraphDoc,
+    FilterNode,
     FilterSpec,
     FilterSummary,
     NodePads,
 )
+from ...video.ffmpeg.filtergraph.catalog import UnknownFilterError
 from ...video.ffmpeg.filtergraph.model import Node
+from ...video.ffmpeg.filtergraph.syntax import parse_named_option_blob
 from ..errors import StudioAIError, StudioAIUnavailableError
 from .service import StudioService
 
@@ -54,6 +57,10 @@ create complete input, filter, and output nodes with valid pads and links.
 Set stable node IDs and sensible positions. Every edge's source_pad and
 target_pad MUST use the exact `key` from the graph view's `pads` map. Pad `name`
 values are descriptive only; for ordinary filters the key is usually "0".
+FilterNode.args is only for literal positional values such as "2" or
+"PTS/2". Put every name=value filter assignment in FilterNode.options, for
+example options={"inputs": "2", "normalize": "0"} for amix; never put a whole
+option string in args.
 Graph parameters inside filter values must be written as `{parameter_name}`.
 For one playback factor, a video timestamp expression can use
 `PTS/{speed}` while audio tempo uses `{speed}`. Never claim a graph changed
@@ -379,6 +386,13 @@ class StudioAIService:
         graph: FilterGraphDoc,
     ) -> FilterGraphDoc:
         """Accept semantic pad names and parameter references from an AI-generated graph."""
+        names = sorted((param.name for param in graph.params), key=len, reverse=True)
+        nodes = []
+        for node in graph.nodes:
+            if isinstance(node, FilterNode):
+                node = await self._normalize_filter_options(session, node)
+            nodes.append(self._normalize_parameter_references(node, names))
+        graph = graph.model_copy(update={"nodes": nodes})
         compiled = await session.studio.compile(graph)
         normalized_edges = [
             edge.model_copy(
@@ -397,11 +411,43 @@ class StudioAIService:
             )
             for edge in graph.edges
         ]
-        names = sorted((param.name for param in graph.params), key=len, reverse=True)
-        nodes = [
-            self._normalize_parameter_references(node, names) for node in graph.nodes
-        ]
-        return graph.model_copy(update={"nodes": nodes, "edges": normalized_edges})
+        return graph.model_copy(update={"edges": normalized_edges})
+
+    @staticmethod
+    async def _normalize_filter_options(
+        session: _StudioSession,
+        node: FilterNode,
+    ) -> FilterNode:
+        """Move option-only blobs generated in args into named filter options."""
+        if not node.args:
+            return node
+        try:
+            spec = await session.studio.filter_spec(node.filter)
+        except UnknownFilterError:
+            return node
+
+        option_names = {name for option in spec.options for name in (option.name, *option.aliases)}
+        parsed = [parse_named_option_blob(value, option_names) for value in node.args]
+        if any(assignments is None for assignments in parsed):
+            return node
+
+        options = dict(node.options)
+        existing: set[str] = set()
+        for key in (*options, *node.params):
+            if option := spec.option(key):
+                existing.add(option.name)
+        additions: dict[str, str] = {}
+        for assignments in parsed:
+            assert assignments is not None
+            for key, value in assignments:
+                canonical_option = spec.option(key)
+                assert canonical_option is not None
+                if canonical_option.name in existing:
+                    return node
+                existing.add(canonical_option.name)
+                additions[key] = value
+        options.update(additions)
+        return node.model_copy(update={"args": [], "options": options})
 
     @staticmethod
     def _pad_key(

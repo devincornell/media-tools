@@ -91,6 +91,12 @@ def main() -> None:
     particles.add_argument("--particle-white", action="store_true", help="draw particles white, not colored by direction")
     particles.add_argument("--particle-height", type=int, default=720,
                            help="particle video height, keeping aspect (0 = source size)")  # fmt: skip
+    particles.add_argument(
+        "--particle-motion",
+        choices=["velocity", "acceleration"],
+        default="velocity",
+        help="treat flow as direct particle velocity or as acceleration with retained momentum",
+    )
     particles.add_argument("--particle-overlay", action="store_true",
                            help="draw particles over the source video instead of black")
     particles.add_argument("--no-particle-audio", action="store_false", dest="particle_keep_audio",
@@ -151,6 +157,7 @@ def main() -> None:
             seed=args.particle_seed,
             white=args.particle_white,
             height=args.particle_height,
+            motion=args.particle_motion,
             keep_audio=args.particle_keep_audio,
             overlay_source=args.particle_overlay,
         )

@@ -30,7 +30,7 @@ from .model import (
     input_pads,
     output_pads,
 )
-from .syntax import format_filter
+from .syntax import format_filter, parse_named_option_blob
 
 MAX_DEPTH = 8
 _CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
@@ -332,6 +332,16 @@ class _Compiler:
             seen[spec.positional[i]] = f"positional value #{i + 1}"
         if node.args and any(o.blocked for o in spec.options):
             self.issue("error", f"{context}Use named options for {node.filter} (it has file options that aren't allowed).", where)
+        option_names = {name for option in spec.options for name in (option.name, *option.aliases)}
+        for index, value in enumerate(node.args):
+            if assignments := parse_named_option_blob(value, option_names):
+                keys = ", ".join(key for key, _ in assignments)
+                self.issue(
+                    "error",
+                    f"{context}{node.filter}: positional value #{index + 1} contains named "
+                    f"option(s) {keys}; put them in the options map, not args.",
+                    where,
+                )
         for key, value in node.options.items():
             opt = spec.option(key)
             if opt is None:

@@ -196,6 +196,7 @@ def test_optical_flow_job_request_has_independent_output_controls():
     assert request.particles_overwrite is False
     assert request.particle_keep_audio is True
     assert request.particle_overlay is False
+    assert request.particle_motion == "velocity"
 
     legacy = OpticalFlowRequest(
         video="/v.mp4",
@@ -312,3 +313,27 @@ def test_particles_follow_the_flow_and_respawn_when_they_leave():
     moved = np.where(alive)[0]
     assert np.allclose(system.positions[moved] - start[moved], [10.0, 0.0], atol=1e-4)
     assert (~alive).any() and ((system.positions >= 0) & (system.positions < [100, 50])).all()  # leavers respawn inside
+
+
+def test_particles_can_treat_flow_as_acceleration():
+    vectors = np.zeros((2, 200, 200), dtype=np.float32)
+    vectors[0] = 10.0
+    system = ParticleSystem(
+        1,
+        200,
+        200,
+        lifetime=100,
+        rng=np.random.default_rng(0),
+        motion="acceleration",
+    )
+    system.positions[:] = [50, 50]
+    start = system.positions.copy()
+
+    system.advance(vectors, substeps=1)
+    first_displacement = system.positions[0] - start[0]
+    previous = system.positions[0].copy()
+    system.advance(vectors, substeps=1)
+    second_displacement = system.positions[0] - previous
+
+    assert np.allclose(first_displacement, [10.0, 0.0])
+    assert np.allclose(second_displacement, [20.0, 0.0])

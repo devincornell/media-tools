@@ -295,7 +295,7 @@ for flow in estimate_video_flow("my_video.mp4", estimator):   # one FlowField pe
 
 `FlowField.vectors` is read-only, with channel 0 the horizontal and channel 1 the vertical displacement from frame 1 to frame 2. `RaftFlow` automatically prefers CUDA, then Apple's Metal Performance Shaders (MPS), then CPU; pass `device="cpu"` or `device="mps"` to override selection. On Apple Silicon, MPS uses the GPU and unified memory but runs in float32. `RaftFlow` is memory-safe for ~8GB GPUs: RAFT's memory use grows with the square of the pixel count (all-pairs correlation volume), so it downscales frames to at most `max_height` rows, runs in fp16 on CUDA, then upscales the flow to the input resolution and rescales the vectors to match. Raise `max_height` for more detail if memory allows, or use `variant="large"` for accuracy. Running out of memory raises `DeviceMemoryError`; other errors derive from `OpticalFlowError`.
 
-For a whole video, `FlowVideo` estimates flow per frame pair, caches it on disk, and renders it as an overlay video and/or a particle video. The same code backs the app's [optical flow job](#jobs) and the command-line script `scripts/optical_flow_video.py`:
+For a whole video, `FlowVideo` estimates flow per frame pair, caches it on disk, and renders it as an overlay video and/or a particle video. Particle output can treat the flow as direct velocity (the default) or as acceleration so particles retain momentum. The same code backs the app's [optical flow job](#jobs) and the command-line script `scripts/optical_flow_video.py`:
 
 ```python
 from pathlib import Path

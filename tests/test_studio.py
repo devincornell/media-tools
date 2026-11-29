@@ -50,6 +50,7 @@ from mediatools.video.ffmpeg.filtergraph.syntax import (
     format_filter,
     get_token,
     parse_args,
+    parse_named_option_blob,
 )
 
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
@@ -86,6 +87,14 @@ def test_parse_filtergraph_chains():
     assert [[f.name for f in c] for c in chains] == [["split"], ["scale", "hflip"], ["hstack"]]
     assert chains[1][0].options == [("w", "iw/2"), ("h", "-2")]
     assert chains[1][1].out_labels == ["c"]
+
+
+def test_named_option_blob_is_not_a_positional_value():
+    names = {"inputs", "duration", "normalize"}
+    assert parse_named_option_blob("inputs=2,duration=longest,normalize=0", names) == [
+        ("inputs", "2"), ("duration", "longest"), ("normalize", "0"),
+    ]
+    assert parse_named_option_blob("between(t,2,5)", names) is None
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +197,19 @@ def test_compile_reports_problems(catalog: FilterCatalog, node, edges, message: 
     c = compile_graph(_doc(_io(node), edges), catalog)
     assert not c.ok
     assert any(message in i.message for i in c.errors), [i.message for i in c.issues]
+
+
+def test_compile_rejects_named_options_in_positional_args(catalog: FilterCatalog):
+    node = FilterNode(id="v", filter="volume", args=["volume=1.0,precision=float"])
+    compiled = compile_graph(_doc(_io(node), [
+        ("in", "a", "v", "0"), ("v", "0", "out", "a"),
+    ]), catalog)
+
+    assert not compiled.ok
+    assert any(
+        "put them in the options map, not args" in issue.message
+        for issue in compiled.errors
+    )
 
 
 def test_compile_rejects_unsafe_io_options(catalog: FilterCatalog):
@@ -692,6 +714,60 @@ def test_ai_normalizes_semantic_pad_names_and_parameter_references(
     assert compiled.ok
     assert "setpts=PTS/1.25" in compiled.filter_complex
     assert "atempo=1.25" in compiled.filter_complex
+
+
+def test_ai_normalizes_named_option_blobs_in_filter_args(studio: StudioService):
+    graph = {
+        "nodes": [
+            {"kind": "input", "id": "video", "name": "video"},
+            {"kind": "input", "id": "music", "name": "music"},
+            {"kind": "filter", "id": "volume1", "filter": "volume", "args": ["volume=1.0"]},
+            {"kind": "filter", "id": "volume2", "filter": "volume", "args": ["volume=1.0"]},
+            {"kind": "filter", "id": "amix1", "filter": "amix",
+             "args": ["inputs=2,duration=longest,normalize=0"]},
+            {"kind": "output", "id": "out", "name": "out"},
+        ],
+        "edges": [
+            {"source": "video", "source_pad": "a", "target": "volume1", "target_pad": "0"},
+            {"source": "music", "source_pad": "a", "target": "volume2", "target_pad": "0"},
+            {"source": "volume1", "source_pad": "0", "target": "amix1", "target_pad": "0"},
+            {"source": "volume2", "source_pad": "0", "target": "amix1", "target_pad": "1"},
+            {"source": "amix1", "source_pad": "0", "target": "out", "target_pad": "a"},
+            {"source": "video", "source_pad": "v", "target": "out", "target_pad": "v"},
+        ],
+    }
+    request_number = 0
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal request_number
+        request_number += 1
+        if request_number == 1:
+            return ModelResponse(parts=[ToolCallPart(
+                tool_name="replace_filtergraph",
+                args={"graph": graph, "explanation": "Mix the two audio tracks."},
+                tool_call_id="replace-audio-mix",
+            )])
+        return ModelResponse(parts=[TextPart("Mixed the music into the main video.")])
+
+    assistant = StudioAIService(studio, FunctionModel(respond), model_name="test")
+    result = asyncio.run(assistant.assist(StudioAIRequest(
+        prompt="Add the second video's audio as music.",
+        name="Music mix",
+        graph=FilterGraphDoc.model_validate(SIMPLE),
+    )))
+
+    assert result.changed and result.graph is not None
+    filters = [node for node in result.graph.nodes if isinstance(node, FilterNode)]
+    assert [node.args for node in filters] == [[], [], []]
+    assert filters[0].options == {"volume": "1.0"}
+    assert filters[2].options == {
+        "inputs": "2", "duration": "longest", "normalize": "0",
+    }
+    compiled = asyncio.run(studio.compile(result.graph))
+    assert compiled.ok, compiled.issues
+    assert "[0:a]volume=volume=1.0" in compiled.filter_complex
+    assert "amix=inputs=2:duration=longest:normalize=0" in compiled.filter_complex
+    assert "'volume\\=" not in compiled.filter_complex
 
 
 def test_ai_assistant_answers_without_changing_graph(studio: StudioService):

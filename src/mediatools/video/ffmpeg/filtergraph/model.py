@@ -71,7 +71,10 @@ class FilterNode(_Node):
 
     kind: typing.Literal["filter"] = "filter"
     filter: Annotated[str, pydantic.StringConstraints(pattern=r"^[A-Za-z0-9_]{1,64}$")]
-    args: Annotated[list[OptionValue], pydantic.Field(max_length=64, description="Positional values, before named options.")] = []
+    args: Annotated[list[OptionValue], pydantic.Field(
+        max_length=64,
+        description="Literal positional values, before named options; name=value assignments belong in options.",
+    )] = []
     options: dict[OptionName, OptionValue] = {}
     extra_inputs: Annotated[int | None, pydantic.Field(ge=0, le=MAX_PADS)] = None
     extra_outputs: Annotated[int | None, pydantic.Field(ge=0, le=MAX_PADS)] = None
