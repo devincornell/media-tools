@@ -59,6 +59,7 @@ from .types import (
     OPTICAL_FLOW,
     REINDEX,
     THUMBNAILS,
+    TRANSCRIBE,
 )
 
 logger = logging.getLogger(__name__)
@@ -825,6 +826,7 @@ class DeleteItemHandler(_Base):
 def build_handlers(deps: MediaJobDeps) -> dict[str, JobHandler]:
     # Imported here because that module builds on this one.
     from .optical_flow import OpticalFlowHandler
+    from .transcribe import TranscribeHandler
 
     return {
         REINDEX: ReindexHandler(deps),
@@ -836,4 +838,5 @@ def build_handlers(deps: MediaJobDeps) -> dict[str, JobHandler]:
         DELETE_ITEM: DeleteItemHandler(deps),
         MONTAGE: MontageHandler(deps),
         OPTICAL_FLOW: OpticalFlowHandler(deps),
+        TRANSCRIBE: TranscribeHandler(deps),
     }

@@ -356,6 +356,7 @@
                 <div class="video-container">
                     <video controls id="videoElement" class="player-video" autoplay>
                         <source id="videoSource" src="" type="video/mp4">
+                        <track id="videoTrack" kind="subtitles" label="Transcription" default>
                         Your browser does not support the video tag.
                     </video>
                     
@@ -683,6 +684,7 @@
             if (!reopen) return;
 
             const isFolder = card.dataset.type === 'folder';
+            const isVideo = ['video', 'clip'].includes(card.dataset.type);
             const isFavorite = card.dataset.favorite === 'true';
             const menu = jobEl('div', `card-menu ${isFolder ? 'simple-card-menu' : 'video-card-menu'}`, null);
             menu.card = card;
@@ -786,6 +788,9 @@
                     item('fas fa-wind', 'Optical flow…', '', run(c => {
                         location.href = `/jobs?kind=optical_flow&video_rel=${encodeURIComponent(c.dataset.path)}`;
                     })),
+                    ...(isVideo ? [item('fas fa-closed-captioning', 'Transcribe + embed subtitles…', '', run(c => {
+                        location.href = `/jobs?kind=transcribe&video_rel=${encodeURIComponent(c.dataset.path)}`;
+                    }))] : []),
                     jobEl('div', 'card-menu-subtitle', 'Saved ffstudio graphs'),
                     libraryHost,
                 ], true);
@@ -1228,6 +1233,7 @@
                 else video.addEventListener('canplay', done, { once: true });
             };
             video.src = `/video/${encodeMediaPath(slot.clip.src.path)}`;
+            slot.track.src = `/subtitles/${encodeMediaPath(slot.clip.src.path)}`;
             video.load();
         }
 
@@ -1324,7 +1330,12 @@
                 const video = document.createElement('video');
                 video.preload = 'auto';
                 video.playsInline = true;
-                const slot = { video, token: 0, ready: false, readyAt: 0, clip: null };
+                const track = document.createElement('track');
+                track.kind = 'subtitles';
+                track.label = 'Transcription';
+                track.default = true;
+                video.append(track);
+                const slot = { video, track, token: 0, ready: false, readyAt: 0, clip: null };
                 video.addEventListener('ended', () => { if (clipStream.active === slot) nextClip(); });
                 // Follow the native controls too, so their pause button also stops new clips.
                 video.addEventListener('pause', () => {
@@ -1439,6 +1450,7 @@
             const videoInfo = thumbnailElement.dataset.videoInfo;
 
             document.getElementById('videoSource').src = videoSrc;
+            document.getElementById('videoTrack').src = videoSrc.replace('/video/', '/subtitles/');
             document.getElementById('videoTitle').innerText = videoTitle;
             document.getElementById('videoInfo').innerText = videoInfo;
             document.getElementById('downloadLink').href = videoSrc;

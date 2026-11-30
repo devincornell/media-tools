@@ -12,6 +12,7 @@ from .types import (
     REINDEX,
     STUDIO_RENDER,
     THUMBNAILS,
+    TRANSCRIBE,
 )
 
 __all__ = [
@@ -26,6 +27,7 @@ __all__ = [
     "REINDEX",
     "STUDIO_RENDER",
     "THUMBNAILS",
+    "TRANSCRIBE",
     "MediaJobDeps",
     "MediaJobRequest",
     "MediaJobService",

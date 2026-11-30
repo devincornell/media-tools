@@ -21,6 +21,7 @@ from mediatools.contracts import (
     OpticalFlowRequest,
     ReindexRequest,
     ThumbnailsRequest,
+    TranscribeRequest,
 )
 from mediatools.jobs import JobStatus
 
@@ -88,6 +89,12 @@ async def submit_montage(request: MontageRequest, svc: MediaJobsDep) -> JobAccep
 @router.post("/api/jobs/optical-flow", status_code=202, responses=_INVALID)
 async def submit_optical_flow(request: OpticalFlowRequest, svc: MediaJobsDep) -> JobAccepted:
     '''Estimate cached dense optical flow for a video and optionally render an overlay and/or a particle video.'''
+    return await _submit(svc, request)
+
+
+@router.post("/api/jobs/transcribe", status_code=202, responses=_INVALID)
+async def submit_transcribe(request: TranscribeRequest, svc: MediaJobsDep) -> JobAccepted:
+    """Transcribe a gallery video and embed the subtitles in the original container."""
     return await _submit(svc, request)
 
 

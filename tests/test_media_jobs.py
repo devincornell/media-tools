@@ -16,6 +16,7 @@ import pytest
 
 from apps.api.composition import Services, build_services
 from apps.api.settings import ServerConfig, Settings
+from mediatools.ai.transcribe import TranscriptionResult, TranscriptionSegment
 from mediatools.application import DirectoryNotIndexedError, InvalidJobRequestError
 from mediatools.contracts import (
     CleanupRequest,
@@ -26,9 +27,11 @@ from mediatools.contracts import (
     OpticalFlowRequest,
     ReindexRequest,
     ThumbnailsRequest,
+    TranscribeRequest,
 )
 from mediatools.index_db import index_hash_func
 from mediatools.jobs import JobStatus
+from mediatools.video.ffmpeg.core.probe import probe_dict
 
 MONGO_URL = os.environ.get("TEST_MONGODB_URL")
 pytestmark = [
@@ -735,6 +738,182 @@ def test_optical_flow_request_rules():
     ):
         with pytest.raises(ValueError):
             OpticalFlowRequest(video="/v.mp4", **bad)
+
+
+def test_transcribe_job_embeds_subtitles_without_duplicate_tracks(
+    tree: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    video = str(tree["root"] / "trip" / "x.mp4")
+    model = object()
+
+    def fake_load(model_name: str) -> object:
+        assert model_name == "base"
+        return model
+
+    def fake_transcribe(
+        loaded_model: object,
+        video_path: Path | str,
+        *,
+        language: str | None,
+    ) -> TranscriptionResult:
+        assert loaded_model is model
+        assert str(video_path) == video
+        return TranscriptionResult(
+            language=language or "en",
+            text="Whisper caption",
+            segments=[
+                TranscriptionSegment(
+                    id=0,
+                    start=0.0,
+                    end=0.5,
+                    text="Whisper caption",
+                    tokens=[],
+                    compression_ratio=1.0,
+                    avg_logprob=-0.1,
+                    no_speech_prob=0.1,
+                    seek=0,
+                    temperature=0.0,
+                )
+            ],
+        )
+
+    monkeypatch.setattr(
+        "mediatools.ai.transcribe.load_openai_whisper_model",
+        fake_load,
+    )
+    monkeypatch.setattr(
+        "mediatools.ai.transcribe.transcribe_video_with_model",
+        fake_transcribe,
+    )
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        request = TranscribeRequest(video=video, model="base")
+        status, out = await submit_and_run(s, request)
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert out["view"].kind == "transcribe" and out["view"].target == "trip"
+        assert {key: out["result"][key] for key in (
+            "video",
+            "model",
+            "language",
+            "segments",
+            "subtitle_codec",
+        )} == {
+            "video": video,
+            "model": "base",
+            "language": "en",
+            "segments": 1,
+            "subtitle_codec": "mov_text",
+        }
+        assert "reindex" in out["result"]
+        probe = await asyncio.to_thread(probe_dict, video)
+        assert len([s for s in probe["streams"] if s["codec_type"] == "subtitle"]) == 1
+
+        status, rerun = await submit_and_run(s, request)
+        assert status is JobStatus.SUCCEEDED, rerun["view"].job.error_message
+        probe = await asyncio.to_thread(probe_dict, video)
+        assert len([s for s in probe["streams"] if s["codec_type"] == "subtitle"]) == 1
+
+    run_services(tree, body)
+
+
+def test_transcribe_directory_job_reuses_model_and_includes_subdirectories(
+    tree: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    directory = tree["root"] / "trip"
+    candidates = {
+        str(directory / "x.mp4"),
+        str(directory / "batch" / "dupe.mp4"),
+        str(directory / "batch" / "conflict.mp4"),
+    }
+    valid = candidates - {str(directory / "batch" / "conflict.mp4")}
+    model = object()
+    loads = 0
+    transcribed: list[str] = []
+
+    def fake_load(model_name: str) -> object:
+        nonlocal loads
+        loads += 1
+        return model
+
+    def fake_transcribe(
+        loaded_model: object,
+        video_path: Path | str,
+        *,
+        language: str | None,
+    ) -> TranscriptionResult:
+        assert loaded_model is model
+        transcribed.append(str(video_path))
+        return TranscriptionResult(
+            language=language or "en",
+            text=Path(video_path).name,
+            segments=[
+                TranscriptionSegment(
+                    id=0,
+                    start=0.0,
+                    end=0.5,
+                    text=Path(video_path).name,
+                    tokens=[],
+                    compression_ratio=1.0,
+                    avg_logprob=-0.1,
+                    no_speech_prob=0.1,
+                    seek=0,
+                    temperature=0.0,
+                )
+            ],
+        )
+
+    monkeypatch.setattr(
+        "mediatools.ai.transcribe.load_openai_whisper_model",
+        fake_load,
+    )
+    monkeypatch.setattr(
+        "mediatools.ai.transcribe.transcribe_video_with_model",
+        fake_transcribe,
+    )
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        request = TranscribeRequest(
+            directory=str(directory),
+            recursive=True,
+            model="base",
+        )
+        status, out = await submit_and_run(s, request)
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert loads == 1
+        assert set(transcribed) == candidates
+        assert out["view"].target == "trip"
+        assert out["result"]["files"] == len(candidates)
+        assert len(out["result"]["completed_files"]) == len(valid)
+        assert out["result"]["skipped_files"] == ["trip/batch/conflict.mp4"]
+        assert out["result"]["segments"] == len(valid)
+        assert len(out["result"]["warnings"]) == 1
+        for video in valid:
+            probe = await asyncio.to_thread(probe_dict, video)
+            assert len(
+                [stream for stream in probe["streams"] if stream["codec_type"] == "subtitle"]
+            ) == 1
+
+    run_services(tree, body)
+
+
+def test_transcribe_submission_validation(tree: dict[str, Path]):
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        inside = str(tree["root"] / "trip" / "x.mp4")
+        folder = tree["root"] / "trip" / "folder.mp4"
+        folder.mkdir()
+        for req in (
+            TranscribeRequest(video=str(tree["batch"] / "new1.mp4")),
+            TranscribeRequest(video=str(tree["root"] / "trip" / "missing.mp4")),
+            TranscribeRequest(video=str(folder)),
+        ):
+            with pytest.raises(InvalidJobRequestError):
+                await s.media_jobs.submit(req)
+        await s.media_jobs.submit(TranscribeRequest(video=inside))
+        await s.media_jobs.submit(TranscribeRequest(directory=str(tree["root"] / "trip")))
+
+    run_services(tree, body)
 
 
 def test_api_end_to_end(tree: dict[str, Path]):

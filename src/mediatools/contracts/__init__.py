@@ -30,6 +30,7 @@ from .jobs import (
     OpticalFlowRequest,
     ReindexRequest,
     ThumbnailsRequest,
+    TranscribeRequest,
 )
 
 __all__ = [
@@ -64,5 +65,6 @@ __all__ = [
     "StreamSources",
     "SubdirectorySummary",
     "ThumbnailsRequest",
+    "TranscribeRequest",
     "VideoSummary",
 ]

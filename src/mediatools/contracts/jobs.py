@@ -249,13 +249,76 @@ class OpticalFlowRequest(_Contract):
         return self
 
 
+class TranscribeRequest(_Contract):
+    """Transcribe one video or all supported videos in a gallery directory."""
+
+    video: Annotated[
+        str | None,
+        Field(description="Absolute path of one gallery video to transcribe. Mutually exclusive with `directory`."),
+    ] = None
+    directory: Annotated[
+        str | None,
+        Field(description="Absolute gallery directory whose supported videos should be transcribed. Mutually exclusive with `video`."),
+    ] = None
+    recursive: Annotated[
+        bool,
+        Field(description="Include supported videos in subdirectories when `directory` is used."),
+    ] = True
+    model: Annotated[
+        Literal["tiny", "base", "small", "medium", "large", "turbo"],
+        Field(description="OpenAI Whisper model to load on the worker."),
+    ] = "turbo"
+    language: Annotated[
+        str | None,
+        Field(
+            min_length=2,
+            max_length=32,
+            description="Whisper language code or name. Omit for automatic detection.",
+        ),
+    ] = None
+
+    @field_validator("video")
+    @classmethod
+    def _supported_video(cls, video: str | None) -> str | None:
+        if video is None:
+            return None
+        if not os.path.isabs(video):
+            raise ValueError("video must be an absolute path inside the gallery root.")
+        if os.path.splitext(video)[1].lower() not in {".mp4", ".mov", ".mkv"}:
+            raise ValueError("video must end in .mp4, .mov, or .mkv.")
+        return video
+
+    @field_validator("directory")
+    @classmethod
+    def _absolute_directory(cls, directory: str | None) -> str | None:
+        if directory is not None and not os.path.isabs(directory):
+            raise ValueError("directory must be an absolute path inside the gallery root.")
+        return directory
+
+    @model_validator(mode="after")
+    def _one_source(self) -> TranscribeRequest:
+        if (self.video is None) == (self.directory is None):
+            raise ValueError("Give exactly one of video or directory.")
+        return self
+
+    @field_validator("language")
+    @classmethod
+    def _trim_language(cls, language: str | None) -> str | None:
+        if language is None:
+            return None
+        language = language.strip()
+        if not language:
+            raise ValueError("language must not be blank.")
+        return language
+
+
 # --------------------------------------------------------------------------- media job views
 
 class MediaJobView(_Contract):
     '''A job together with its media-specific parameters and results.'''
 
     job: Annotated[JobView, Field(description="Generic lifecycle state.")]
-    kind: Annotated[str, Field(description="Short task name: reindex, thumbnails, cleanup, convert_mp4, move, move_item, delete_item, montage, optical_flow, studio.")]
+    kind: Annotated[str, Field(description="Short task name: reindex, thumbnails, cleanup, convert_mp4, move, move_item, delete_item, montage, optical_flow, transcribe, studio.")]
     target: Annotated[str | None, Field(description="Target directory relative to the gallery root.")]
     params: Annotated[dict[str, JsonValue], Field(description="Parameters the job was submitted with.")]
     result: Annotated[dict[str, JsonValue] | None, Field(description="Handler-written result summary, once available.")]

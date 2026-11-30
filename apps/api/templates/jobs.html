@@ -108,6 +108,7 @@
                         <option value="move">Move into gallery + rescan</option>
                         <option value="montage">Create montage</option>
                         <option value="optical_flow">Optical flow</option>
+                        <option value="transcribe">Transcribe + embed subtitles</option>
                         <option value="studio">ffstudio graph</option>
                         <option value="thumbnails" data-rerun-only hidden>Generate thumbnails (run again)</option>
                         <option value="convert_mp4" data-rerun-only hidden>Convert to MP4 (run again)</option>
@@ -316,6 +317,53 @@
                     </div>
                 </fieldset>
             </div>
+            <div class="montage" data-for="transcribe">
+                <fieldset>
+                    <legend>Source</legend>
+                    <div class="grid">
+                        <label>Transcribe
+                            <select id="tMode">
+                                <option value="video">One video</option>
+                                <option value="directory">All videos in a directory</option>
+                            </select>
+                        </label>
+                        <label class="wide" data-transcribe-mode="video">Video (absolute path)
+                            <input type="text" id="tVideo" placeholder="/path/to/gallery/clip.mp4">
+                            <span class="field">
+                                <button type="button" class="small" data-pick="tVideo">Choose from gallery&hellip;</button>
+                            </span>
+                        </label>
+                        <label class="wide" data-transcribe-mode="directory">Directory (absolute path)
+                            <input type="text" id="tDirectory" placeholder="/path/to/gallery">
+                            <span class="field">
+                                <button type="button" class="small" data-pick="tDirectory">Choose from gallery&hellip;</button>
+                            </span>
+                        </label>
+                        <div class="checks wide" data-transcribe-mode="directory">
+                            <label class="check"><input type="checkbox" id="tRecursive" checked> Include subdirectories</label>
+                        </div>
+                    </div>
+                </fieldset>
+                <fieldset>
+                    <legend>Whisper transcription</legend>
+                    <div class="grid">
+                        <label>Model
+                            <select id="tModel">
+                                <option value="tiny">tiny (fastest)</option>
+                                <option value="base">base</option>
+                                <option value="small">small</option>
+                                <option value="medium">medium</option>
+                                <option value="large">large (slowest)</option>
+                                <option value="turbo" selected>turbo (recommended)</option>
+                            </select>
+                        </label>
+                        <label>Language
+                            <input type="text" id="tLanguage" placeholder="auto-detect">
+                        </label>
+                        <p class="muted wide" style="margin: 0; font-size: 13px">Whisper generates timed soft subtitles. FFmpeg embeds them into the original MP4, MOV, or MKV without re-encoding its audio or video. Existing subtitles are kept, while an earlier MediaTools Whisper track is replaced.</p>
+                    </div>
+                </fieldset>
+            </div>
             <div class="montage" data-for="studio">
                 <fieldset>
                     <legend>Graph</legend>
@@ -373,7 +421,7 @@
                         <option value="">All</option>
                         <option value="reindex">Rescan</option><option value="thumbnails">Thumbnails</option>
                         <option value="cleanup">Cleanup</option><option value="convert_mp4">Convert</option>
-                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="montage">Montage</option><option value="optical_flow">Optical flow</option><option value="studio">ffstudio render</option>
+                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="montage">Montage</option><option value="optical_flow">Optical flow</option><option value="transcribe">Transcribe</option><option value="studio">ffstudio render</option>
                     </select>
                 </label>
             </div>
@@ -391,11 +439,11 @@
 <script src="/static/picker.js"></script>
 <script src="/static/studiorun.js"></script>
 <script>
-const KIND_LABEL = { reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert', move: 'Move + rescan', move_item: 'Move', delete_item: 'Delete', montage: 'Montage', optical_flow: 'Optical flow', studio: 'ffstudio render' };
+const KIND_LABEL = { reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert', move: 'Move + rescan', move_item: 'Move', delete_item: 'Delete', montage: 'Montage', optical_flow: 'Optical flow', transcribe: 'Transcribe', studio: 'ffstudio render' };
 const ENDPOINT = {
     reindex: 'reindex', thumbnails: 'thumbnails', cleanup: 'cleanup', convert_mp4: 'convert-mp4',
     move: 'move', move_item: 'move-item', delete_item: 'delete-item',
-    montage: 'montage', optical_flow: 'optical-flow',
+    montage: 'montage', optical_flow: 'optical-flow', transcribe: 'transcribe',
 };
 const ACTIVE = new Set(['queued', 'running']);
 const expanded = new Set();
@@ -447,6 +495,24 @@ function setFlowVideo(path, rel) {
 }
 
 function openPicker(field) {
+    if (field === 'tDirectory') {
+        const current = $('tDirectory').value.trim();
+        FolderPicker.open({
+            scope: 'gallery', title: 'Choose a directory to transcribe',
+            start: current || null,
+            onChoose: (L) => { $('tDirectory').value = L.path; },
+        });
+        return;
+    }
+    if (field === 'tVideo') {
+        const current = $('tVideo').value.trim();
+        FolderPicker.open({
+            scope: 'gallery', pickVideo: true, title: 'Choose a video to transcribe',
+            start: current ? current.split('/').slice(0, -1).join('/') : null,
+            onChoose: (L, video) => { $('tVideo').value = video.path; },
+        });
+        return;
+    }
     if (field === 'fVideoGallery' || field === 'fVideoSource') {
         const current = $('fVideo').value.trim();
         FolderPicker.open({
@@ -540,6 +606,9 @@ function updateForm() {
     document.querySelectorAll('[data-algo]').forEach(n => n.classList.toggle('hidden', n.dataset.algo !== algo));
     $('fVideoSourceBtn').classList.toggle('hidden', copyRoots.length === 0);
     $('fCacheSourceBtn').classList.toggle('hidden', copyRoots.length === 0);
+    document.querySelectorAll('[data-transcribe-mode]').forEach(n =>
+        n.classList.toggle('hidden', n.dataset.transcribeMode !== $('tMode').value)
+    );
     for (const [enabled, fields] of [['fOverlayEnabled', 'fOverlayFields'], ['fParticlesEnabled', 'fParticlesFields']]) {
         $(fields).querySelectorAll('input, select, button, textarea').forEach(control => {
             control.disabled = !$(enabled).checked;
@@ -611,6 +680,14 @@ function buildRequest(kind) {
                 particle_keep_audio: $('fPKeepAudio').checked, particle_overlay: $('fPOverlay').checked,
             };
         }
+        case 'transcribe':
+            return {
+                video: $('tMode').value === 'video' ? $('tVideo').value.trim() : null,
+                directory: $('tMode').value === 'directory' ? $('tDirectory').value.trim() : null,
+                recursive: $('tRecursive').checked,
+                model: $('tModel').value,
+                language: $('tLanguage').value.trim() || null,
+            };
     }
 }
 
@@ -956,6 +1033,14 @@ function prefillMediaJob(item) {
             setField('fPKeepAudio', p.particle_keep_audio ?? true);
             setField('fPOverlay', p.particle_overlay ?? false);
             break;
+        case 'transcribe':
+            setField('tMode', p.directory ? 'directory' : 'video');
+            setField('tVideo', p.video);
+            setField('tDirectory', p.directory);
+            setField('tRecursive', p.recursive ?? true);
+            setField('tModel', p.model ?? 'turbo');
+            setField('tLanguage', p.language);
+            break;
         default:
             throw new Error(`Cannot prefill job kind: ${item.kind}`);
     }
@@ -1045,6 +1130,16 @@ function summary(item) {
                 parts.push(`${r.flows_computed} flows computed, ${r.flows_cached} cached of ${r.pairs} pairs${outs.length ? ` → ${outs.join(', ')}` : ''}`);
                 break;
             }
+            case 'transcribe':
+                if (item.params.directory) {
+                    const complete = (r.completed_files || []).length;
+                    parts.push(`${complete} of ${r.files || 0} videos transcribed · ${r.segments || 0} subtitle segments · ${item.params.directory}`);
+                } else {
+                    parts.push(r.subtitle_embedded === false
+                        ? `${r.segments} subtitle segments transcribed; embedding incomplete`
+                        : `${r.segments} subtitle segments · ${r.language} · ${r.model} → ${r.video}`);
+                }
+                break;
             case 'move': {
                 const extra = [`${(r.renamed || []).length} renamed`];
                 if (r.links_moved) extra.push(`${r.links_moved} link(s)`);
@@ -1160,7 +1255,7 @@ function render(page) {
         const dryTag = item.kind === 'cleanup' && item.params.dry_run ? ' (dry run)' : '';
         tbody.append(el('tr', {},
             el('td', {}, (KIND_LABEL[item.kind] || item.kind) + dryTag),
-            el('td', { class: 'target' }, item.kind === 'optical_flow' ? item.params.video : item.kind === 'move' ? `${item.params.source} → ${item.target}` : item.kind === 'move_item' ? `${item.params.path} → ${item.params.merge_into_dest ? `${item.params.dest} (merged)` : [item.params.dest, item.params.name || item.params.path.split('/').pop()].filter(p => p !== '.').join('/')}` : item.kind === 'delete_item' ? item.params.path : (item.target ?? '')),
+            el('td', { class: 'target' }, item.kind === 'optical_flow' ? item.params.video : item.kind === 'transcribe' ? (item.params.directory || item.params.video) : item.kind === 'move' ? `${item.params.source} → ${item.target}` : item.kind === 'move_item' ? `${item.params.path} → ${item.params.merge_into_dest ? `${item.params.dest} (merged)` : [item.params.dest, item.params.name || item.params.path.split('/').pop()].filter(p => p !== '.').join('/')}` : item.kind === 'delete_item' ? item.params.path : (item.target ?? '')),
             el('td', {}, el('span', { class: `badge ${job.status}` }, statusText)),
             progressCell(job),
             el('td', {}, fmtTime(job.created_at)),
@@ -1214,6 +1309,7 @@ async function init() {
     $('thumbs').addEventListener('change', updateForm);
     $('sGraph').addEventListener('change', chooseGraph);
     $('dryRun').addEventListener('change', updateForm);
+    $('tMode').addEventListener('change', updateForm);
     $('fAlgorithm').addEventListener('change', updateForm);
     $('fOverlayEnabled').addEventListener('change', updateForm);
     $('fParticlesEnabled').addEventListener('change', updateForm);
@@ -1251,9 +1347,18 @@ async function init() {
             }
         }
     } else if (videoRel && galleryRoot) {
-        setFlowVideo(`${galleryRoot.replace(/\/+$/, '')}/${videoRel}`, videoRel);
+        const absolute = `${galleryRoot.replace(/\/+$/, '')}/${videoRel}`;
+        if (query.get('kind') === 'transcribe') {
+            $('tMode').value = 'video';
+            $('tVideo').value = absolute;
+        }
+        else setFlowVideo(absolute, videoRel);
     } else if (query.get('video')) {
-        setFlowVideo(query.get('video'), null);
+        if (query.get('kind') === 'transcribe') {
+            $('tMode').value = 'video';
+            $('tVideo').value = query.get('video');
+        }
+        else setFlowVideo(query.get('video'), null);
     }
     if (cfgFlowCache) $('fCacheDir').placeholder = cfgFlowCache;
     updateForm();

@@ -71,7 +71,7 @@ serve_gopro: SERVE_COPY_ROOTS =
 # SERVE_SUDO=sudo runs the server as root using the venv Python directly (not `uv run`, which would
 # leave root-owned files in .venv and uv's cache). No bytecode is written so the repo stays user-owned.
 serve_osiris serve_dwhost serve_gopro:
-	$(if $(SERVE_SUDO),$(SERVE_SUDO) env PYTHONDONTWRITEBYTECODE=1 .venv/bin/python,uv run --group api python) -m apps.api \
+	$(if $(SERVE_SUDO),$(SERVE_SUDO) env PYTHONDONTWRITEBYTECODE=1 .venv/bin/python,uv run --group api --extra transcribe --extra vision python) -m apps.api \
 		--root-path "$(SERVE_ROOT)" \
 		--thumb-path "$(SERVE_THUMBS)" \
 		--database-name $(SERVE_DB) \
@@ -81,10 +81,10 @@ serve_osiris serve_dwhost serve_gopro:
 
 
 worker:
-	uv run --group api python -m apps.worker
+	uv run --group api --extra transcribe --extra vision python -m apps.worker
 
 api_serve:
-	uv run --group api uvicorn apps.api.main:app --reload
+	uv run --group api --extra transcribe --extra vision uvicorn apps.api.main:app --reload
 
 docker_build:
 	docker build -t mediatools-api .

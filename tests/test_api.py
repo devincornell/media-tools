@@ -337,6 +337,28 @@ def test_video_full_and_unsatisfiable(client: TestClient):
     assert client.get("/video/long_video.mp4", headers={"Range": "bytes=5000-"}).status_code == 416
 
 
+def test_subtitle_endpoint_returns_webvtt(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("apps.api.routers.media._whisper_subtitle_index", lambda video: 3)
+
+    async def extract(video: Path, stream_index: int) -> str:
+        assert video.name == "long_video.mp4"
+        assert stream_index == 3
+        return "WEBVTT\n\n00:00.000 --> 00:01.000\nTranscription\n"
+
+    monkeypatch.setattr("apps.api.routers.media._extract_webvtt", extract)
+    response = client.get("/subtitles/long_video.mp4")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/vtt")
+    assert response.headers["cache-control"] == "no-store"
+    assert "Transcription" in response.text
+
+
+def test_subtitle_endpoint_missing_track(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("apps.api.routers.media._whisper_subtitle_index", lambda video: None)
+    response = client.get("/subtitles/long_video.mp4")
+    assert response.status_code == 404
+
+
 def test_thumb(client: TestClient):
     assert client.get("/thumb/hash_long.gif").content == b"GIF89a"
     assert client.get("/thumb/hash_short.gif").status_code == 404

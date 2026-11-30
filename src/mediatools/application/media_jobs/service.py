@@ -18,6 +18,7 @@ from ...contracts import (
     OpticalFlowRequest,
     ReindexRequest,
     ThumbnailsRequest,
+    TranscribeRequest,
 )
 from ...index_db import MediaJobCollection, MediaJobRecord
 from ...jobs import Job, JobManager, JobStatus, new_job_id
@@ -35,6 +36,7 @@ from .types import (
     OPTICAL_FLOW,
     REINDEX,
     THUMBNAILS,
+    TRANSCRIBE,
     TYPE_BY_KIND,
 )
 
@@ -48,6 +50,7 @@ MediaJobRequest = (
     | DeleteItemRequest
     | MontageRequest
     | OpticalFlowRequest
+    | TranscribeRequest
 )
 
 _TYPE_BY_REQUEST: dict[type, str] = {
@@ -60,6 +63,7 @@ _TYPE_BY_REQUEST: dict[type, str] = {
     DeleteItemRequest: DELETE_ITEM,
     MontageRequest: MONTAGE,
     OpticalFlowRequest: OPTICAL_FLOW,
+    TranscribeRequest: TRANSCRIBE,
 }
 
 
@@ -139,10 +143,32 @@ class MediaJobService:
             return self._validate_montage(request)
         if isinstance(request, OpticalFlowRequest):
             return self._validate_optical_flow(request)
+        if isinstance(request, TranscribeRequest):
+            return self._validate_transcribe(request)
         target = self._under_root(request.path)
         if not target.is_dir():
             raise InvalidJobRequestError(f"Directory not found: {request.path}")
         return target
+
+    def _validate_transcribe(self, request: TranscribeRequest) -> Path:
+        source_name = request.video or request.directory
+        assert source_name is not None
+        try:
+            source = resolve_allowed_source(source_name, (self.root_path,))
+        except PathOutsideRootError as e:
+            raise InvalidJobRequestError(
+                f"Transcription updates source videos in place, so it must be inside the gallery root: {source_name}"
+            ) from e
+        if request.video is not None and not source.is_file():
+            raise InvalidJobRequestError(f"Video not found: {request.video}")
+        if request.directory is not None and not source.is_dir():
+            raise InvalidJobRequestError(f"Directory not found: {request.directory}")
+        writable_parent = source.parent if request.video is not None else source
+        if not os.access(writable_parent, os.W_OK | os.X_OK):
+            raise InvalidJobRequestError(
+                f"The server can't update videos in {writable_parent.relative_to(self.root_path)}."
+            )
+        return source.parent if request.video is not None else source
 
     def _validate_optical_flow(self, request: OpticalFlowRequest) -> Path:
         try:

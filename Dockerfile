@@ -11,9 +11,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --group api --no-install-project
+RUN uv sync --frozen --no-dev --group api --extra transcribe --no-install-project
 COPY src/ src/
-RUN uv sync --locked --no-dev --group api --no-editable
+RUN uv sync --locked --no-dev --group api --extra transcribe --no-editable
 COPY apps/ apps/
 
 RUN useradd --system --no-create-home app
