@@ -11,14 +11,16 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --group api --extra transcribe --no-install-project
+RUN uv sync --frozen --no-dev --group api --extra transcribe --extra vision --no-install-project
 COPY src/ src/
-RUN uv sync --locked --no-dev --group api --extra transcribe --no-editable
+RUN uv sync --locked --no-dev --group api --extra transcribe --extra vision --no-editable
 COPY apps/ apps/
 
-RUN useradd --system --no-create-home app
+RUN useradd --system --user-group --no-create-home app \
+    && install -d -o app -g app /cache
 USER app
 
-ENV PATH="/app/.venv/bin:$PATH"
+ENV PATH="/app/.venv/bin:$PATH" \
+    XDG_CACHE_HOME=/cache
 EXPOSE 8000
 CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

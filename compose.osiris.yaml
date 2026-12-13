@@ -1,0 +1,32 @@
+name: mediatools-osiris
+
+services:
+  api:
+    build:
+      context: .
+    image: mediatools-api
+    user: "${UID:-1000}:${GID:-1000}"
+    ports:
+      - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      SITE_ROOT_PATH: /Users/devin/Movies/site
+      SITE_THUMB_PATH: /Users/devin/Movies/site_thumbs
+      SITE_MONGODB_URL: ${SITE_MONGODB_URL:?set SITE_MONGODB_URL to an external MongoDB URL}
+      SITE_DATABASE_NAME: mediatools
+      SITE_COPY_SOURCE_ROOTS: '["/Users/devin"]'
+      SITE_RUN_WORKER: "true"
+      SITE_WORKER_CONCURRENCY: ${SITE_WORKER_CONCURRENCY:-4}
+      SITE_FLOW_CACHE_PATH: /cache/optical_flow
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - /Users/devin:/Users/devin
+      - cache:/cache
+    security_opt:
+      - apparmor=unconfined
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+volumes:
+  cache:

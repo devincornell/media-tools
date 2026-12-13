@@ -44,7 +44,7 @@ test_mongo_down:
 
 
 ################################## API Server ##################################
-.PHONY: serve_osiris serve_dwhost serve_gopro worker
+.PHONY: serve_osiris serve_dwhost serve_gopro worker docker_osiris docker_dwhost docker_gopro
 
 serve_osiris: SERVE_ROOT = /Users/devin/Movies/site
 serve_osiris: SERVE_THUMBS = /Users/devin/Movies/site_thumbs
@@ -87,10 +87,21 @@ api_serve:
 	uv run --group api --extra transcribe --extra vision uvicorn apps.api.main:app --reload
 
 docker_build:
-	docker build -t mediatools-api .
+	docker buildx inspect mediatools >/dev/null 2>&1 || \
+		docker buildx create --name mediatools --driver docker-container --bootstrap
+	docker buildx build --builder mediatools --load -t mediatools-api .
 
-docker_up:
-	docker compose up -d --build
+docker_up: docker_build
+	docker compose up -d --no-build
+
+docker_osiris: docker_build
+	docker compose -f compose.osiris.yaml up -d --no-build
+
+docker_dwhost: docker_build
+	docker compose -f compose.dwhost.yaml up -d --no-build
+
+docker_gopro: docker_build
+	docker compose -f compose.gopro.yaml up -d --no-build
 
 
 ################################## MKDocs-Material Documentation Website Generation ##################################

@@ -103,11 +103,23 @@ uv run --group api --extra transcribe --extra vision uvicorn apps.api.main:app -
 uv run --group api --extra transcribe --extra vision python -m apps.api --root-path /path/to/media -p 8000
 ```
 
-Run in Docker (reads the documented settings from `.env`; runs as UID/GID 1000 by default, set `UID`/`GID` to match the owner of your media):
+Run a generic single-gallery deployment in Docker (reads the documented settings from `.env`; runs as UID/GID 1000 by default, set `UID`/`GID` to match the owner of your media):
 
 ```bash
 docker compose up -d --build
 ```
+
+The host-specific Compose files reproduce the three gallery targets in the `Makefile`. They do not start MongoDB; set `SITE_MONGODB_URL` in `.env` or the shell to the externally managed MongoDB endpoint. Use a URL whose hostname is reachable from the container. On Linux, `host.docker.internal` is made available explicitly, so a MongoDB process listening on the Docker host can use `mongodb://host.docker.internal:27017`. Do not use `127.0.0.1`: inside a container, that address refers to the API container itself.
+
+```bash
+make docker_osiris
+make docker_dwhost
+make docker_gopro
+```
+
+The corresponding files are [`compose.osiris.yaml`](compose.osiris.yaml), [`compose.dwhost.yaml`](compose.dwhost.yaml), and [`compose.gopro.yaml`](compose.gopro.yaml). Their databases are `mediatools`, `dwhost`, and `gopro`, respectively. Osiris and GoPro both expose host port 8000 and therefore cannot run on the same host without changing one port; DWHOST exposes port 6969. The API runs as UID/GID 1000 by default and the writable media mounts keep the same absolute paths used by the MongoDB indexes.
+
+The Make Docker targets build with a dedicated Docker-container BuildKit builder. That worker runs without an AppArmor profile, avoiding the broken default `docker-default` profile on affected Linux 6.19 hosts. Runtime containers use `apparmor=unconfined`.
 
 Browse `/page/`, `/reel/`, `/browse` (a Finder-style tree of every indexed folder and file, with each folder's recursive size and share of the library), or the JSON API under `/api` (docs at `/docs`). Gallery pages can rescan and generate thumbnails together, upload into the current folder, and play videos with continuous, loop, or shuffled ordering. A video's options dialog shows copyable file details and links to optical flow and the saved ffstudio graphs in the user's library; linked graphs open with the current video assigned to their first input. A typed client is included in the package:
 
