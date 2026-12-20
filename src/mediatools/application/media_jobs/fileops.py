@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import ctypes
 import enum
 import errno
 import os
@@ -111,12 +112,43 @@ def _remove(path: Path) -> None:
     path.unlink(missing_ok=True)
 
 
+_LINK_REFUSED = {errno.EPERM, errno.EOPNOTSUPP, errno.EMLINK, errno.ENOSYS}
+_AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
+
+
+def _rename_no_clobber(src: Path, dst: Path) -> bool:
+    """Atomically rename `src` to `dst`, returning False if the name is already taken."""
+    renameat2 = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if renameat2 is not None:
+        if renameat2(_AT_FDCWD, os.fsencode(src), _AT_FDCWD, os.fsencode(dst), _RENAME_NOREPLACE) == 0:
+            return True
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            return False
+        if err not in (errno.EINVAL, errno.ENOSYS):
+            raise OSError(err, os.strerror(err), str(src), None, str(dst))
+    # No RENAME_NOREPLACE support: check-then-rename leaves a small race window.
+    if os.path.lexists(dst):
+        return False
+    os.rename(src, dst)
+    return True
+
+
 def _link_no_clobber(src: Path, dst: Path) -> bool:
-    """Create an atomic hard link at `dst`, returning False if the name is already taken."""
+    """Atomically publish `src` at `dst`, returning False if the name is already taken.
+
+    Uses a hard link; if the kernel refuses it (e.g. fs.protected_hardlinks on a file owned by another user, or a
+    filesystem without hard links) `src` is renamed instead. Callers remove `src` afterwards either way.
+    """
     try:
         os.link(src, dst, follow_symlinks=False)
     except FileExistsError:
         return False
+    except OSError as e:
+        if e.errno not in _LINK_REFUSED:
+            raise
+        return _rename_no_clobber(src, dst)
     return True
 
 

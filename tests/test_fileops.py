@@ -265,6 +265,27 @@ def test_destination_directory_race_does_not_move_inside_it(
     assert not src.exists()
 
 
+def test_move_file_falls_back_to_rename_when_hard_link_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def refuse(*_args, **_kwargs):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(fileops.os, "link", refuse)
+    src, dst = tmp_path / "a.bin", tmp_path / "sub" / "a.bin"
+    src.write_bytes(b"data")
+    taken = tmp_path / "sub" / "b.bin"
+
+    assert fileops.move_file(src, dst, "t").outcome is MoveOutcome.MOVED
+    assert dst.read_bytes() == b"data" and not src.exists()
+
+    other = tmp_path / "b.bin"
+    other.write_bytes(b"xx")
+    taken.write_bytes(b"yyy")
+    assert not fileops._link_no_clobber(other, taken)
+    assert taken.read_bytes() == b"yyy" and other.exists()
+
+
 @pytest.mark.parametrize("cross", [False, True])
 def test_move_entry_moves_links_as_links(tmp_path: Path, cross: bool):
     import tempfile
