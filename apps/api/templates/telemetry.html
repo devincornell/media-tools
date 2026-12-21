@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Playback Telemetry · Media Gallery</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
+    <link href="/static/telemetry.css" rel="stylesheet">
+</head>
+<body class="ui">
+    <header class="appbar">
+        <a class="brand" href="/page/" title="Media Gallery home">
+            <i class="fas fa-photo-film" aria-hidden="true"></i>
+            <span class="brand-name">Media Gallery</span>
+        </a>
+        <nav class="appnav" aria-label="Primary">
+            <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
+            <a href="/browse" title="Browse all files"><i class="fas fa-folder-tree" aria-hidden="true"></i><span class="label">Library</span></a>
+            <a href="/upload" title="Upload files"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i><span class="label">Upload</span></a>
+            <a href="/jobs" title="Background jobs"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
+            <a href="/telemetry" aria-current="page" title="Playback telemetry"><i class="fas fa-chart-line" aria-hidden="true"></i><span class="label">Telemetry</span></a>
+            <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
+        </nav>
+    </header>
+
+    <main class="page wide">
+        <div class="page-head">
+            <div>
+                <h1><i class="fas fa-chart-line telemetry-title-icon" aria-hidden="true"></i> Playback telemetry</h1>
+                <p class="page-sub">Watch time and playback activity, grouped by video and library path.</p>
+            </div>
+            <div class="telemetry-controls">
+                <label for="periodSelect">Period</label>
+                <select id="periodSelect">
+                    <option value="7">Last 7 days</option>
+                    <option value="30" selected>Last 30 days</option>
+                    <option value="90">Last 90 days</option>
+                    <option value="365">Last year</option>
+                </select>
+                <button type="button" id="refreshBtn"><i class="fas fa-rotate" aria-hidden="true"></i> Refresh</button>
+            </div>
+        </div>
+
+        <p class="hint telemetry-note"><i class="fas fa-shield-halved" aria-hidden="true"></i> Events use an anonymous browser ID. No IP address, account, or file contents are stored.</p>
+        <div id="errorBox" class="telemetry-error" hidden></div>
+        <div id="loading" class="telemetry-loading"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading telemetry…</div>
+
+        <section id="dashboard" hidden>
+            <div class="metric-grid" id="metricGrid"></div>
+
+            <section class="panel telemetry-chart-panel">
+                <div class="panel-title-row">
+                    <h2><i class="fas fa-calendar-days" aria-hidden="true"></i> Activity by day</h2>
+                    <span class="hint" id="updatedAt"></span>
+                </div>
+                <div class="activity-chart" id="activityChart"></div>
+                <div class="chart-legend"><span><i class="watch-key"></i> Watch time</span><span><i class="play-key"></i> Playback starts</span></div>
+            </section>
+
+            <section class="panel telemetry-table-panel">
+                <div class="panel-title-row table-head">
+                    <div class="tab-row" role="tablist" aria-label="Telemetry grouping">
+                        <button type="button" class="telemetry-tab active" data-group="videos" role="tab" aria-selected="true">By video</button>
+                        <button type="button" class="telemetry-tab" data-group="paths" role="tab" aria-selected="false">By path</button>
+                    </div>
+                    <div class="search-box">
+                        <i class="fas fa-search" aria-hidden="true"></i>
+                        <input type="search" id="summarySearch" placeholder="Filter this breakdown" aria-label="Filter telemetry breakdown">
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead id="tableHead"></thead>
+                        <tbody id="tableBody"></tbody>
+                    </table>
+                </div>
+                <p class="hint" id="tableNote"></p>
+            </section>
+        </section>
+    </main>
+
+    <script src="/static/telemetry_dashboard.js"></script>
+</body>
+</html>

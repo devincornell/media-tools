@@ -32,6 +32,17 @@ from .jobs import (
     ThumbnailsRequest,
     TranscribeRequest,
 )
+from .telemetry import (
+    PathTelemetrySummary,
+    TelemetryAccepted,
+    TelemetryDashboard,
+    TelemetryDay,
+    TelemetryEvent,
+    TelemetryEventType,
+    TelemetryOverview,
+    TelemetryPlayer,
+    VideoTelemetrySummary,
+)
 
 __all__ = [
     "CleanupRequest",
@@ -59,12 +70,21 @@ __all__ = [
     "MoveItemRequest",
     "MoveRequest",
     "OpticalFlowRequest",
+    "PathTelemetrySummary",
     "PathList",
     "ReindexRequest",
     "StreamSource",
     "StreamSources",
     "SubdirectorySummary",
+    "TelemetryAccepted",
+    "TelemetryDashboard",
+    "TelemetryDay",
+    "TelemetryEvent",
+    "TelemetryEventType",
+    "TelemetryOverview",
+    "TelemetryPlayer",
     "ThumbnailsRequest",
     "TranscribeRequest",
     "VideoSummary",
+    "VideoTelemetrySummary",
 ]

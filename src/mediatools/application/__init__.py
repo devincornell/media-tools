@@ -23,6 +23,7 @@ from .gallery import (
     GalleryService,
     VideoIndexReader,
 )
+from .telemetry import TelemetryService, TelemetryStore
 
 __all__ = [
     "BrowserService",
@@ -43,6 +44,8 @@ __all__ = [
     "PathOutsideRootError",
     "StudioAIError",
     "StudioAIUnavailableError",
+    "TelemetryService",
+    "TelemetryStore",
     "UploadConflictError",
     "UploadError",
     "UploadIncompleteError",

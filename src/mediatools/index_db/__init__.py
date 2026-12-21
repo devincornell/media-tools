@@ -6,5 +6,6 @@ from .favorite_collection import FavoriteCollection
 from .media_job_collection import MediaJobCollection, MediaJobRecord
 from .filtergraph_collection import FilterGraphCollection, FilterGraphRecord, GraphNameTakenError
 from .util import index_hash_func, path_prefix_regex
+from .telemetry_collection import TelemetryCollection
 
 from .util import index_hash_func

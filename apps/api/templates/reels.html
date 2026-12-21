@@ -314,6 +314,8 @@
             {% for vid in reels %}
                 <div class="reel-item"
                      data-index="{{ loop.index0 }}"
+                     data-path="{{ vid.vid_path_rel }}"
+                     data-title="{{ vid.vid_title }}"
                      data-src="/video/{{ vid.vid_path_rel }}">
                     <video class="reel-video" loop playsinline preload="none"></video>
 
@@ -359,6 +361,7 @@
         </div>
     {% endif %}
 
+    <script src="/static/telemetry.js"></script>
     <script>
         let isMuted = localStorage.getItem('reelsMuted') !== 'false'; // default muted
         const items = Array.from(document.querySelectorAll('.reel-item'));
@@ -446,12 +449,18 @@
                     video.muted = isMuted;
                     item.classList.add('active');
                     item.classList.remove('paused');
+                    VideoTelemetry.start(video, {
+                        path: item.dataset.path,
+                        title: item.dataset.title,
+                        player: 'reels',
+                    });
                     video.play().catch(() => {
                         video.muted = true;
                         video.play().catch(() => {});
                     });
                 } else {
                     item.classList.remove('active');
+                    VideoTelemetry.end(video);
                     video.pause();
                     video.currentTime = 0;
                 }
@@ -491,6 +500,11 @@
             items[0].classList.add('active');
             const first = items[0].querySelector('.reel-video');
             first.muted = isMuted;
+            VideoTelemetry.start(first, {
+                path: items[0].dataset.path,
+                title: items[0].dataset.title,
+                player: 'reels',
+            });
             first.play().catch(() => { first.muted = true; first.play().catch(() => {}); });
         }
     </script>

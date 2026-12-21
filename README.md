@@ -121,7 +121,7 @@ The corresponding files are [`compose.osiris.yaml`](compose.osiris.yaml), [`comp
 
 The Make Docker targets build with a dedicated Docker-container BuildKit builder. That worker runs without an AppArmor profile, avoiding the broken default `docker-default` profile on affected Linux 6.19 hosts. Runtime containers use `apparmor=unconfined`.
 
-Browse `/page/`, `/reel/`, `/browse` (a Finder-style tree of every indexed folder and file, with each folder's recursive size and share of the library), or the JSON API under `/api` (docs at `/docs`). Gallery pages can rescan and generate thumbnails together, upload into the current folder, and play videos with continuous, loop, or shuffled ordering. A video's options dialog shows copyable file details and links to optical flow and the saved ffstudio graphs in the user's library; linked graphs open with the current video assigned to their first input. A typed client is included in the package:
+Browse `/page/`, `/reel/`, `/browse` (a Finder-style tree of every indexed folder and file, with each folder's recursive size and share of the library), `/telemetry` (playback analytics by video and path), or the JSON API under `/api` (docs at `/docs`). Gallery pages can rescan and generate thumbnails together, upload into the current folder, and play videos with continuous, loop, or shuffled ordering. A video's options dialog shows copyable file details and links to optical flow and the saved ffstudio graphs in the user's library; linked graphs open with the current video assigned to their first input. A typed client is included in the package:
 
 ```python
 from mediatools.client import GalleryClient
@@ -129,6 +129,12 @@ from mediatools.client import GalleryClient
 with GalleryClient("http://localhost:8000") as client:
     page = client.get_directory("some/subdir")
 ```
+
+### Playback telemetry
+
+The gallery and reel players record playback starts, active watch time, completions, seeks, rate and volume changes, fullscreen changes, and media errors. The random clip player records the same events. Events include the gallery-relative video path, an anonymous per-browser ID, viewport dimensions, and playback state. They do not include IP addresses, accounts, or file contents.
+
+Browser events are queued locally and sent to `POST /api/telemetry/events`; event IDs are idempotent so page-close `sendBeacon` attempts can be replayed safely. Watch time is sent in 15-second heartbeats and flushed on pause, completion, player close, source change, and page exit. Open `/telemetry` to review totals and daily activity, grouped by video or directory. The JSON response is available at `GET /api/telemetry/summary?days=30`.
 
 Tests: `uv run --group api pytest tests/test_api.py tests/test_fileops.py`.
 

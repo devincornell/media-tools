@@ -9,6 +9,7 @@ from mediatools.application import (
     FavoriteService,
     FolderFavoriteService,
     GalleryService,
+    TelemetryService,
 )
 from mediatools.application.folder_picker import FolderPicker
 from mediatools.application.media_jobs import (
@@ -24,6 +25,7 @@ from mediatools.index_db import (
     FilterGraphCollection,
     MediaIndexDB,
     MediaJobCollection,
+    TelemetryCollection,
 )
 from mediatools.jobs import JobManager, JobWorker, MongoJobLogStore, MongoJobRepository
 from mediatools.video.ffmpeg.filtergraph import FilterCatalog
@@ -43,6 +45,7 @@ class Services:
     media_jobs: MediaJobService
     studio: StudioService
     studio_ai: StudioAIService
+    telemetry: TelemetryService
     worker: JobWorker
 
 
@@ -58,6 +61,8 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
     favorite_folders = FavoriteCollection.from_database(database, collection_name="favorite_folders")
     graphs = FilterGraphCollection.from_database(database)
     await graphs.create_indexes()
+    telemetry_store = TelemetryCollection.from_database(database)
+    await telemetry_store.create_indexes()
     # Jobs are scoped to the gallery root they operate on.
     manager = JobManager(repo, scope_id=str(config.root_path), log_store=log_store)
     deps = MediaJobDeps(
@@ -104,6 +109,7 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         media_jobs=media_jobs,
         studio=studio,
         studio_ai=StudioAIService.from_gemini(studio, config.gemini_api_key),
+        telemetry=TelemetryService(root_path=config.root_path, store=telemetry_store),
         worker=JobWorker(
             repo,
             {**build_handlers(deps), **build_studio_handlers(deps)},

@@ -37,3 +37,8 @@ async def reels_page(page_path: str, gallery: GalleryDep, renderer: RendererDep)
 @router.get("/browse", include_in_schema=False)
 async def browse_page() -> FileResponse:
     return FileResponse(TEMPLATES_DIR / "browse.html", media_type="text/html")
+
+
+@router.get("/telemetry", include_in_schema=False)
+async def telemetry_page() -> FileResponse:
+    return FileResponse(TEMPLATES_DIR / "telemetry.html", media_type="text/html")

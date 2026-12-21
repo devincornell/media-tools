@@ -41,6 +41,9 @@
             <a href="/jobs?path={{ page_path_rel | urlencode }}" title="Rescan and thumbnails for this folder">
                 <i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span>
             </a>
+            <a href="/telemetry" title="Playback telemetry">
+                <i class="fas fa-chart-line" aria-hidden="true"></i><span class="label">Telemetry</span>
+            </a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs">
                 <i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span>
             </a>
@@ -498,6 +501,7 @@
 
     <script src="/static/picker.js"></script>
     <script src="/static/itemops.js"></script>
+    <script src="/static/telemetry.js"></script>
     <script>
         // Subfolder thumbnails data
         const subfolderThumbs = {
@@ -1261,6 +1265,7 @@
             s.waiting = false;
             const video = slot.video;
             if (prev) {
+                VideoTelemetry.end(prev.video);
                 video.muted = prev.video.muted;
                 video.volume = prev.video.volume;
                 video.playbackRate = prev.video.playbackRate;
@@ -1274,6 +1279,11 @@
                 loadSlot(prev);
             }
             const { src, start } = slot.clip;
+            VideoTelemetry.start(video, {
+                path: src.path,
+                title: src.path.split('/').pop(),
+                player: 'clip_stream',
+            });
             document.getElementById('clipStreamTitle').textContent = src.path.split('/').pop();
             document.getElementById('clipStreamInfo').textContent =
                 `${src.path} \u00b7 from ${clockTime(start)} of ${clockTime(src.duration)} \u00b7 ` +
@@ -1390,6 +1400,7 @@
             for (const slot of s.slots) {
                 slot.token++;
                 slot.ready = false;
+                VideoTelemetry.end(slot.video);
                 slot.video.pause();
                 slot.video.classList.remove('active');
                 slot.video.controls = false;
@@ -1445,6 +1456,12 @@
                 shufflePlayed.clear();
             }
             currentThumbnail = thumbnailElement;
+            const video = document.getElementById('videoElement');
+            VideoTelemetry.start(video, {
+                path: thumbnailElement.dataset.path,
+                title: thumbnailElement.dataset.videoTitle,
+                player: 'gallery',
+            });
             const videoSrc = thumbnailElement.dataset.videoSrc;
             const videoTitle = thumbnailElement.dataset.videoTitle;
             const videoInfo = thumbnailElement.dataset.videoInfo;
@@ -1490,6 +1507,7 @@
         function closePlayer() {
             document.getElementById('videoPlayer').style.display = 'none';
             const video = document.getElementById('videoElement');
+            VideoTelemetry.end(video);
             video.pause();
             // Remove auto-play event listener
             video.removeEventListener('ended', handleVideoEnd);
