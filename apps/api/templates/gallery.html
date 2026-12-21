@@ -405,6 +405,9 @@
                         <a id="openLink" href="" target="_blank">
                             <i class="fas fa-external-link-alt"></i> Open
                         </a>
+                        <a href="#" role="button" onclick="openPlayerCardMenu(event)">
+                            <i class="fas fa-sliders"></i> Details &amp; actions
+                        </a>
                     </div>
                 </div>
                     </div>
@@ -682,7 +685,17 @@
         function openCardMenu(event, button) {
             event.stopPropagation();
             event.preventDefault();
-            const card = button.closest('.thumbnail');
+            showCardMenu(button.closest('.thumbnail'), button);
+        }
+
+        function openPlayerCardMenu(event) {
+            event.stopPropagation();
+            event.preventDefault();
+            document.getElementById('actionMenuDropdown').classList.remove('show');
+            if (currentThumbnail) showCardMenu(currentThumbnail, event.currentTarget);
+        }
+
+        function showCardMenu(card, button) {
             const reopen = openMenu?.card !== card;
             closeCardMenu();
             if (!reopen) return;
@@ -1613,6 +1626,8 @@
         // Enhanced Keyboard Controls
         document.body.addEventListener('keydown', function(e) {
             if (e.key === "Escape") {
+                // Let the card-menu / folder-picker Escape handlers close just their overlay
+                if (openMenu || document.querySelector('.fp-modal:not(.fp-hidden)')) return;
                 closePlayer();
                 closeImageLightbox();
                 return;

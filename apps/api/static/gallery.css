@@ -405,7 +405,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .card-menu {
     position: fixed;
-    z-index: 1600;
+    z-index: 2100;
     min-width: 208px;
     max-width: 288px;
     padding: var(--s-1);
@@ -419,11 +419,13 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .card-menu-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 1599;
+    z-index: 2099;
     background: rgba(5, 6, 10, 0.68);
     -webkit-backdrop-filter: blur(4px);
     backdrop-filter: blur(4px);
 }
+/* Card-menu actions (e.g. Move) can be launched over the video player. */
+body .fp-modal { z-index: 2200; }
 .video-card-menu {
     left: 50% !important;
     top: 50% !important;
