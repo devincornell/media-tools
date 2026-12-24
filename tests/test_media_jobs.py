@@ -20,12 +20,15 @@ from mediatools.ai.transcribe import TranscriptionResult, TranscriptionSegment
 from mediatools.application import DirectoryNotIndexedError, InvalidJobRequestError
 from mediatools.contracts import (
     CleanupRequest,
+    CompilationRequest,
     ConvertMp4Request,
     DeleteItemRequest,
     MoveItemRequest,
     MoveRequest,
     OpticalFlowRequest,
     ReindexRequest,
+    SubtitleCue,
+    SubtitleTrack,
     ThumbnailsRequest,
     TranscribeRequest,
 )
@@ -158,6 +161,76 @@ def test_reindex_subdir_tracks_stale_and_siblings(tree: dict[str, Path]):
         assert set(await s.gallery.list_directories()) == {".", "a", "b", "trip", "trip2"}  # trip2 untouched
         page = await s.gallery.directory_page("trip")
         assert [v.vid_path_rel for v in page.vids] == ["trip/x.mp4"]
+
+    run_services(tree, body)
+
+
+def test_reindex_can_store_subtitles_in_video_index(
+    tree: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+):
+    track = SubtitleTrack(
+        index=2,
+        title="English",
+        language="en",
+        codec="subrip",
+        is_default=True,
+        is_forced=False,
+        cues=[SubtitleCue(start=0.125, end=1.5, text="Indexed caption")],
+        webvtt=(
+            "WEBVTT\n\n"
+            "00:00:00.125 --> 00:00:01.500\n"
+            "Indexed caption\n"
+        ),
+    )
+    monkeypatch.setattr(
+        "mediatools.application.media_jobs.handlers.extract_subtitle_tracks",
+        lambda video: [track],
+    )
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        status, out = await submit_and_run(
+            s,
+            ReindexRequest(path=".", extract_subtitles=True, subtitle_workers=2),
+        )
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert out["result"]["subtitles"] == {
+            "videos": 8,
+            "extracted": 5,
+            "skipped_existing": 0,
+            "skipped_unavailable": 3,
+            "tracks": 5,
+            "cues": 5,
+            "without_tracks": 0,
+            "errors": [],
+            "error_count": 0,
+        }
+        document = await s.gallery.videos.find_by_hash(
+            index_hash_func(tree["root"] / "trip" / "x.mp4")
+        )
+        assert document.subtitles_indexed is True
+        assert document.subtitle_tracks == [track]
+
+        indexed = await s.gallery.indexed_subtitle_tracks("trip/x.mp4")
+        assert indexed == [track]
+
+        status, out = await submit_and_run(
+            s, ReindexRequest(path=".", extract_subtitles=True)
+        )
+        assert status is JobStatus.SUCCEEDED
+        assert out["result"]["subtitles"]["extracted"] == 0
+        assert out["result"]["subtitles"]["skipped_existing"] == 5
+        assert out["result"]["subtitles"]["skipped_unavailable"] == 3
+
+        future = datetime.datetime.now(datetime.UTC).timestamp() + 5
+        for path in tree["root"].rglob("*"):
+            if path.is_file() and path.suffix.lower() in {".mp4", ".mkv"}:
+                os.utime(path, (future, future))
+        status, out = await submit_and_run(
+            s, ReindexRequest(path=".", extract_subtitles=True)
+        )
+        assert status is JobStatus.SUCCEEDED
+        assert out["result"]["subtitles"]["extracted"] == 5
+        assert out["result"]["subtitles"]["skipped_existing"] == 0
 
     run_services(tree, body)
 
@@ -634,6 +707,104 @@ def test_submission_validation(tree: dict[str, Path], tmp_path: Path):
 def test_cleanup_requires_a_selection():
     with pytest.raises(ValueError):
         CleanupRequest(path=".")
+
+
+def make_solid(path: Path, color: str, seconds: float, size: str, fps: int, audio: bool) -> None:
+    sound = ["-f", "lavfi", "-i", f"sine=440:duration={seconds}"] if audio else []
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"color={color}:s={size}:r={fps}:d={seconds}",
+         *sound, "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+
+
+def dominant_channels(video: Path) -> str:
+    '''One letter (r, g or b) per frame, from the middle of the picture.'''
+    raw = subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-i", str(video), "-vf", "crop=8:8,scale=1:1", "-pix_fmt", "rgb24",
+         "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+        check=True, capture_output=True,
+    ).stdout
+    return "".join("rgb"[max(range(3), key=lambda c: raw[i + c])] for i in range(0, len(raw), 3))
+
+
+def test_compilation_keeps_every_clip_whole_and_in_order(tree: dict[str, Path]):
+    trip = tree["root"] / "trip"
+    make_solid(trip / "it's red.mp4", "red", 1.0, "64x48", 10, audio=False)
+    make_solid(trip / "green.mp4", "lime", 0.5, "48x96", 20, audio=True)
+    make_solid(trip / "blue.mkv", "blue", 1.5, "128x96", 10, audio=True)
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        sources = ["trip/it's red.mp4", "trip/blue.mkv", "trip/green.mp4", "trip/it's red.mp4"]
+        status, out = await submit_and_run(s, CompilationRequest(sources=sources, output="trip/made/all.mp4"))
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        r, made = out["result"], trip / "made" / "all.mp4"
+        assert (r["clips"], r["width"], r["height"], r["fps"], r["reencoded"]) == (4, 64, 48, 20, True)
+        assert dominant_channels(made) == "r" * 20 + "b" * 30 + "g" * 10 + "r" * 20
+        audio = next(st for st in probe_dict(made)["streams"] if st["codec_type"] == "audio")
+        assert abs(float(audio["duration"]) - 4.0) < 0.05
+        assert [p.name for p in made.parent.iterdir()] == ["all.mp4"]
+        assert [v.vid_path_rel for v in (await s.gallery.directory_page("trip/made")).vids] == ["trip/made/all.mp4"]
+
+        status, out = await submit_and_run(s, CompilationRequest(
+            sources=sources, output="trip/made/all.mp4", resolution="largest", fps=10, overwrite=True,
+        ))
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert [out["result"][k] for k in ("width", "height", "fps")] == [128, 96, 10]
+
+    run_services(tree, body)
+
+
+def test_compilation_of_same_format_clips_is_lossless(tree: dict[str, Path]):
+    def frame_hashes(video: Path) -> list[str]:
+        out = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(video), "-map", "0:v", "-f", "framemd5", "-"],
+                             check=True, capture_output=True, text=True).stdout
+        return [ln.split(",")[-1].strip() for ln in out.splitlines() if not ln.startswith("#")]
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        sources = ["trip2/y.mp4", "a/clip1.mp4", "trip/x.mp4"]
+        expected = [h for source in sources for h in frame_hashes(tree["root"] / source)]
+        status, out = await submit_and_run(s, CompilationRequest(sources=sources, output="joined.mp4"))
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert out["result"]["reencoded"] is False
+        assert frame_hashes(tree["root"] / "joined.mp4") == expected
+
+    run_services(tree, body)
+
+
+def test_compilation_refuses_to_leave_out_an_unreadable_clip(tree: dict[str, Path]):
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        status, out = await submit_and_run(
+            s, CompilationRequest(sources=["a/clip1.mp4", "a/bad.mp4", "trip/x.mp4"], output="a/joined.mp4")
+        )
+        assert status is JobStatus.FAILED and out["view"].job.error_code == "unreadable_clip"
+        assert "a/bad.mp4" in out["view"].job.error_message
+        assert not (tree["root"] / "a" / "joined.mp4").exists()
+
+    run_services(tree, body)
+
+
+def test_compilation_validation(tree: dict[str, Path]):
+    pair = ["a/clip1.mp4", "trip/x.mp4"]
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        for sources, output, message in [
+            (["a/clip1.mp4", "a/nope.mp4"], "o.mp4", "Video not found: a/nope.mp4"),
+            (["a/clip1.mp4", "trip"], "o.mp4", "Video not found: trip"),
+            (["a/clip1.mp4", "../incoming/batch/new1.mp4"], "o.mp4", "outside"),
+            (pair, "../o.mp4", "outside"),
+            (pair, "trip2/y.mp4", "already exists"),
+            (pair, "a/bad.mp4/o.mp4", "not a folder"),
+        ]:
+            with pytest.raises(InvalidJobRequestError, match=message):
+                await s.media_jobs.submit(CompilationRequest(sources=sources, output=output))
+        with pytest.raises(InvalidJobRequestError, match="can't replace one of the videos"):
+            await s.media_jobs.submit(CompilationRequest(sources=pair, output="a/../trip/x.mp4", overwrite=True))
+
+    run_services(tree, body)
+    for bad in ({"sources": pair[:1]}, {"output": "o.mkv"}, {"resolution": "custom", "width": 640}, {"width": 640, "height": 480}):
+        with pytest.raises(ValueError):
+            CompilationRequest(**{"sources": pair, "output": "o.mp4", **bad})
 
 
 def test_optical_flow_job_caches_and_resumes(tree: dict[str, Path]):

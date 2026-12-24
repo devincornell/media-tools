@@ -7,10 +7,11 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from apps.api.routers.media import _extract_webvtt
+from apps.api.routers.media import _extract_webvtt, _subtitle_tracks
 from mediatools.ai.transcribe import TranscriptionResult, TranscriptionSegment
 from mediatools.application.media_jobs.transcribe import (
     WHISPER_TRACK_TITLE,
@@ -18,8 +19,14 @@ from mediatools.application.media_jobs.transcribe import (
     has_whisper_subtitles,
     subtitle_codec_for,
 )
-from mediatools.contracts import TranscribeRequest
+from mediatools.contracts import SubtitleCue, SubtitleTrack, TranscribeRequest
+from mediatools.index_db import VideoIndexCollection
 from mediatools.jobs import PermanentJobError
+from mediatools.video.subtitles import (
+    cues_to_webvtt,
+    extract_subtitle_tracks,
+    parse_webvtt,
+)
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None, reason="ffmpeg not installed"
@@ -115,6 +122,54 @@ def _write(path: Path, result: TranscriptionResult) -> None:
 def test_transcription_result_serializes_timed_srt() -> None:
     result = _result("Caption text")
     assert result.to_srt() == ("1\n00:00:00,125 --> 00:00:01,501\nCaption text\n")
+
+
+def test_parse_webvtt_tracks_all_timed_cues() -> None:
+    cues = parse_webvtt(
+        "WEBVTT\n\n"
+        "intro\n00:00:00.125 --> 00:00:01.500\nHello <b>world</b>\n\n"
+        "00:01:00.000 --> 00:01:01.250\nSecond line\n"
+    )
+    assert [(cue.start, cue.end, cue.text) for cue in cues] == [
+        (0.125, 1.5, "Hello world"),
+        (60.0, 61.25, "Second line"),
+    ]
+    assert cues_to_webvtt(cues) == (
+        "WEBVTT\n\n"
+        "00:00:00.125 --> 00:00:01.500\nHello world\n\n"
+        "00:01:00.000 --> 00:01:01.250\nSecond line\n"
+    )
+
+
+def test_video_index_collection_persists_complete_subtitle_document() -> None:
+    class Collection:
+        name = "video_file_index"
+
+        async def update_one(self, query, update):
+            self.query = query
+            self.update = update
+            return SimpleNamespace(matched_count=1)
+
+    collection = Collection()
+    store = VideoIndexCollection.from_collection(collection)  # type: ignore[arg-type]
+    track = SubtitleTrack(
+        index=2,
+        title="English",
+        language="en",
+        codec="subrip",
+        is_default=True,
+        is_forced=False,
+        cues=[SubtitleCue(start=0.0, end=1.0, text="Stored cue")],
+        webvtt="WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nStored cue\n",
+    )
+
+    asyncio.run(store.set_subtitle_tracks("hash", [track]))
+
+    assert collection.query == {"file_hash": "hash"}
+    assert collection.update["$set"]["subtitles_indexed"] is True
+    assert collection.update["$set"]["subtitle_tracks"][0] == track.model_dump(
+        mode="json"
+    )
 
 
 def test_transcribe_request_accepts_supported_containers_and_normalizes_language() -> (
@@ -245,5 +300,17 @@ def test_embed_preserves_existing_subtitles_and_replaces_whisper_track(
     webvtt = asyncio.run(_extract_webvtt(video, subtitles[1]["index"]))
     assert webvtt.startswith("WEBVTT")
     assert "Second transcription" in webvtt
+    tracks = _subtitle_tracks(video)
+    assert [track.title for track in tracks] == [
+        "Existing subtitles",
+        f"{WHISPER_TRACK_TITLE} (turbo)",
+    ]
+    assert all(track.codec == codec for track in tracks)
+    indexed_tracks = extract_subtitle_tracks(video)
+    assert [track.cues[0].text for track in indexed_tracks] == [
+        "Keep this",
+        "Second transcription",
+    ]
+    assert all(track.webvtt and track.webvtt.startswith("WEBVTT") for track in indexed_tracks)
     assert not first_output.exists()
     assert not second_output.exists()

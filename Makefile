@@ -36,7 +36,7 @@ test_jobs:
 
 # mongo:8 refuses to start on Linux >= 6.19; apparmor=unconfined is needed on this host's Docker.
 test_mongo_up:
-	docker run -d --rm --name mt-test-mongo --security-opt apparmor=unconfined -p 127.0.0.1:27099:27017 mongo:7
+	docker run -d --rm --name mt-test-mongo --ulimit nofile=64000:64000 --security-opt apparmor=unconfined -p 127.0.0.1:27099:27017 mongo:7
 
 test_mongo_down:
 	docker rm -f mt-test-mongo

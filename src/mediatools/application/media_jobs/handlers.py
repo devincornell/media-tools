@@ -6,6 +6,7 @@ import dataclasses
 import datetime
 import logging
 import os
+import shutil
 import typing
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Sequence
@@ -16,6 +17,7 @@ import pymongo.errors
 
 from ...contracts import (
     CleanupRequest,
+    CompilationRequest,
     ConvertMp4Request,
     DeleteItemRequest,
     MontageRequest,
@@ -30,6 +32,7 @@ from ...index_db import (
     MediaIndexDB,
     MediaJobCollection,
     MediaJobRecord,
+    VideoFileNotFoundError,
     VideoIndexDoc,
     index_hash_func,
 )
@@ -37,13 +40,23 @@ from ...jobs import JobContext, JobHandler, PermanentJobError
 from ...mediadir import MediaDir
 from ...video.ffmpeg import (
     FFMPEGError,
+    JoinClip,
+    JoinMismatchError,
+    JoinPlan,
     create_montage,
+    encode_segment,
     ffinput,
     ffmpeg,
     ffoutput,
+    join_segments,
     make_animated_thumb,
+    plan_join,
+    probe_join_clip,
+    segment_frames,
+    verify_join,
 )
 from ...video.ffmpeg.core.probe import probe
+from ...video.subtitles import extract_subtitle_tracks
 from ...video.video_file import VideoFile
 from ..errors import PathOutsideRootError
 from ..paths import resolve_allowed_source, resolve_under_root
@@ -51,6 +64,7 @@ from . import fileops
 from .locks import PathLocks
 from .types import (
     CLEANUP,
+    COMPILATION,
     CONVERT_MP4,
     DELETE_ITEM,
     MONTAGE,
@@ -176,12 +190,23 @@ class _Base:
         )
         return mdir
 
-    async def _reindex(self, path: Path, ctx: JobContext, lo: float = 0, hi: float = 100) -> Result:
+    async def _reindex(
+        self,
+        path: Path,
+        ctx: JobContext,
+        lo: float = 0,
+        hi: float = 100,
+        *,
+        extract_subtitles: bool = False,
+        overwrite_subtitles: bool = False,
+        subtitle_workers: int = 2,
+    ) -> Result:
         '''Rescan `path` into the index: upsert every directory, drop stale ones, probe new videos.'''
         mdir = await self._scan(path, ctx)
         dirs, videos_coll = self.deps.index.dirs, self.deps.index.videos
         scan_id = f"{ctx.job_id}:{ctx.job.attempt_count}"
-        mid = lo + (hi - lo) * 0.4
+        directories_end = lo + (hi - lo) * (0.35 if extract_subtitles else 0.4)
+        probes_end = lo + (hi - lo) * (0.7 if extract_subtitles else 1.0)
 
         all_dirs = mdir.all_dirs()
         n = len(all_dirs)
@@ -198,7 +223,7 @@ class _Base:
                 errors.append(f"{rel}: {type(e).__name__}: {e}")
                 ctx.log(f"[{i}/{n}] {rel}: ERROR {type(e).__name__}: {e} (kept previous entry)")
                 await dirs.touch(md.path, scan_id)
-            await ctx.checkpoint(_span(lo, mid, i, n), f"Indexing directories {i}/{n}: {rel}")
+            await ctx.checkpoint(_span(lo, directories_end, i, n), f"Indexing directories {i}/{n}: {rel}")
         removed = await dirs.delete_stale(path, scan_id)
         if removed:
             ctx.log(f"Removed {removed} directories that no longer exist")
@@ -207,10 +232,12 @@ class _Base:
         all_videos = mdir.all_video_files()
         m = len(all_videos)
         new_videos, probe_errors = 0, 0
+        video_hashes: dict[Path, str] = {}
         ctx.log(f"Checking {m} videos for new files")
         for i, vf in enumerate(all_videos, 1):
             rel = self._rel(vf.path)
             file_hash = await asyncio.to_thread(index_hash_func, vf.path)
+            video_hashes[vf.path] = file_hash
             if not await videos_coll.check_exists(file_hash):
                 try:
                     vdoc = await asyncio.to_thread(VideoIndexDoc.from_video_file_scan, vf, file_hash)
@@ -223,14 +250,127 @@ class _Base:
                     ctx.log(f"[{i}/{m}] unreadable: {rel} ({type(e).__name__})")
                 except pymongo.errors.DuplicateKeyError:
                     pass
-            await ctx.checkpoint(_span(mid, hi, i, m), f"Probing videos {i}/{m}: {rel}")
+            await ctx.checkpoint(_span(directories_end, probes_end, i, m), f"Probing videos {i}/{m}: {rel}")
         ctx.log(f"Videos: {new_videos} new, {m - new_videos - probe_errors} already indexed, {probe_errors} unreadable")
 
-        return {
+        result: Result = {
             "directories": n,
             "directories_removed": removed,
             "videos": m,
             "videos_new": new_videos,
+            "errors": _capped(errors),
+            "error_count": len(errors),
+        }
+        if extract_subtitles:
+            subtitle_result = await self._index_subtitles(
+                all_videos,
+                video_hashes,
+                ctx,
+                probes_end,
+                hi,
+                workers=subtitle_workers,
+                overwrite=overwrite_subtitles,
+            )
+            result["subtitles"] = subtitle_result
+            result["error_count"] = len(errors) + int(subtitle_result["error_count"])
+            result["errors"] = _capped([*errors, *typing.cast(list[str], subtitle_result["errors"])])
+        return result
+
+    async def _index_subtitles(
+        self,
+        videos: list[VideoFile],
+        video_hashes: dict[Path, str],
+        ctx: JobContext,
+        lo: float,
+        hi: float,
+        *,
+        workers: int,
+        overwrite: bool,
+    ) -> Result:
+        unique: dict[str, VideoFile] = {}
+        for video in videos:
+            if video.path in video_hashes:
+                unique.setdefault(video_hashes[video.path], video)
+
+        extracted = skipped_existing = skipped_unavailable = 0
+        tracks_found = cues_found = without_tracks = 0
+        errors: list[str] = []
+
+        async def one(item: tuple[str, VideoFile]) -> None:
+            nonlocal extracted, skipped_existing, skipped_unavailable
+            nonlocal tracks_found, cues_found, without_tracks
+            file_hash, video = item
+            rel = self._rel(video.path)
+            try:
+                document = await self.deps.index.videos.find_by_hash(file_hash)
+            except VideoFileNotFoundError:
+                skipped_unavailable += 1
+                ctx.log(f"subtitles: skipped {rel} (video not indexed)")
+                return
+            indexed_at = document.subtitles_indexed_at
+            indexed_timestamp = (
+                indexed_at.replace(tzinfo=datetime.UTC).timestamp()
+                if indexed_at is not None and indexed_at.tzinfo is None
+                else indexed_at.timestamp()
+                if indexed_at is not None
+                else None
+            )
+            source_modified = (
+                indexed_timestamp is None
+                or video.path.stat().st_mtime > indexed_timestamp
+            )
+            if not overwrite and document.subtitles_indexed and not source_modified:
+                skipped_existing += 1
+                ctx.log(f"subtitles: skipped {rel} (already extracted)")
+                return
+            try:
+                tracks = await asyncio.to_thread(extract_subtitle_tracks, video.path)
+                await self.deps.index.videos.set_subtitle_tracks(file_hash, tracks)
+            except (FFMPEGError, OSError, ValueError) as error:
+                errors.append(f"{rel}: {type(error).__name__}: {error}")
+                ctx.log(
+                    f"subtitles: failed {rel} ({type(error).__name__}: {error})"
+                )
+                return
+            extracted += 1
+            tracks_found += len(tracks)
+            cues_found += sum(len(track.cues) for track in tracks)
+            if not tracks:
+                without_tracks += 1
+            ctx.log(
+                f"subtitles: {rel}: {len(tracks)} track(s), "
+                f"{sum(len(track.cues) for track in tracks)} cue(s)"
+            )
+
+        items = list(unique.items())
+        ctx.log(
+            f"Extracting embedded subtitles from {len(items)} indexed video(s) "
+            f"with {workers} parallel FFmpeg process(es)"
+            + (" (re-extracting existing data)" if overwrite else "")
+        )
+        await _bounded(
+            items,
+            one,
+            workers,
+            ctx,
+            lambda n: (
+                _span(lo, hi, n, len(items)),
+                f"Extracting subtitles {n}/{len(items)}",
+            ),
+        )
+        ctx.log(
+            f"Subtitles: {extracted} extracted, {skipped_existing} already indexed, "
+            f"{skipped_unavailable} unavailable, "
+            f"{tracks_found} tracks, {cues_found} cues, {len(errors)} failed"
+        )
+        return {
+            "videos": len(items),
+            "extracted": extracted,
+            "skipped_existing": skipped_existing,
+            "skipped_unavailable": skipped_unavailable,
+            "tracks": tracks_found,
+            "cues": cues_found,
+            "without_tracks": without_tracks,
             "errors": _capped(errors),
             "error_count": len(errors),
         }
@@ -276,7 +416,13 @@ class ReindexHandler(_Base):
         req = await self._load(job_id, ReindexRequest)
         path = self._target(req.path)
         async with self._locked(ctx, [path], exclusive=True):
-            result = await self._reindex(path, ctx)
+            result = await self._reindex(
+                path,
+                ctx,
+                extract_subtitles=req.extract_subtitles,
+                overwrite_subtitles=req.overwrite_subtitles,
+                subtitle_workers=req.subtitle_workers,
+            )
         await self.deps.records.set_result(job_id, result)
         return None
 
@@ -549,6 +695,123 @@ class MontageHandler(_Base):
         ctx.log("Montage created")
         result["reindex"] = await self._reindex(output.parent, ctx, 90, 100)
         return result
+
+
+class CompilationHandler(_Base):
+    async def execute(self, job_id: str, ctx: JobContext) -> str | None:
+        req = await self._load(job_id, CompilationRequest)
+        sources = [self._target(source) for source in req.sources]
+        output = self._target(req.output)
+        # The sources are held too, so that no other job moves or deletes them halfway through.
+        async with self._locked(ctx, [output.parent, *dict.fromkeys(sources)], exclusive=True):
+            if output.exists() and not req.overwrite:
+                raise PermanentJobError(f"Output already exists: {req.output}", code="output_exists")
+            result = await self._run(job_id, req, sources, output, ctx)
+        await self.deps.records.set_result(job_id, result)
+        return None
+
+    async def _run(self, job_id: str, req: CompilationRequest, sources: list[Path], output: Path, ctx: JobContext) -> Result:
+        total = len(sources)
+        clips = []
+        for i, source in enumerate(sources, 1):
+            try:
+                clip = await asyncio.to_thread(probe_join_clip, source)
+            except FFMPEGError as e:
+                raise PermanentJobError(
+                    f"Clip {i} can't be read, so nothing was compiled: {self._rel(source)}", code="unreadable_clip"
+                ) from e
+            clips.append(clip)
+            ctx.log(f"[{i}/{total}] {self._rel(source)}: {clip.duration:.2f} s, {clip.width}x{clip.height}, "
+                    f"{float(clip.fps):.2f} fps, {clip.video_codec}{'' if clip.has_audio else ', no audio'}")
+            await ctx.checkpoint(_span(0, 5, i, total), f"Reading clips {i}/{total}")
+
+        size = (req.width, req.height) if req.width and req.height else "largest" if req.resolution == "largest" else "first"
+        plan = plan_join(clips, size, req.fps, req.allow_copy)
+        warnings: list[str] = []
+        if extra := sum(c.extra_tracks > 0 for c in clips):
+            warnings.append(f"{extra} clip(s) have subtitles or additional audio tracks, which are not carried over.")
+
+        output.parent.mkdir(parents=True, exist_ok=True)
+        # Next to the output, since this can be many GB. Named after the job so that a retry clears an earlier attempt.
+        tmp_dir = output.parent / f".{job_id[:8]}.compile.tmp"
+        tmp = tmp_dir / "joined.mp4"
+        copied = False
+        try:
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, True)
+            tmp_dir.mkdir()
+            if plan.copy:
+                ctx.log("All clips share one format: joining them without re-encoding")
+                await ctx.checkpoint(5, "Joining clips", force=True)
+                counts = [c.frames for c in clips]
+                try:
+                    await asyncio.to_thread(
+                        join_segments, sources, tmp, tmp_dir / "list.txt",
+                        with_audio=plan.with_audio, copy_audio=True, hevc=clips[0].video_codec == "hevc",
+                    )
+                    await asyncio.to_thread(
+                        verify_join, tmp, duration=sum(c.duration for c in clips),
+                        frames=None if None in counts else sum(n for n in counts if n is not None),
+                        width=clips[0].width, height=clips[0].height, clips=total,
+                    )
+                    copied = True
+                except FFMPEGError as e:
+                    ctx.log(f"These clips can't be joined as they are, re-encoding instead ({type(e).__name__}: {e})")
+            if not copied:
+                if any(c.high_bit_depth for c in clips):
+                    warnings.append("Some clips are 10-bit or HDR; the re-encoded compilation is 8-bit.")
+                await self._encode(req, plan, clips, tmp_dir, tmp, warnings, ctx)
+            os.replace(tmp, output)
+        except FFMPEGError as e:
+            code = "incomplete_join" if isinstance(e, JoinMismatchError) else "ffmpeg_failed"
+            raise PermanentJobError(f"The clips could not be joined: {e}", code=code) from e
+        finally:
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, True)
+        for warning in warnings:
+            ctx.log(f"Note: {warning}")
+
+        made = await asyncio.to_thread(probe_join_clip, output)
+        ctx.log(f"Created {req.output}: {total} clips, {made.duration:.2f} s, {made.width}x{made.height}")
+        result: Result = {
+            "output": self._rel(output),
+            "clips": total,
+            "duration": round(made.duration, 3),
+            "width": made.width,
+            "height": made.height,
+            "fps": round(float(made.fps), 3),
+            "reencoded": not copied,
+            "warnings": _capped(warnings),
+        }
+        result["reindex"] = await self._reindex(output.parent, ctx, 92, 100)
+        return result
+
+    async def _encode(
+        self, req: CompilationRequest, plan: JoinPlan, clips: list[JoinClip], tmp_dir: Path, tmp: Path,
+        warnings: list[str], ctx: JobContext,
+    ) -> None:
+        total = len(clips)
+        seconds = sum(c.duration for c in clips)
+        ctx.log(f"Fitting clips to {plan.width}x{plan.height} at {float(plan.fps):.2f} fps")
+        segments: list[Path] = []
+        done = 0.0
+        for i, clip in enumerate(clips, 1):
+            name = self._rel(clip.path)
+            await ctx.checkpoint(5 + int(80 * done / seconds), f"Encoding clip {i}/{total}: {name}", force=True)
+            segment = tmp_dir / f"clip_{i:05}.mov"
+            problems = await asyncio.to_thread(encode_segment, clip, segment, plan, crf=req.crf, use_cuda=req.use_cuda)
+            if problems:
+                warnings.append(f"{name} may be damaged; ffmpeg reported: {problems.splitlines()[0][:300]}")
+            segments.append(segment)
+            done += clip.duration
+            ctx.log(f"[{i}/{total}] encoded: {name}")
+        await ctx.checkpoint(85, "Joining clips", force=True)
+        await asyncio.to_thread(
+            join_segments, segments, tmp, tmp_dir / "list.txt", with_audio=plan.with_audio, copy_audio=False,
+        )
+        frames = sum(segment_frames(c, plan) for c in clips)
+        await asyncio.to_thread(
+            verify_join, tmp, duration=float(frames / plan.fps), frames=frames,
+            width=plan.width, height=plan.height, clips=total,
+        )
 
 
 class MoveIncompleteError(Exception):
@@ -837,6 +1100,7 @@ def build_handlers(deps: MediaJobDeps) -> dict[str, JobHandler]:
         MOVE_ITEM: MoveItemHandler(deps),
         DELETE_ITEM: DeleteItemHandler(deps),
         MONTAGE: MontageHandler(deps),
+        COMPILATION: CompilationHandler(deps),
         OPTICAL_FLOW: OpticalFlowHandler(deps),
         TRANSCRIBE: TranscribeHandler(deps),
     }

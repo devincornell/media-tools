@@ -117,6 +117,7 @@
         <div class="row" style="margin-top: 0.75rem">
             <label class="check"><input type="checkbox" id="doRescan" checked> Rescan the destination when finished</label>
             <label class="check"><input type="checkbox" id="doThumbs"> Also generate thumbnails</label>
+            <label class="check"><input type="checkbox" id="doSubtitles"> Also index embedded subtitles/transcripts</label>
         </div>
         <p class="muted" style="margin: 0.6rem 0 0">Files that already exist with the same size are skipped, so an interrupted upload can be repeated to resume.</p>
         <div class="row" style="margin-top: 0.9rem">
@@ -460,7 +461,14 @@ async function finish() {
     if (c.done > 0) {
         try {
             const queued = [];
-            if ($('doRescan').checked) { await queueJob('reindex', { path: run.dest }); queued.push('rescan'); }
+            if ($('doRescan').checked) {
+                await queueJob('reindex', {
+                    path: run.dest,
+                    extract_subtitles: $('doSubtitles').checked,
+                });
+                queued.push('rescan');
+                if ($('doSubtitles').checked) queued.push('subtitle index');
+            }
             if ($('doThumbs').checked) { await queueJob('thumbnails', { path: run.dest }); queued.push('thumbnails'); }
             if (queued.length) text += ` Queued: ${queued.join(' and ')}.`;
         } catch (err) {

@@ -87,6 +87,20 @@ class ReindexRequest(_Contract):
     '''Rescan a directory tree into the media index.'''
 
     path: Annotated[str, Field(description=_PATH_DESC)] = "."
+    extract_subtitles: Annotated[
+        bool,
+        Field(
+            description="Extract embedded text subtitle tracks into MongoDB for indexed retrieval."
+        ),
+    ] = False
+    overwrite_subtitles: Annotated[
+        bool,
+        Field(description="Re-extract subtitle data that was already stored in MongoDB."),
+    ] = False
+    subtitle_workers: Annotated[
+        int,
+        Field(ge=1, le=16, description="Concurrent subtitle extraction processes."),
+    ] = 2
 
 
 class ThumbnailsRequest(_Contract):
@@ -193,6 +207,30 @@ class MontageRequest(_Contract):
             raise ValueError("Give exactly one of target_duration or clip_ratio.")
         if not self.output.lower().endswith(".mp4"):
             raise ValueError("output must end in .mp4.")
+        return self
+
+
+class CompilationRequest(_Contract):
+    '''Join whole gallery videos end to end, in the order given, into one video. Nothing is cut, cropped or skipped.'''
+
+    sources: Annotated[list[str], Field(min_length=2, max_length=1000, description="Videos to join, in playback order, relative to the gallery root. A video may appear more than once.")]
+    output: Annotated[str, Field(description="Output `.mp4` path relative to the gallery root; must not be one of the sources.")]
+    resolution: Annotated[Literal["first", "largest", "custom"], Field(description="Output size: that of the first video, that of the largest video, or `width` x `height`. Videos of another shape are fitted with black bars.")] = "first"
+    width: Annotated[int | None, Field(ge=16, le=7680, multiple_of=2, description="Output width in pixels, only with `resolution: custom`.")] = None
+    height: Annotated[int | None, Field(ge=16, le=4320, multiple_of=2, description="Output height in pixels, only with `resolution: custom`.")] = None
+    fps: Annotated[float | None, Field(ge=1, le=240, description="Output frames per second. Omit for the highest rate among the videos, so no frames are dropped.")] = None
+    crf: Annotated[int, Field(ge=0, le=40, description="H.264 quality when re-encoding; lower is better and larger. 18 is visually lossless.")] = 18
+    allow_copy: Annotated[bool, Field(description="Join without re-encoding (no quality loss) when every video has exactly the same format and the output size and rate match it.")] = True
+    use_cuda: Annotated[bool, Field(description="Re-encode with NVIDIA hardware acceleration.")] = False
+    overwrite: Annotated[bool, Field(description="Replace the output file if it exists.")] = False
+
+    @model_validator(mode="after")
+    def _valid_output(self) -> CompilationRequest:
+        if not self.output.lower().endswith(".mp4"):
+            raise ValueError("output must end in .mp4.")
+        given = (self.width is not None, self.height is not None)
+        if given != ((True, True) if self.resolution == "custom" else (False, False)):
+            raise ValueError("Give both width and height with resolution `custom`, and neither otherwise.")
         return self
 
 
@@ -318,7 +356,7 @@ class MediaJobView(_Contract):
     '''A job together with its media-specific parameters and results.'''
 
     job: Annotated[JobView, Field(description="Generic lifecycle state.")]
-    kind: Annotated[str, Field(description="Short task name: reindex, thumbnails, cleanup, convert_mp4, move, move_item, delete_item, montage, optical_flow, transcribe, studio.")]
+    kind: Annotated[str, Field(description="Short task name: reindex, thumbnails, cleanup, convert_mp4, move, move_item, delete_item, montage, compilation, optical_flow, transcribe, studio.")]
     target: Annotated[str | None, Field(description="Target directory relative to the gallery root.")]
     params: Annotated[dict[str, JsonValue], Field(description="Parameters the job was submitted with.")]
     result: Annotated[dict[str, JsonValue] | None, Field(description="Handler-written result summary, once available.")]

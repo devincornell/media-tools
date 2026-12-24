@@ -108,6 +108,7 @@
                         <option value="cleanup">Clean up videos</option>
                         <option value="move">Move into gallery + rescan</option>
                         <option value="montage">Create montage</option>
+                        <option value="compilation">Compile clips in order</option>
                         <option value="optical_flow">Optical flow</option>
                         <option value="transcribe">Transcribe + embed subtitles</option>
                         <option value="studio">ffstudio graph</option>
@@ -158,6 +159,11 @@
                     <input type="number" id="thumbWorkers" value="2" min="1" max="16">
                 </label>
                 <label class="check thumb-opt"><input type="checkbox" id="overwrite"> Regenerate existing thumbnails</label>
+                <label class="check"><input type="checkbox" id="extractSubtitles" checked> Extract embedded subtitles/transcripts into MongoDB</label>
+                <label class="subtitle-opt">Subtitle workers
+                    <input type="number" id="subtitleWorkers" value="2" min="1" max="16">
+                </label>
+                <label class="check subtitle-opt"><input type="checkbox" id="overwriteSubtitles"> Re-extract subtitles already stored</label>
             </div>
             <div class="row" data-for="cleanup" style="margin-top: 0.75rem">
                 <label class="check"><input type="checkbox" id="deleteEmpty" checked> Empty files</label>
@@ -228,6 +234,7 @@
                     </div>
                 </details>
             </div>
+            <div id="compilationHost" data-for="compilation" style="margin-top: var(--s-4)"></div>
             <div class="montage" data-for="optical_flow">
                 <fieldset>
                     <legend>Source video</legend>
@@ -422,7 +429,7 @@
                         <option value="">All</option>
                         <option value="reindex">Rescan</option><option value="thumbnails">Thumbnails</option>
                         <option value="cleanup">Cleanup</option><option value="convert_mp4">Convert</option>
-                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="montage">Montage</option><option value="optical_flow">Optical flow</option><option value="transcribe">Transcribe</option><option value="studio">ffstudio render</option>
+                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="montage">Montage</option><option value="compilation">Compilation</option><option value="optical_flow">Optical flow</option><option value="transcribe">Transcribe</option><option value="studio">ffstudio render</option>
                     </select>
                 </label>
             </div>
@@ -439,17 +446,20 @@
 
 <script src="/static/picker.js"></script>
 <script src="/static/studiorun.js"></script>
+<script src="/static/clipform.js"></script>
 <script>
-const KIND_LABEL = { reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert', move: 'Move + rescan', move_item: 'Move', delete_item: 'Delete', montage: 'Montage', optical_flow: 'Optical flow', transcribe: 'Transcribe', studio: 'ffstudio render' };
+const KIND_LABEL = { reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert', move: 'Move + rescan', move_item: 'Move', delete_item: 'Delete', montage: 'Montage', compilation: 'Compilation', optical_flow: 'Optical flow', transcribe: 'Transcribe', studio: 'ffstudio render' };
 const ENDPOINT = {
     reindex: 'reindex', thumbnails: 'thumbnails', cleanup: 'cleanup', convert_mp4: 'convert-mp4',
     move: 'move', move_item: 'move-item', delete_item: 'delete-item',
-    montage: 'montage', optical_flow: 'optical-flow', transcribe: 'transcribe',
+    montage: 'montage', compilation: 'compilation', optical_flow: 'optical-flow', transcribe: 'transcribe',
 };
 const ACTIVE = new Set(['queued', 'running']);
 const expanded = new Set();
 const $ = (id) => document.getElementById(id);
 let newJobDefaults = null;
+const clipForm = ClipForm.create();
+$('compilationHost').append(clipForm.node);
 
 function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
@@ -616,13 +626,19 @@ function updateForm() {
         });
     }
     document.querySelectorAll('.thumb-opt').forEach(n => n.classList.toggle('hidden', !$('thumbs').checked));
+    document.querySelectorAll('.subtitle-opt').forEach(n => n.classList.toggle('hidden', !$('extractSubtitles').checked));
     if (kind === 'studio') loadGraphList().catch(() => {});
 }
 
 function buildRequest(kind) {
     const workers = Number($('workers').value);
     switch (kind) {
-        case 'reindex': return { path: $('path').value || '.' };
+        case 'reindex': return {
+            path: $('path').value || '.',
+            extract_subtitles: $('extractSubtitles').checked,
+            overwrite_subtitles: $('overwriteSubtitles').checked,
+            subtitle_workers: Number($('subtitleWorkers').value),
+        };
         case 'thumbnails': return {
             path: $('path').value || '.',
             overwrite: $('kind').querySelector(':checked')?.dataset.rerunOnly != null ? $('thumbOnlyOverwrite').checked : $('overwrite').checked,
@@ -656,6 +672,11 @@ function buildRequest(kind) {
                 max_clips_per_video: optInt('mMaxPer'), max_total_clips: optInt('mMaxTotal'),
                 shuffle_clips: $('mShuffle').checked, use_cuda: $('mCuda').checked, overwrite: $('mOverwrite').checked,
             };
+        }
+        case 'compilation': {
+            const problem = clipForm.problem();
+            if (problem) throw new Error(problem);
+            return clipForm.request();
         }
         case 'optical_flow': {
             const opt = (id) => ($(id).value.trim() === '' ? null : Number($(id).value));
@@ -747,6 +768,7 @@ async function submitJob(event) {
 
 function resetNewJob() {
     $('jobForm').reset();
+    clipForm.reset();
     if (newJobDefaults) {
         for (const [id, state] of newJobDefaults.entries()) {
             const field = $(id);
@@ -967,6 +989,9 @@ function prefillMediaJob(item) {
     switch (item.kind) {
         case 'reindex':
             setField('path', p.path);
+            setField('extractSubtitles', p.extract_subtitles);
+            setField('overwriteSubtitles', p.overwrite_subtitles);
+            setField('subtitleWorkers', p.subtitle_workers ?? 2);
             break;
         case 'thumbnails':
             setField('path', p.path);
@@ -1012,6 +1037,9 @@ function prefillMediaJob(item) {
                 mMaxTotal: 'max_total_clips', mShuffle: 'shuffle_clips', mCuda: 'use_cuda',
                 mOverwrite: 'overwrite',
             })) setField(id, p[key]);
+            break;
+        case 'compilation':
+            clipForm.setRequest(p);
             break;
         case 'optical_flow':
             for (const [id, key] of Object.entries({
@@ -1106,7 +1134,11 @@ function fmtTime(iso) { return iso ? new Date(iso).toLocaleString() : ''; }
 function fmtDuration(job) {
     if (!job.started_at) return '';
     const end = job.finished_at ? new Date(job.finished_at) : new Date();
-    let s = Math.max(0, Math.round((end - new Date(job.started_at)) / 1000));
+    return fmtSeconds((end - new Date(job.started_at)) / 1000);
+}
+
+function fmtSeconds(seconds) {
+    let s = Math.max(0, Math.round(seconds));
     const h = Math.floor(s / 3600); s -= h * 3600;
     const m = Math.floor(s / 60); s -= m * 60;
     return h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`;
@@ -1116,7 +1148,10 @@ function summary(item) {
     const r = item.result, job = item.job, parts = [];
     if (r) {
         switch (item.kind) {
-            case 'reindex': parts.push(`${r.directories} dirs, ${r.videos} videos (${r.videos_new} new)`); break;
+            case 'reindex':
+                parts.push(`${r.directories} dirs, ${r.videos} videos (${r.videos_new} new)`);
+                if (r.subtitles) parts.push(`${r.subtitles.tracks} subtitle track(s), ${r.subtitles.cues} cue(s) indexed`);
+                break;
             case 'thumbnails': parts.push(`${r.created} created, ${r.skipped_existing} already existed of ${r.videos}`); break;
             case 'cleanup': {
                 const c = r.counts || {};
@@ -1126,6 +1161,9 @@ function summary(item) {
             }
             case 'convert_mp4': parts.push(`${r.converted} converted, ${r.skipped_existing} skipped of ${r.candidates}`); break;
             case 'montage': parts.push(`${r.videos_selected} of ${r.videos_found} videos${item.params.start || item.params.end ? ' in range' : ''}${r.output ? ` → ${r.output}` : ''}`); break;
+            case 'compilation':
+                parts.push(`${r.clips} clips, ${fmtSeconds(r.duration)}, ${r.width}x${r.height}${r.reencoded ? '' : ', not re-encoded'} \u2192 ${r.output}`);
+                break;
             case 'optical_flow': {
                 const outs = [item.params.overlay_output, item.params.particles_output].filter(Boolean);
                 parts.push(`${r.flows_computed} flows computed, ${r.flows_cached} cached of ${r.pairs} pairs${outs.length ? ` → ${outs.join(', ')}` : ''}`);
@@ -1308,6 +1346,7 @@ async function init() {
     document.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => openPicker(b.dataset.pick)));
     $('kind').addEventListener('change', updateForm);
     $('thumbs').addEventListener('change', updateForm);
+    $('extractSubtitles').addEventListener('change', updateForm);
     $('sGraph').addEventListener('change', chooseGraph);
     $('dryRun').addEventListener('change', updateForm);
     $('tMode').addEventListener('change', updateForm);

@@ -3,13 +3,20 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response
 
 from mediatools.application.media_jobs.transcribe import WHISPER_TRACK_TITLE
-from mediatools.video.ffmpeg.core.probe import probe_dict
+from mediatools.contracts import ErrorResponse, SubtitleTrack, SubtitleTrackPage
+from mediatools.video.ffmpeg import FFMPEGError
+from mediatools.video.subtitles import (
+    cues_to_webvtt,
+    discover_subtitle_tracks,
+)
+from mediatools.video.subtitles import (
+    extract_webvtt as extract_webvtt_sync,
+)
 
 from ..dependencies import GalleryDep
 
@@ -23,7 +30,6 @@ VIDEO_MEDIA_TYPES = {
     ".mov": "video/quicktime",
     ".mkv": "video/x-matroska",
 }
-
 
 @router.get("/file/{file_path:path}", response_class=FileResponse)
 async def file_endpoint(file_path: str, gallery: GalleryDep) -> FileResponse:
@@ -41,55 +47,95 @@ async def video_endpoint(video_path: str, gallery: GalleryDep) -> FileResponse:
     )
 
 
+def _subtitle_tracks(video: Path) -> list[SubtitleTrack]:
+    return discover_subtitle_tracks(video)
+
+
+def _preferred_subtitle_index(tracks: list[SubtitleTrack]) -> int | None:
+    for track in tracks:
+        if track.title.startswith(WHISPER_TRACK_TITLE):
+            return track.index
+    for track in tracks:
+        if track.is_default:
+            return track.index
+    return tracks[0].index if tracks else None
+
+
 def _whisper_subtitle_index(video: Path) -> int | None:
-    for stream in cast(list[dict[str, Any]], probe_dict(video)["streams"]):
-        if stream.get("codec_type") != "subtitle":
-            continue
-        tags = cast(dict[str, Any], stream.get("tags") or {})
-        if any(
-            str(tags.get(key, "")).startswith(WHISPER_TRACK_TITLE)
-            for key in ("title", "handler_name")
-        ):
-            return cast(int, stream["index"])
+    for track in _subtitle_tracks(video):
+        if track.title.startswith(WHISPER_TRACK_TITLE):
+            return track.index
     return None
 
 
 async def _extract_webvtt(video: Path, stream_index: int) -> str:
-    process = await asyncio.create_subprocess_exec(
-        "ffmpeg",
-        "-v",
-        "error",
-        "-i",
-        str(video),
-        "-map",
-        f"0:{stream_index}",
-        "-c:s",
-        "webvtt",
-        "-f",
-        "webvtt",
-        "pipe:1",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await process.communicate()
-    if process.returncode != 0:
-        logger.error("Could not extract subtitles from %s: %s", video, stderr.decode(errors="replace").strip())
+    try:
+        return await asyncio.to_thread(extract_webvtt_sync, video, stream_index)
+    except FFMPEGError as error:
+        logger.exception("Could not extract subtitles from %s", video)
         raise HTTPException(
             status_code=500,
             detail="Could not extract subtitles.",
-        )
-    return stdout.decode("utf-8")
+        ) from error
+
+
+async def _available_subtitle_tracks(
+    video_path: str, video: Path, gallery: GalleryDep
+) -> tuple[list[SubtitleTrack], bool]:
+    indexed = await gallery.indexed_subtitle_tracks(video_path)
+    if indexed is not None:
+        return indexed, True
+    return await asyncio.to_thread(_subtitle_tracks, video), False
+
+
+@router.get(
+    "/api/subtitle-tracks/{video_path:path}",
+    responses={404: {"model": ErrorResponse}},
+)
+async def subtitle_tracks_endpoint(
+    video_path: str,
+    gallery: GalleryDep,
+    response: Response,
+) -> SubtitleTrackPage:
+    """List extractable text subtitle tracks embedded in one video."""
+    video = gallery.media_file(video_path)
+    response.headers["Cache-Control"] = "no-store"
+    tracks, _ = await _available_subtitle_tracks(video_path, video, gallery)
+    return SubtitleTrackPage(items=tracks)
 
 
 @router.get("/subtitles/{video_path:path}", response_class=Response)
-async def subtitle_endpoint(video_path: str, gallery: GalleryDep) -> Response:
-    """Extract the embedded Whisper track as browser-compatible WebVTT."""
+async def subtitle_endpoint(
+    video_path: str,
+    gallery: GalleryDep,
+    stream: int | None = None,
+) -> Response:
+    """Extract an embedded text subtitle track as browser-compatible WebVTT."""
     video = gallery.media_file(video_path)
-    stream_index = await asyncio.to_thread(_whisper_subtitle_index, video)
+    tracks, stored_in_database = await _available_subtitle_tracks(
+        video_path, video, gallery
+    )
+    available_indexes = {track.index for track in tracks}
+    if stream is not None and stream not in available_indexes:
+        raise HTTPException(status_code=404, detail="Subtitle track not found.")
+    stream_index = stream if stream is not None else _preferred_subtitle_index(tracks)
     if stream_index is None:
-        raise HTTPException(status_code=404, detail="This video has no Whisper subtitle track.")
+        raise HTTPException(
+            status_code=404, detail="This video has no extractable text subtitle track."
+        )
+    track = next(track for track in tracks if track.index == stream_index)
+    webvtt = track.webvtt or (
+        cues_to_webvtt(track.cues) if track.cues else None
+    )
+    if stored_in_database and webvtt is None:
+        raise HTTPException(
+            status_code=404,
+            detail="The stored subtitle track has no transcript payload.",
+        )
     return Response(
-        await _extract_webvtt(video, stream_index),
+        webvtt
+        if webvtt is not None
+        else await _extract_webvtt(video, stream_index),
         media_type="text/vtt",
         headers={"Cache-Control": "no-store"},
     )

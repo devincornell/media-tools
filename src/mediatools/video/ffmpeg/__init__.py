@@ -19,3 +19,14 @@ from .ffmpeg_compilations import (
     create_montage,
     create_compilation,
 )
+from .ffmpeg_join import (
+    JoinClip,
+    JoinMismatchError,
+    JoinPlan,
+    encode_segment,
+    join_segments,
+    plan_join,
+    probe_join_clip,
+    segment_frames,
+    verify_join,
+)

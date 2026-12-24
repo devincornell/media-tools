@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ...contracts import (
     CleanupRequest,
+    CompilationRequest,
     ConvertMp4Request,
     DeleteItemRequest,
     JobAttemptView,
@@ -27,6 +28,7 @@ from ..paths import resolve_allowed_source, resolve_flow_cache_dir, resolve_unde
 from . import fileops
 from .types import (
     CLEANUP,
+    COMPILATION,
     CONVERT_MP4,
     DELETE_ITEM,
     KIND_BY_TYPE,
@@ -49,6 +51,7 @@ MediaJobRequest = (
     | MoveItemRequest
     | DeleteItemRequest
     | MontageRequest
+    | CompilationRequest
     | OpticalFlowRequest
     | TranscribeRequest
 )
@@ -62,6 +65,7 @@ _TYPE_BY_REQUEST: dict[type, str] = {
     MoveItemRequest: MOVE_ITEM,
     DeleteItemRequest: DELETE_ITEM,
     MontageRequest: MONTAGE,
+    CompilationRequest: COMPILATION,
     OpticalFlowRequest: OPTICAL_FLOW,
     TranscribeRequest: TRANSCRIBE,
 }
@@ -141,6 +145,8 @@ class MediaJobService:
             return self._validate_delete_item(request)
         if isinstance(request, MontageRequest):
             return self._validate_montage(request)
+        if isinstance(request, CompilationRequest):
+            return self._validate_compilation(request)
         if isinstance(request, OpticalFlowRequest):
             return self._validate_optical_flow(request)
         if isinstance(request, TranscribeRequest):
@@ -212,6 +218,25 @@ class MediaJobService:
         output = self._under_root(request.output)
         if output.exists() and not request.overwrite:
             raise InvalidJobRequestError(f"Output already exists: {request.output}")
+        return output
+
+    def _validate_compilation(self, request: CompilationRequest) -> Path:
+        output = self._under_root(request.output)
+        for source in dict.fromkeys(request.sources):
+            path = self._under_root(source)
+            if not path.is_file():
+                raise InvalidJobRequestError(f"Video not found: {source}")
+            if path.resolve() == output.resolve():
+                raise InvalidJobRequestError(f"The output can't replace one of the videos being compiled: {source}")
+        if output.is_dir():
+            raise InvalidJobRequestError(f"Output is a folder: {request.output}")
+        if output.exists() and not request.overwrite:
+            raise InvalidJobRequestError(f"Output already exists: {request.output}")
+        existing = next(p for p in output.parents if os.path.lexists(p))
+        if not existing.is_dir():
+            raise InvalidJobRequestError(f"Can't create {request.output}: {existing.relative_to(self.root_path)} is a file, not a folder.")
+        if not os.access(existing, os.W_OK | os.X_OK):
+            raise InvalidJobRequestError(f"The server can't write to {existing.relative_to(self.root_path)}.")
         return output
 
     def _validate_move(self, request: MoveRequest) -> Path:

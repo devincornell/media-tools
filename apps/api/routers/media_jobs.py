@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from mediatools.application.media_jobs import MediaJobRequest, MediaJobService
 from mediatools.contracts import (
     CleanupRequest,
+    CompilationRequest,
     ConvertMp4Request,
     DeleteItemRequest,
     ErrorResponse,
@@ -83,6 +84,12 @@ async def submit_delete_item(request: DeleteItemRequest, svc: MediaJobsDep) -> J
 @router.post("/api/jobs/montage", status_code=202, responses=_INVALID)
 async def submit_montage(request: MontageRequest, svc: MediaJobsDep) -> JobAccepted:
     '''Build a montage from random clips of videos whose creation_time falls in a date range.'''
+    return await _submit(svc, request)
+
+
+@router.post("/api/jobs/compilation", status_code=202, responses=_INVALID)
+async def submit_compilation(request: CompilationRequest, svc: MediaJobsDep) -> JobAccepted:
+    '''Join whole gallery videos, in the given order, into one video.'''
     return await _submit(svc, request)
 
 

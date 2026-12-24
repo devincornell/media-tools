@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import datetime
 import logging
@@ -14,9 +15,16 @@ from ..contracts import (
     StreamSource,
     StreamSources,
     SubdirectorySummary,
+    SubtitleTrack,
     VideoSummary,
 )
-from ..index_db import MediaDirIndexDoc, MediaDirIndexNotFoundError, VideoIndexDoc
+from ..index_db import (
+    MediaDirIndexDoc,
+    MediaDirIndexNotFoundError,
+    VideoFileNotFoundError,
+    VideoIndexDoc,
+    index_hash_func,
+)
 from ..index_db.mediadir_index_collection import IndexImageFile, IndexVideoFile
 from ..util import fname_to_id, fname_to_title, format_memory
 from ..video.ffmpeg import NoResolutionError, NoVideoStreamError
@@ -121,6 +129,18 @@ class GalleryService:
         if not path.is_file():
             raise MediaFileNotFoundError(f"File not found: {rel_path}")
         return path
+
+    async def indexed_subtitle_tracks(self, rel_path: str) -> list[SubtitleTrack] | None:
+        """Return Mongo-backed subtitle tracks, or None when extraction was never indexed."""
+        video = self.media_file(rel_path)
+        file_hash = await asyncio.to_thread(index_hash_func, video)
+        try:
+            document = await self.videos.find_by_hash(file_hash)
+        except VideoFileNotFoundError:
+            return None
+        if document.subtitles_indexed or document.subtitle_tracks:
+            return document.subtitle_tracks
+        return None
 
     def thumbnail_file(self, file_hash: str) -> Path:
         if not _THUMB_ID.fullmatch(file_hash):
@@ -237,6 +257,15 @@ class GalleryService:
             created_ts=created_ts.timestamp() if created_ts is not None else None,
             created=created_ts.strftime("%Y-%m-%d %H:%M:%S") if created_ts is not None else None,
             is_favorite=is_favorite,
+            has_subtitles=(
+                bool(vid_doc.subtitle_tracks)
+                if vid_doc.subtitles_indexed
+                else bool(vid_doc.subtitle_tracks)
+                or any(
+                    stream.get("codec_type") == "subtitle"
+                    for stream in vid_doc.probe.other_streams
+                )
+            ),
         )
 
     def _image_summary(self, iif: IndexImageFile) -> ImageSummary:

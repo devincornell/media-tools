@@ -1,7 +1,7 @@
 from __future__ import annotations
 import dataclasses
 from typing import List, Optional
-from datetime import datetime
+from datetime import UTC, datetime
 import typing
 from pydantic import Field, BaseModel
 
@@ -25,6 +25,7 @@ from ..video.ffmpeg import ProbeInfo, ProbeError
 from ..util import format_memory, format_time, fname_to_title, fname_to_id
 
 from ..file_stat_result import FileStatResult
+from ..contracts import SubtitleTrack
 
 from .util import index_hash_func, path_prefix_regex
 
@@ -129,6 +130,25 @@ class VideoIndexCollection:
         )
         if result.matched_count == 0:
             raise VideoFileNotFoundError(f'Video file with hash not found for update: {file_hash}')
+
+    async def set_subtitle_tracks(
+        self,
+        file_hash: str,
+        tracks: list[SubtitleTrack],
+    ) -> None:
+        """Persist extracted subtitle data on an indexed video document."""
+        result = await self._collection.update_one(
+            {"file_hash": file_hash},
+            {
+                "$set": {
+                    "subtitle_tracks": [track.model_dump(mode="json") for track in tracks],
+                    "subtitles_indexed": True,
+                    "subtitles_indexed_at": datetime.now(UTC),
+                }
+            },
+        )
+        if result.matched_count == 0:
+            raise VideoFileNotFoundError(f"Video file with hash not found: {file_hash}")
     
     async def scan_recursive(self, mdir: MediaDir, verbose: bool = False) -> None:
         '''Recursively insert VideoIndexDocs for all video files in the given MediaDir.'''
@@ -159,6 +179,9 @@ class VideoIndexDoc(pydantic.BaseModel):
     stat: FileStatResult
     meta: dict[str, pydantic.JsonValue] = Field(default_factory=dict)
     thumb_path: str|None = None
+    subtitle_tracks: list[SubtitleTrack] = Field(default_factory=list)
+    subtitles_indexed: bool = False
+    subtitles_indexed_at: datetime | None = None
     created_at: datetime = Field(default_factory=datetime.now)
 
     @classmethod

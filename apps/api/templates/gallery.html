@@ -77,8 +77,8 @@
                 </p>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center;">
-                <button type="button" class="btn" id="rescanBtn" data-folder="{{ page_path_rel }}" onclick="rescanFolder(this)" title="Rescan this folder and generate missing thumbnails">
-                    <i class="fas fa-rotate" aria-hidden="true"></i> Rescan + thumbnails
+                <button type="button" class="btn" id="rescanBtn" data-folder="{{ page_path_rel }}" onclick="rescanFolder(this)" title="Rescan this folder, index embedded subtitles, and generate missing thumbnails">
+                    <i class="fas fa-rotate" aria-hidden="true"></i> Rescan + metadata
                 </button>
                 <a class="btn" href="/upload?dest={{ page_path_rel | urlencode }}" title="Upload files directly into this folder">
                     <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload here
@@ -111,7 +111,7 @@
                 <button type="button" class="view-btn" id="overlayToggleBtn" aria-pressed="false" onclick="toggleCardOverlays()" title="Hide file names and durations on thumbnails">
                     <i class="fas fa-eye" aria-hidden="true"></i>
                 </button>
-                <button type="button" class="view-btn" id="selectToggleBtn" aria-pressed="false" onclick="setSelectMode(!selectMode)" title="Select multiple items to move or delete">
+                <button type="button" class="view-btn" id="selectToggleBtn" aria-pressed="false" onclick="setSelectMode(!selectMode)" title="Select multiple items to move, compile or delete">
                     <i class="fas fa-square-check" aria-hidden="true"></i><span class="btn-label">Select</span>
                 </button>
             </div>
@@ -194,6 +194,7 @@
                              data-video-title="{{ vid.vid_title }}"
                              data-video-info="{{ vid.duration_str }} | {{ vid.vid_size_str }} | {{ vid.res_str }}"
                              data-video-duration="{{ vid.duration }}"
+                             data-has-subtitles="{{ 'true' if vid.has_subtitles else 'false' }}"
                              data-details='{{ {
                                  "file_name": vid.file_name,
                                  "absolute_path": vid.absolute_path,
@@ -210,7 +211,8 @@
                                  "streams": vid.stream_count,
                                  "created": vid.created,
                                  "modified": vid.modified,
-                                 "hash": vid.hash
+                                 "hash": vid.hash,
+                                 "has_subtitles": vid.has_subtitles
                              } | tojson }}'
                              onclick="openPlayer(this)">
                             <div class="thumbnail-image-wrapper">
@@ -257,6 +259,7 @@
                              data-video-title="{{ vid.vid_title }}"
                              data-video-info="{{ vid.duration_str }} | {{ vid.vid_size_str }} | {{ vid.res_str }}"
                              data-video-duration="{{ vid.duration }}"
+                             data-has-subtitles="{{ 'true' if vid.has_subtitles else 'false' }}"
                              data-details='{{ {
                                  "file_name": vid.file_name,
                                  "absolute_path": vid.absolute_path,
@@ -273,7 +276,8 @@
                                  "streams": vid.stream_count,
                                  "created": vid.created,
                                  "modified": vid.modified,
-                                 "hash": vid.hash
+                                 "hash": vid.hash,
+                                 "has_subtitles": vid.has_subtitles
                              } | tojson }}'
                              onclick="openPlayer(this)">
                             <div class="thumbnail-image-wrapper">
@@ -359,7 +363,7 @@
                 <div class="video-container">
                     <video controls id="videoElement" class="player-video" autoplay>
                         <source id="videoSource" src="" type="video/mp4">
-                        <track id="videoTrack" kind="subtitles" label="Transcription" default>
+                        <track id="videoTrack" kind="subtitles" label="Subtitles">
                         Your browser does not support the video tag.
                     </video>
                     
@@ -397,6 +401,13 @@
                         </div>
 
                         <div class="player-control-group player-actions" role="group" aria-label="Media actions">
+                            <button type="button" class="player-action-btn player-transcript-btn" id="transcriptBtn" onclick="toggleTranscript()" title="No embedded subtitles" aria-label="View transcript" aria-pressed="false" disabled>
+                                <i class="fas fa-file-lines" aria-hidden="true"></i>
+                                <span>Transcript</span>
+                            </button>
+                            <button type="button" class="player-action-btn player-subtitle-btn" id="subtitleToggleBtn" onclick="toggleSubtitleDisplay()" title="No embedded subtitles" aria-label="Turn subtitles on" aria-pressed="false" disabled>
+                                <span class="cc-icon" aria-hidden="true">CC</span>
+                            </button>
                             <a class="player-action-btn" id="downloadLink" href="" download title="Download" aria-label="Download">
                                 <i class="fas fa-download" aria-hidden="true"></i>
                             </a>
@@ -409,7 +420,23 @@
                         </div>
                     </div>
                 </div>
-                
+                <aside class="transcript-panel" id="transcriptPanel" aria-labelledby="transcriptTitle" hidden>
+                    <header class="transcript-header">
+                        <div>
+                            <h3 id="transcriptTitle"><i class="fas fa-closed-captioning" aria-hidden="true"></i> Subtitles / transcript</h3>
+                            <p>Choose a cue to seek to that moment.</p>
+                        </div>
+                        <button type="button" class="transcript-close" onclick="setTranscriptOpen(false)" title="Close transcript" aria-label="Close transcript">
+                            <i class="fas fa-xmark" aria-hidden="true"></i>
+                        </button>
+                    </header>
+                    <label class="transcript-track-field">
+                        <span>Subtitle track</span>
+                        <select id="subtitleTrackSelect" class="select" aria-label="Subtitle track" onchange="selectSubtitleTrack(Number(this.value))"></select>
+                    </label>
+                    <p class="transcript-status" id="transcriptStatus" role="status" aria-live="polite"></p>
+                    <div class="transcript-cues" id="transcriptCues"></div>
+                </aside>
             </div>
         </div>
     </div>
@@ -493,7 +520,9 @@
     <!-- Multi-select action bar -->
     <div class="select-bar jp-hidden" id="selectBar">
         <span id="selectCount">0 selected</span>
+        <button type="button" id="selectAllVideos" onclick="toggleSelectAllVideos()" title="Every video and clip shown on this page"><i class="fas fa-check-double" aria-hidden="true"></i> <span id="selectAllLabel">Select all videos</span></button>
         <button type="button" id="selectMove" onclick="startBulkMove()" disabled><i class="fas fa-share"></i> Move to...</button>
+        <button type="button" id="selectCompile" onclick="startCompile()" disabled><i class="fas fa-film"></i> Compile clips...</button>
         <button type="button" id="selectRename" onclick="startBulkRename()" disabled><i class="fas fa-pen"></i> Rename...</button>
         <button type="button" id="selectDelete" class="danger" onclick="bulkDelete()" disabled><i class="fas fa-trash"></i> Delete...</button>
         <button type="button" onclick="setSelectMode(false)">Done</button>
@@ -501,6 +530,7 @@
 
     <script src="/static/picker.js"></script>
     <script src="/static/itemops.js"></script>
+    <script src="/static/clipform.js"></script>
     <script src="/static/telemetry.js"></script>
     <script>
         // Subfolder thumbnails data
@@ -511,6 +541,15 @@
         };
 
         let currentThumbnail = null;
+        const transcriptState = {
+            token: 0,
+            cueToken: 0,
+            path: '',
+            tracks: [],
+            selectedIndex: null,
+            cues: [],
+            subtitlesEnabled: localStorage.getItem('videoSubtitlesEnabled') !== 'false',
+        };
         const PLAYBACK_MODES = ['stop', 'loop', 'next'];
         const savedPlaybackMode = localStorage.getItem('videoPlaybackMode');
         let playbackMode = PLAYBACK_MODES.includes(savedPlaybackMode)
@@ -604,6 +643,7 @@
 
             const noResults = document.getElementById('noResults');
             if (noResults) noResults.hidden = anyVisible || !document.querySelector('.gallery-section');
+            updateSelectBar();
         }
 
         // Sort Media
@@ -768,6 +808,7 @@
                     ['Frame rate', details.frame_rate],
                     ['Bitrate', details.bit_rate],
                     ['Streams', details.streams],
+                    ['Embedded subtitles', details.has_subtitles ? 'Available' : 'None'],
                     ['Media created', details.created],
                     ['File modified', details.modified],
                 ];
@@ -928,10 +969,13 @@
             btn.disabled = true;
             try {
                 for (const endpoint of ['reindex', 'thumbnails']) {
+                    const body = endpoint === 'reindex'
+                        ? { path, extract_subtitles: true }
+                        : { path };
                     const response = await fetch(`/api/jobs/${endpoint}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ path }),
+                        body: JSON.stringify(body),
                     });
                     if (!response.ok) {
                         throw new Error(`${endpoint === 'reindex' ? 'rescan' : 'thumbnails'}: ${await apiError(response)}`);
@@ -939,7 +983,7 @@
                 }
                 setJobsPanel(true);
             } catch (err) {
-                alert(`Could not start rescan and thumbnails: ${err.message}`);
+                alert(`Could not start rescan and metadata jobs: ${err.message}`);
             } finally {
                 btn.disabled = false;
             }
@@ -967,8 +1011,10 @@
         const JOB_KIND_LABEL = {
             reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert',
             move: 'Move + rescan', move_item: 'Move', delete_item: 'Delete', montage: 'Montage',
+            compilation: 'Compilation',
         };
         const JOB_ACTIVE = new Set(['queued', 'running']);
+        const watchedJobs = new Set();  // jobs started here whose outcome stays listed once they finish
         let jobsTimer = null;
 
         function moveItemTarget(p) {
@@ -1024,6 +1070,12 @@
                 row.append(jobEl('div', 'job-sub err', job.error_message));
             }
             for (const warning of item.result?.warnings || []) row.append(jobEl('div', 'job-sub', warning));
+            if (item.kind === 'compilation' && job.status === 'succeeded') {
+                const reload = jobEl('button', 'job-cancel', 'Reload page to show it');
+                reload.type = 'button';
+                reload.onclick = () => location.reload();
+                row.append(reload);
+            }
             return row;
         }
 
@@ -1040,6 +1092,7 @@
                 }
                 pendingCards.delete(item.job.id);
             }
+            updateSelectBar();
         }
 
         function setJobsPanel(open) {
@@ -1067,7 +1120,8 @@
                 document.getElementById('jobsFab').classList.toggle('busy', active > 0);
                 applyFinishedMoves(items);
                 const list = document.getElementById('jobsList');
-                list.replaceChildren(...(active ? activeItems.map(jobRow) : [jobEl('div', 'jobs-empty', 'No active jobs.')]));
+                const shown = items.filter(i => JOB_ACTIVE.has(i.job.status) || watchedJobs.has(i.job.id));
+                list.replaceChildren(...(shown.length ? shown.map(jobRow) : [jobEl('div', 'jobs-empty', 'No active jobs.')]));
                 if (active) delay = 2000;
             } catch (err) {
                 document.getElementById('jobsList').replaceChildren(jobEl('div', 'jobs-empty', `Could not load jobs: ${err.message}`));
@@ -1097,18 +1151,43 @@
             updateSelectBar();
         }
 
-        function toggleSelectCard(card) {
-            const on = !selectedCards.has(card);
+        function setCardSelected(card, on) {
             if (on) selectedCards.add(card); else selectedCards.delete(card);
             card.classList.toggle('selected', on);
+        }
+
+        function toggleSelectCard(card) {
+            setCardSelected(card, !selectedCards.has(card));
+            updateSelectBar();
+        }
+
+        // Clips are short videos, so both sections count. Cards hidden by the search or busy with a job do not.
+        function selectableVideos() {
+            return [...document.querySelectorAll('#videosGallery .thumbnail, #clipsGallery .thumbnail')]
+                .filter(card => !card.hidden && !card.classList.contains('busy-card'));
+        }
+
+        function toggleSelectAllVideos() {
+            const videos = selectableVideos();
+            const on = videos.some(card => !selectedCards.has(card));
+            videos.forEach(card => setCardSelected(card, on));
             updateSelectBar();
         }
 
         function updateSelectBar() {
             for (const card of selectedCards) if (!card.isConnected) selectedCards.delete(card);
             const count = selectedCards.size;
-            document.getElementById('selectCount').textContent = `${count} selected`;
+            const hidden = [...selectedCards].filter(card => card.hidden).length;
+            document.getElementById('selectCount').textContent = `${count} selected${hidden ? ` (${hidden} hidden by search)` : ''}`;
+            const videos = selectableVideos();
+            const allSelected = videos.length > 0 && videos.every(card => selectedCards.has(card));
+            document.getElementById('selectAllVideos').disabled = videos.length === 0;
+            document.getElementById('selectAllLabel').textContent = allSelected ? 'Deselect all videos' : 'Select all videos';
+            document.body.classList.toggle('has-selection', count > 0);
             document.getElementById('selectMove').disabled = count === 0;
+            const compile = document.getElementById('selectCompile');
+            compile.disabled = count < 2 || [...selectedCards].some(card => !isVideoCard(card));
+            compile.title = compile.disabled ? 'Select two or more videos (and no folders)' : 'Join the selected videos into one';
             document.getElementById('selectRename').disabled = count === 0;
             document.getElementById('selectDelete').disabled = count === 0;
             document.getElementById('selectBar').classList.toggle('jp-hidden', !selectMode);
@@ -1144,6 +1223,29 @@
                 allowNewFolder: true,
                 note: (listing) => `will move into ${listing.rel || '.'}`,
                 onChoose: (listing) => bulkMove(cards, listing.rel || '.'),
+            });
+        }
+
+        const isVideoCard = (card) => ['video', 'clip'].includes(card.dataset.type);
+
+        // The clips start in the order they were selected.
+        function startCompile() {
+            const folder = document.getElementById('clipStreamBtn').dataset.folder;
+            ClipForm.openDialog({
+                clips: [...selectedCards].filter(isVideoCard).map(card => {
+                    const details = JSON.parse(card.dataset.details || '{}');
+                    return {
+                        path: card.dataset.path, title: details.file_name, duration: Number(card.dataset.videoDuration),
+                        resolution: details.resolution, created: details.created, hash: card.dataset.hash,
+                    };
+                }),
+                folder,
+                taken: siblingNames(folder === '.' ? '' : folder),
+                onQueued: (jobId) => {
+                    watchedJobs.add(jobId);
+                    setSelectMode(false);
+                    setJobsPanel(true);
+                },
             });
         }
 
@@ -1196,6 +1298,281 @@
             const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), sec = total % 60;
             const pad = (n) => String(n).padStart(2, '0');
             return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+        }
+
+        function transcriptTime(seconds) {
+            const milliseconds = Math.max(0, Math.round(seconds * 1000));
+            const hours = Math.floor(milliseconds / 3600000);
+            const minutes = Math.floor((milliseconds % 3600000) / 60000);
+            const secs = Math.floor((milliseconds % 60000) / 1000);
+            const millis = milliseconds % 1000;
+            const pad = (value, length = 2) => String(value).padStart(length, '0');
+            return `${hours ? `${pad(hours)}:` : ''}${pad(minutes)}:${pad(secs)}.${pad(millis, 3)}`;
+        }
+
+        function parseVttTimestamp(value) {
+            const [clock, fraction = '0'] = value.trim().split('.');
+            const parts = clock.split(':').map(Number);
+            const seconds = parts.pop() || 0;
+            const minutes = parts.pop() || 0;
+            const hours = parts.pop() || 0;
+            return hours * 3600 + minutes * 60 + seconds + Number(`0.${fraction}`);
+        }
+
+        function parseWebVtt(value) {
+            const blocks = value.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split(/\n{2,}/);
+            const timestamp = /((?:\d+:)?\d{2}:\d{2}\.\d+)\s+-->\s+((?:\d+:)?\d{2}:\d{2}\.\d+)/;
+            const cues = [];
+            for (const block of blocks) {
+                const lines = block.split('\n');
+                const timingIndex = lines.findIndex(line => timestamp.test(line));
+                if (timingIndex < 0) continue;
+                const timing = lines[timingIndex].match(timestamp);
+                if (!timing) continue;
+                const text = lines.slice(timingIndex + 1).join('\n').replace(/<[^>]*>/g, '').trim();
+                if (!text) continue;
+                cues.push({
+                    start: parseVttTimestamp(timing[1]),
+                    end: parseVttTimestamp(timing[2]),
+                    text,
+                });
+            }
+            return cues;
+        }
+
+        function subtitleTrackLabel(track) {
+            const language = track.language ? ` (${track.language})` : '';
+            return `${track.title}${language}`;
+        }
+
+        function setTranscriptStatus(message, isError = false) {
+            const status = document.getElementById('transcriptStatus');
+            status.textContent = message;
+            status.classList.toggle('error', isError);
+        }
+
+        function resetTranscript() {
+            transcriptState.token++;
+            transcriptState.cueToken++;
+            transcriptState.path = '';
+            transcriptState.tracks = [];
+            transcriptState.selectedIndex = null;
+            transcriptState.cues = [];
+            document.getElementById('videoTrack').removeAttribute('src');
+            delete document.getElementById('videoTrack').dataset.streamIndex;
+            document.getElementById('transcriptPanel').hidden = true;
+            document.querySelector('#videoPlayer .player-main')?.classList.remove('with-transcript');
+            document.getElementById('transcriptBtn').setAttribute('aria-pressed', 'false');
+            const subtitleButton = document.getElementById('subtitleToggleBtn');
+            subtitleButton.disabled = true;
+            subtitleButton.setAttribute('aria-pressed', 'false');
+            subtitleButton.setAttribute('aria-label', 'Subtitles unavailable');
+            subtitleButton.title = 'No embedded subtitles';
+            document.getElementById('subtitleTrackSelect').replaceChildren();
+            document.getElementById('transcriptCues').replaceChildren();
+            setTranscriptStatus('');
+        }
+
+        function setVideoSubtitleTrack(track) {
+            const videoTrack = document.getElementById('videoTrack');
+            if (!track) {
+                videoTrack.removeAttribute('src');
+                delete videoTrack.dataset.streamIndex;
+                return;
+            }
+            videoTrack.label = subtitleTrackLabel(track);
+            videoTrack.dataset.streamIndex = String(track.index);
+            videoTrack.src = `/subtitles/${encodeMediaPath(transcriptState.path)}?stream=${track.index}`;
+            videoTrack.onload = () => {
+                videoTrack.track.mode = transcriptState.subtitlesEnabled ? 'showing' : 'hidden';
+            };
+            setSubtitleDisplay(transcriptState.subtitlesEnabled, false);
+        }
+
+        function setSubtitleDisplay(enabled, persist = true) {
+            const videoTrack = document.getElementById('videoTrack');
+            const button = document.getElementById('subtitleToggleBtn');
+            transcriptState.subtitlesEnabled = enabled;
+            videoTrack.track.mode = enabled ? 'showing' : 'hidden';
+            button.setAttribute('aria-pressed', String(enabled));
+            button.setAttribute('aria-label', enabled ? 'Turn subtitles off' : 'Turn subtitles on');
+            button.title = enabled ? 'Turn subtitles off' : 'Turn subtitles on';
+            if (persist) localStorage.setItem('videoSubtitlesEnabled', String(enabled));
+        }
+
+        function toggleSubtitleDisplay() {
+            setSubtitleDisplay(!transcriptState.subtitlesEnabled);
+        }
+
+        function loadedSubtitleCues(streamIndex) {
+            const videoTrack = document.getElementById('videoTrack');
+            const textTrack = videoTrack.track;
+            if (
+                videoTrack.readyState !== 2
+                || Number(videoTrack.dataset.streamIndex) !== streamIndex
+                || !textTrack
+                || !textTrack.cues
+            ) {
+                return null;
+            }
+            return Array.from(textTrack.cues, cue => ({
+                start: cue.startTime,
+                end: cue.endTime,
+                text: String(cue.text || '').replace(/<[^>]*>/g, '').trim(),
+            })).filter(cue => cue.text);
+        }
+
+        async function loadSubtitleTracks(path) {
+            const token = ++transcriptState.token;
+            transcriptState.path = path;
+            transcriptState.tracks = [];
+            transcriptState.selectedIndex = null;
+            transcriptState.cues = [];
+            const button = document.getElementById('transcriptBtn');
+            const subtitleButton = document.getElementById('subtitleToggleBtn');
+            button.disabled = true;
+            subtitleButton.disabled = true;
+            button.title = 'Checking for embedded subtitles…';
+            subtitleButton.title = 'Checking for embedded subtitles…';
+
+            try {
+                const response = await fetch(
+                    `/api/subtitle-tracks/${encodeMediaPath(path)}`,
+                    { cache: 'no-store' },
+                );
+                if (!response.ok) throw new Error(await apiError(response));
+                const data = await response.json();
+                if (token !== transcriptState.token) return;
+                transcriptState.tracks = data.items;
+                if (!data.items.length) {
+                    button.title = 'No embedded text subtitles';
+                    button.setAttribute('aria-label', 'Transcript unavailable: no embedded text subtitles');
+                    subtitleButton.title = 'No embedded text subtitles';
+                    subtitleButton.setAttribute('aria-label', 'Subtitles unavailable: no embedded text subtitles');
+                    return;
+                }
+
+                const select = document.getElementById('subtitleTrackSelect');
+                select.replaceChildren(...data.items.map(track => {
+                    const option = document.createElement('option');
+                    option.value = String(track.index);
+                    option.textContent = subtitleTrackLabel(track);
+                    return option;
+                }));
+                const preferred = data.items.find(track => track.title.startsWith('Mediatools Whisper transcription'))
+                    || data.items.find(track => track.is_default)
+                    || data.items[0];
+                transcriptState.selectedIndex = preferred.index;
+                select.value = String(preferred.index);
+                setVideoSubtitleTrack(preferred);
+                button.disabled = false;
+                subtitleButton.disabled = false;
+                button.title = `View transcript (${data.items.length} subtitle ${data.items.length === 1 ? 'track' : 'tracks'})`;
+                button.setAttribute('aria-label', 'View subtitles or transcript');
+            } catch (error) {
+                if (token !== transcriptState.token) return;
+                button.title = `Could not check subtitles: ${error.message}`;
+                button.setAttribute('aria-label', 'Transcript unavailable: subtitle check failed');
+                subtitleButton.title = `Could not check subtitles: ${error.message}`;
+                subtitleButton.setAttribute('aria-label', 'Subtitles unavailable: subtitle check failed');
+                console.error('Could not load subtitle tracks', error);
+            }
+        }
+
+        async function loadTranscript(streamIndex) {
+            const track = transcriptState.tracks.find(item => item.index === streamIndex);
+            if (!track) return;
+            const cueToken = ++transcriptState.cueToken;
+            const token = transcriptState.token;
+            setTranscriptStatus('Loading subtitles…');
+            document.getElementById('transcriptCues').replaceChildren();
+            try {
+                let cues = Array.isArray(track.cues) && track.cues.length > 0
+                    ? track.cues.map(cue => ({ ...cue }))
+                    : loadedSubtitleCues(streamIndex);
+                if (cues === null) {
+                    setTranscriptStatus('Extracting subtitles with FFmpeg…');
+                    const response = await fetch(
+                        `/subtitles/${encodeMediaPath(transcriptState.path)}?stream=${track.index}`,
+                    );
+                    if (!response.ok) throw new Error(await apiError(response));
+                    cues = parseWebVtt(await response.text());
+                }
+                if (cueToken !== transcriptState.cueToken || token !== transcriptState.token) return;
+                transcriptState.cues = cues;
+                renderTranscriptCues();
+                setTranscriptStatus(
+                    cues.length
+                        ? `${cues.length.toLocaleString()} timed ${cues.length === 1 ? 'cue' : 'cues'}`
+                        : 'This subtitle track contains no timed text.',
+                );
+            } catch (error) {
+                if (cueToken !== transcriptState.cueToken || token !== transcriptState.token) return;
+                setTranscriptStatus(`Could not extract this subtitle track: ${error.message}`, true);
+            }
+        }
+
+        function renderTranscriptCues() {
+            const video = document.getElementById('videoElement');
+            const buttons = transcriptState.cues.map(cue => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'transcript-cue';
+                button.dataset.start = String(cue.start);
+                button.dataset.end = String(cue.end);
+                const time = document.createElement('span');
+                time.className = 'transcript-cue-time';
+                time.textContent = `${transcriptTime(cue.start)} – ${transcriptTime(cue.end)}`;
+                const text = document.createElement('span');
+                text.className = 'transcript-cue-text';
+                text.textContent = cue.text;
+                button.append(time, text);
+                button.onclick = () => {
+                    video.currentTime = cue.start;
+                    video.play().catch(() => {});
+                };
+                return button;
+            });
+            document.getElementById('transcriptCues').replaceChildren(...buttons);
+            updateTranscriptHighlight();
+        }
+
+        function updateTranscriptHighlight() {
+            const currentTime = document.getElementById('videoElement').currentTime;
+            document.querySelectorAll('.transcript-cue').forEach(button => {
+                const start = Number(button.dataset.start);
+                const end = Number(button.dataset.end);
+                button.classList.toggle('active', currentTime >= start && currentTime < end);
+            });
+        }
+
+        async function selectSubtitleTrack(streamIndex) {
+            const track = transcriptState.tracks.find(item => item.index === streamIndex);
+            if (!track) return;
+            transcriptState.selectedIndex = streamIndex;
+            transcriptState.cues = [];
+            setVideoSubtitleTrack(track);
+            if (!document.getElementById('transcriptPanel').hidden) await loadTranscript(streamIndex);
+        }
+
+        async function setTranscriptOpen(open) {
+            const panel = document.getElementById('transcriptPanel');
+            const button = document.getElementById('transcriptBtn');
+            const playerMain = panel.closest('.player-main');
+            panel.hidden = !open;
+            playerMain.classList.toggle('with-transcript', open);
+            button.setAttribute('aria-pressed', String(open));
+            if (open && transcriptState.selectedIndex !== null) {
+                requestAnimationFrame(() => panel.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'nearest',
+                }));
+                if (!transcriptState.cues.length) await loadTranscript(transcriptState.selectedIndex);
+            }
+        }
+
+        function toggleTranscript() {
+            setTranscriptOpen(document.getElementById('transcriptPanel').hidden);
         }
 
         function clipLength() {
@@ -1466,6 +1843,7 @@
             }
             currentThumbnail = thumbnailElement;
             const video = document.getElementById('videoElement');
+            resetTranscript();
             VideoTelemetry.start(video, {
                 path: thumbnailElement.dataset.path,
                 title: thumbnailElement.dataset.videoTitle,
@@ -1476,7 +1854,6 @@
             const videoInfo = thumbnailElement.dataset.videoInfo;
 
             document.getElementById('videoSource').src = videoSrc;
-            document.getElementById('videoTrack').src = videoSrc.replace('/video/', '/subtitles/');
             document.getElementById('videoTitle').innerText = videoTitle;
             document.getElementById('videoInfo').innerText = videoInfo;
             document.getElementById('downloadLink').href = videoSrc;
@@ -1487,6 +1864,7 @@
             document.getElementById('videoElement').loop = playbackMode === 'loop';
             if (shuffleNext && playbackMode === 'next') shufflePlayed.add(thumbnailElement);
             renderPlaybackControls();
+            loadSubtitleTracks(thumbnailElement.dataset.path);
             
             // Set up auto-play event listener
             setupAutoPlayListener();
@@ -1521,7 +1899,7 @@
             // Remove auto-play event listener
             video.removeEventListener('ended', handleVideoEnd);
             document.body.style.overflow = 'auto';
-            
+            resetTranscript();
             currentThumbnail = null;
         }
 
@@ -1692,6 +2070,7 @@
 
         // Video Speed Control
         const video = document.getElementById('videoElement');
+        video.addEventListener('timeupdate', updateTranscriptHighlight);
         document.getElementById('speedSelect').addEventListener('change', e => {
             video.playbackRate = parseFloat(e.target.value);
         });

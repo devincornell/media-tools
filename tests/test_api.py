@@ -32,13 +32,14 @@ from mediatools.application import (
 )
 from mediatools.application.folder_picker import FolderPicker
 from mediatools.client import GalleryClient
-from mediatools.contracts import DirectoryPage
+from mediatools.contracts import DirectoryPage, SubtitleTrack
 from mediatools.file_stat_result import FileStatResult
 from mediatools.index_db import (
     DirectorySizeRow,
     MediaDirIndexDoc,
     VideoFileNotFoundError,
     VideoIndexDoc,
+    index_hash_func,
     path_prefix_regex,
 )
 from mediatools.index_db.mediadir_index_collection import IndexImageFile, IndexVideoFile
@@ -104,10 +105,18 @@ class FakeFavorites:
 
 
 def _probe(path: Path, duration: float) -> ProbeInfo:
+    subtitle_streams = [{
+        "index": 2,
+        "codec_type": "subtitle",
+        "codec_name": "mov_text",
+        "tags": {"language": "en", "title": "English"},
+        "disposition": {"default": 1, "forced": 0},
+    }] if path.name == "long_video.mp4" else []
     return ProbeInfo(
         fname=str(path), nb_streams=1, nb_programs=0, format_name="mp4", format_long_name="MP4",
         start_time="0", bit_rate=None, dur=str(duration), size=path.stat().st_size, probe_score=100,
-        tags={"creation_time": "2024-05-01T12:30:00"}, video_streams=[], audio_streams=[], other_streams=[],
+        tags={"creation_time": "2024-05-01T12:30:00"}, video_streams=[], audio_streams=[],
+        other_streams=subtitle_streams,
     )
 
 
@@ -310,6 +319,52 @@ def test_gallery_page_contains_media(client: TestClient):
     html = client.get("/page/").text
     assert "/video/long_video.mp4" in html
     assert "/file/photo.jpg" in html
+    assert 'data-has-subtitles="true"' in html
+    assert 'data-has-subtitles="false"' in html
+    assert 'id="transcriptBtn"' in html
+    assert 'id="transcriptPanel"' in html
+    assert 'id="subtitleToggleBtn"' in html
+    jobs = client.get("/jobs").text
+    assert 'id="extractSubtitles"' in jobs
+    assert 'id="overwriteSubtitles"' in jobs
+    upload = client.get("/upload").text
+    assert 'id="doSubtitles"' in upload
+
+
+def test_gallery_reports_database_subtitles_without_probe_streams(
+    gallery: GalleryService,
+):
+    document = gallery.videos.docs["hash_long"].model_copy(
+        update={
+            "probe": gallery.videos.docs["hash_long"].probe.model_copy(
+                update={"other_streams": []}
+            ),
+            "subtitles_indexed": False,
+            "subtitle_tracks": [
+                SubtitleTrack(
+                    index=7,
+                    title="Mongo transcript",
+                    language="en",
+                    codec="stored",
+                    is_default=True,
+                    is_forced=False,
+                    cues=[{"start": 0.0, "end": 1.0, "text": "From Mongo"}],
+                )
+            ],
+        }
+    )
+    gallery.videos.docs["hash_long"] = document
+    real_hash = index_hash_func(gallery.root_path / "long_video.mp4")
+    gallery.videos.docs[real_hash] = document.model_copy(update={"file_hash": real_hash})
+
+    page = asyncio.run(gallery.directory_page("."))
+    video = next(video for video in page.vids if video.file_name == "long_video.mp4")
+
+    assert not document.probe.other_streams
+    assert video.has_subtitles is True
+    assert asyncio.run(gallery.indexed_subtitle_tracks("long_video.mp4")) == [
+        document.subtitle_tracks[0]
+    ]
 
 
 def test_page_not_found(client: TestClient):
@@ -338,7 +393,27 @@ def test_video_full_and_unsatisfiable(client: TestClient):
 
 
 def test_subtitle_endpoint_returns_webvtt(client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("apps.api.routers.media._whisper_subtitle_index", lambda video: 3)
+    monkeypatch.setattr(
+        "apps.api.routers.media._subtitle_tracks",
+        lambda video: [
+            SubtitleTrack(
+                index=2,
+                title="English",
+                language="en",
+                codec="mov_text",
+                is_default=True,
+                is_forced=False,
+            ),
+            SubtitleTrack(
+                index=3,
+                title="Mediatools Whisper transcription (base)",
+                language="en",
+                codec="mov_text",
+                is_default=False,
+                is_forced=False,
+            ),
+        ],
+    )
 
     async def extract(video: Path, stream_index: int) -> str:
         assert video.name == "long_video.mp4"
@@ -353,9 +428,91 @@ def test_subtitle_endpoint_returns_webvtt(client: TestClient, monkeypatch: pytes
     assert "Transcription" in response.text
 
 
+def test_subtitle_tracks_endpoint_lists_embedded_tracks(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    track = SubtitleTrack(
+        index=4,
+        title="English captions",
+        language="en",
+        codec="mov_text",
+        is_default=True,
+        is_forced=False,
+    )
+    monkeypatch.setattr(
+        "apps.api.routers.media._subtitle_tracks",
+        lambda video: [track],
+    )
+
+    response = client.get("/api/subtitle-tracks/long_video.mp4")
+
+    assert response.status_code == 200
+    assert response.json()["items"] == [track.model_dump()]
+
+
+def test_subtitle_endpoints_prefer_indexed_mongodb_data(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    track = SubtitleTrack(
+        index=6,
+        title="Indexed captions",
+        language="en",
+        codec="mov_text",
+        is_default=True,
+        is_forced=False,
+        cues=[{"start": 0.0, "end": 1.25, "text": "Stored in MongoDB"}],
+        webvtt=None,
+    )
+
+    async def indexed(self: GalleryService, rel_path: str):
+        assert rel_path == "long_video.mp4"
+        return [track]
+
+    async def unexpected_live_extract(video: Path, stream_index: int) -> str:
+        raise AssertionError("indexed subtitles should not invoke live ffmpeg")
+
+    monkeypatch.setattr(GalleryService, "indexed_subtitle_tracks", indexed)
+    monkeypatch.setattr("apps.api.routers.media._extract_webvtt", unexpected_live_extract)
+    monkeypatch.setattr(
+        "apps.api.routers.media._subtitle_tracks",
+        lambda video: (_ for _ in ()).throw(
+            AssertionError("indexed subtitles should not probe the video")
+        ),
+    )
+
+    listing = client.get("/api/subtitle-tracks/long_video.mp4")
+    assert listing.status_code == 200
+    assert listing.json()["items"][0]["cues"][0]["text"] == "Stored in MongoDB"
+    subtitle = client.get("/subtitles/long_video.mp4?stream=6")
+    assert subtitle.status_code == 200
+    assert "Stored in MongoDB" in subtitle.text
+    assert "00:00:00.000 --> 00:00:01.250" in subtitle.text
+
+
 def test_subtitle_endpoint_missing_track(client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("apps.api.routers.media._whisper_subtitle_index", lambda video: None)
+    monkeypatch.setattr("apps.api.routers.media._subtitle_tracks", lambda video: [])
     response = client.get("/subtitles/long_video.mp4")
+    assert response.status_code == 404
+
+
+def test_subtitle_endpoint_rejects_unknown_stream(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(
+        "apps.api.routers.media._subtitle_tracks",
+        lambda video: [SubtitleTrack(
+            index=2,
+            title="English",
+            language="en",
+            codec="mov_text",
+            is_default=True,
+            is_forced=False,
+        )],
+    )
+    response = client.get("/subtitles/long_video.mp4?stream=99")
     assert response.status_code == 404
 
 
@@ -460,7 +617,8 @@ def test_gallery_page_has_card_menus_and_jobs_viewer(client: TestClient):
     assert 'id="clipStream"' in html and "openClipStream(" in html
     assert html.count('class="card-menu-btn"') == 3  # two videos and the `trip` folder
     assert 'data-path="long_video.mp4"' in html and 'id="jobsPanel"' in html
-    assert "Rescan + thumbnails" in html
+    assert "Rescan + metadata" in html
+    assert "? { path, extract_subtitles: true }" in html
     assert "> Upload here" in html and '/upload?dest=.' in html
     assert 'id="playbackModeBtn"' in html and 'id="nextOrderBtn"' in html
     assert 'id="playbackModeBtn"' in html and html.count('class="nav-btn playback-mode-btn"') == 1

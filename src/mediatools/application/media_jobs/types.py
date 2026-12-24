@@ -6,6 +6,7 @@ MOVE = "media.move_rescan.v1"
 MOVE_ITEM = "media.move_item.v1"
 DELETE_ITEM = "media.delete_item.v1"
 MONTAGE = "media.montage.v1"
+COMPILATION = "media.compilation.v1"
 OPTICAL_FLOW = "media.optical_flow.v1"
 TRANSCRIBE = "media.transcribe.v1"
 STUDIO_RENDER = "studio.render.v1"
@@ -19,6 +20,7 @@ KIND_BY_TYPE = {
     MOVE_ITEM: "move_item",
     DELETE_ITEM: "delete_item",
     MONTAGE: "montage",
+    COMPILATION: "compilation",
     OPTICAL_FLOW: "optical_flow",
     TRANSCRIBE: "transcribe",
     STUDIO_RENDER: "studio",

@@ -122,6 +122,7 @@
     <div class="toolbar" id="toolbar">
         <span id="selCount">Nothing selected</span>
         <button type="button" id="moveBtn" disabled><i class="fas fa-share" aria-hidden="true"></i> Move to...</button>
+        <button type="button" id="compileBtn" disabled title="Join two or more selected videos into one"><i class="fas fa-film" aria-hidden="true"></i> Compile clips...</button>
         <button type="button" id="renameBtn" disabled><i class="fas fa-pen" aria-hidden="true"></i> Rename...</button>
         <button type="button" id="deleteBtn" class="btn-danger" disabled><i class="fas fa-trash" aria-hidden="true"></i> Delete...</button>
     </div>
@@ -144,6 +145,7 @@
 
 <script src="/static/picker.js"></script>
 <script src="/static/itemops.js"></script>
+<script src="/static/clipform.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = 'browse.expanded';
@@ -376,7 +378,9 @@ function actionRows() {
 }
 
 function renderToolbar() {
-    const n = actionRows().length;
+    const rows = actionRows();
+    const n = rows.length;
+    $('compileBtn').disabled = n < 2 || rows.some(r => r.item.kind !== 'video');
     $('selCount').textContent = selection.size ? `${ItemOps.plural(selection.size, 'item')} selected` : 'Nothing selected';
     for (const id of ['moveBtn', 'renameBtn', 'deleteBtn']) $(id).disabled = n === 0;
 }
@@ -447,6 +451,21 @@ function moveSelected() {
             const skipped = rows.length - movable.length;
             submitJobs(movable.map(row => ({ row, endpoint: 'move-item', body: { path: row.item.path, dest } })),
                 skipped ? `${ItemOps.plural(skipped, 'item')} already in ${dest} or moving into itself, skipped.` : '');
+        },
+    });
+}
+
+function compileSelected() {
+    const rows = actionRows();
+    const folder = ItemOps.parentOf(rows[0].item.path);
+    ClipForm.openDialog({
+        clips: rows.map(({ item }) => ({ path: item.path })),
+        folder,
+        taken: siblingNames(folder),
+        onQueued: (jobId) => {
+            pending.set(jobId, `compile:${jobId}`);
+            setNote(`${ItemOps.plural(pending.size, 'job')} running...`);
+            schedulePoll(1000);
         },
     });
 }
@@ -532,6 +551,7 @@ async function init() {
     for (const [id, action] of [['moveBtn', moveSelected], ['renameBtn', renameSelected], ['deleteBtn', deleteSelected]]) {
         $(id).addEventListener('click', () => { action(); $('scroller').focus(); });
     }
+    $('compileBtn').addEventListener('click', compileSelected);
     try {
         await loadTree();
     } catch (e) {

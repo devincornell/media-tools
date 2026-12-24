@@ -39,6 +39,41 @@ class VideoSummary(_Contract):
     created_ts: Annotated[float | None, Field(description="Creation time from container tags as a POSIX timestamp, if available.")]
     created: Annotated[str | None, Field(description="Creation time formatted as `YYYY-MM-DD HH:MM:SS`, if available.")]
     is_favorite: Annotated[bool, Field(description="Whether the video is starred.")] = False
+    has_subtitles: Annotated[bool, Field(description="Whether the indexed container reports any embedded subtitle stream.")] = False
+
+
+class SubtitleCue(_Contract):
+    '''One timed text cue from an embedded subtitle track.'''
+
+    start: Annotated[float, Field(ge=0, description="Cue start time in seconds.")]
+    end: Annotated[float, Field(ge=0, description="Cue end time in seconds.")]
+    text: Annotated[str, Field(description="Subtitle text, with display tags removed.")]
+
+
+class SubtitleTrack(_Contract):
+    '''One text subtitle stream embedded in a video container.'''
+
+    index: Annotated[int, Field(description="Absolute ffprobe stream index.")]
+    title: Annotated[str, Field(description="Display title for the subtitle track.")]
+    language: Annotated[str, Field(description="Language tag from the stream metadata, if available.")]
+    codec: Annotated[str, Field(description="Embedded subtitle codec name.")]
+    is_default: Annotated[bool, Field(description="Whether the container marks the track as default.")]
+    is_forced: Annotated[bool, Field(description="Whether the container marks the track as forced.")]
+    cues: Annotated[list[SubtitleCue], Field(description="Timed text cues extracted from the subtitle track.")] = Field(
+        default_factory=list
+    )
+    webvtt: Annotated[
+        str | None,
+        Field(
+            description="Complete WebVTT payload when it was extracted during indexing; omitted for live metadata-only discovery."
+        ),
+    ] = None
+
+
+class SubtitleTrackPage(_Contract):
+    '''Text subtitle streams available for a video.'''
+
+    items: Annotated[list[SubtitleTrack], Field(description="Extractable embedded text subtitle tracks.")]
 
 
 class ImageSummary(_Contract):
