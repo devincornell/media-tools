@@ -8,6 +8,7 @@ import pytest
 
 from mediatools.application import (
     InvalidJobRequestError,
+    Libraries,
     MediaFileNotFoundError,
     PathOutsideRootError,
 )
@@ -36,20 +37,20 @@ def listing(picker: FolderPicker, scope: str, path: str | None = None):  # type:
 
 
 def test_gallery_scope(layout: dict[str, Path]):
-    picker = FolderPicker(layout["gallery"], (layout["incoming"],))
+    picker = FolderPicker(Libraries.of(gallery=layout["gallery"]), (layout["incoming"],))
     root = listing(picker, "gallery")
-    assert root.path == str(layout["gallery"]) and root.parent is None and root.rel == "."
+    assert root.path == str(layout["gallery"]) and root.parent is None and root.rel == "gallery"
     assert [d.name for d in root.dirs] == [".hidden", "trips"]
     trips = next(d for d in root.dirs if d.name == "trips")
-    assert (trips.rel, trips.num_files, trips.has_subdirs, trips.writable) == ("trips", 1, True, True)
+    assert (trips.rel, trips.num_files, trips.has_subdirs, trips.writable) == ("gallery/trips", 1, True, True)
     italy = listing(picker, "gallery", str(layout["gallery"] / "trips" / "italy"))
-    assert italy.parent == str(layout["gallery"] / "trips") and italy.rel == "trips/italy"
+    assert italy.parent == str(layout["gallery"] / "trips") and italy.rel == "gallery/trips/italy"
 
 
 def test_source_scope_follows_symlinks_and_reports_permissions(layout: dict[str, Path]):
     (layout["outside"] / "real_sub").mkdir()
     (layout["outside"] / "real_file").write_bytes(b"x")
-    picker = FolderPicker(layout["gallery"], (layout["incoming"],))
+    picker = FolderPicker(Libraries.of(gallery=layout["gallery"]), (layout["incoming"],))
     src = listing(picker, "source")
     by_name = {d.name: d for d in src.dirs}
     assert set(by_name) == {"batch", "locked", "escape"}
@@ -65,7 +66,7 @@ def test_source_scope_follows_symlinks_and_reports_permissions(layout: dict[str,
 
 
 def test_paths_outside_roots_are_rejected(layout: dict[str, Path]):
-    picker = FolderPicker(layout["gallery"], (layout["incoming"],))
+    picker = FolderPicker(Libraries.of(gallery=layout["gallery"]), (layout["incoming"],))
     for scope, path in [("gallery", str(layout["incoming"])), ("source", str(layout["outside"])),
                         ("gallery", str(layout["gallery"] / "..")),
                         ("source", str(layout["incoming"] / "escape" / ".." / ".."))]:
@@ -74,7 +75,7 @@ def test_paths_outside_roots_are_rejected(layout: dict[str, Path]):
     with pytest.raises(MediaFileNotFoundError):
         listing(picker, "gallery", str(layout["gallery"] / "nope"))
     with pytest.raises(InvalidJobRequestError):
-        listing(FolderPicker(layout["gallery"], ()), "source")
+        listing(FolderPicker(Libraries.of(gallery=layout["gallery"]), ()), "source")
 
 
 def test_unwritable_dirs_and_message(layout: dict[str, Path]):
@@ -89,8 +90,8 @@ def test_unwritable_dirs_and_message(layout: dict[str, Path]):
 def test_lists_videos_only_when_requested(layout: dict[str, Path]):
     (layout["gallery"] / "trips" / "B.MOV").write_bytes(b"yy")
     (layout["gallery"] / "trips" / "notes.txt").write_bytes(b"z")
-    picker = FolderPicker(layout["gallery"], ())
+    picker = FolderPicker(Libraries.of(gallery=layout["gallery"]), ())
     trips = str(layout["gallery"] / "trips")
     assert listing(picker, "gallery", trips).videos == []
     videos = asyncio.run(picker.list("gallery", trips, videos=True)).videos
-    assert [(v.name, v.rel, v.size) for v in videos] == [("a.mp4", "trips/a.mp4", 1), ("B.MOV", "trips/B.MOV", 2)]
+    assert [(v.name, v.rel, v.size) for v in videos] == [("a.mp4", "gallery/trips/a.mp4", 1), ("B.MOV", "gallery/trips/B.MOV", 2)]

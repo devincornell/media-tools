@@ -24,7 +24,8 @@ from ...contracts import (
 from ...index_db import MediaJobCollection, MediaJobRecord
 from ...jobs import Job, JobManager, JobStatus, new_job_id
 from ..errors import InvalidJobRequestError, PathOutsideRootError
-from ..paths import resolve_allowed_source, resolve_flow_cache_dir, resolve_under_root
+from ..libraries import Libraries, library_folder_problem
+from ..paths import resolve_allowed_source, resolve_flow_cache_dir
 from . import fileops
 from .types import (
     CLEANUP,
@@ -95,7 +96,7 @@ def to_job_view(job: Job) -> JobView:
 class MediaJobService:
     '''Validates and submits media jobs, and presents them together with their parameters and results.'''
 
-    root_path: Path
+    libraries: Libraries
     copy_source_roots: tuple[Path, ...]
     flow_cache_path: Path
     jobs: JobManager
@@ -110,7 +111,7 @@ class MediaJobService:
         await self.records.insert(MediaJobRecord(
             job_id=job_id,
             job_type=job_type,
-            target_path=str(target.relative_to(self.root_path)),
+            target_path="." if target is None else self.libraries.rel(target),
             params=request.model_dump(mode="json"),
         ))
         return await self.jobs.submit(job_type, job_id=job_id, max_attempts=self.max_attempts)
@@ -135,8 +136,8 @@ class MediaJobService:
             items=[self._view(j, records.get(j.id)) for j in jobs], total=total, limit=limit, offset=offset
         )
 
-    def _validate(self, request: MediaJobRequest) -> Path:
-        '''Check paths up front so bad requests fail fast; returns the target directory.'''
+    def _validate(self, request: MediaJobRequest) -> Path | None:
+        '''Check paths up front so bad requests fail fast; returns the target directory, or None for every library.'''
         if isinstance(request, MoveRequest):
             return self._validate_move(request)
         if isinstance(request, MoveItemRequest):
@@ -151,7 +152,11 @@ class MediaJobService:
             return self._validate_optical_flow(request)
         if isinstance(request, TranscribeRequest):
             return self._validate_transcribe(request)
-        target = self._under_root(request.path)
+        if self.libraries.is_top(request.path):
+            if not self.libraries.items:
+                raise InvalidJobRequestError("There are no libraries yet.")
+            return None
+        target = self._in_library(request.path)
         if not target.is_dir():
             raise InvalidJobRequestError(f"Directory not found: {request.path}")
         return target
@@ -160,10 +165,10 @@ class MediaJobService:
         source_name = request.video or request.directory
         assert source_name is not None
         try:
-            source = resolve_allowed_source(source_name, (self.root_path,))
+            source = resolve_allowed_source(source_name, self.libraries.roots)
         except PathOutsideRootError as e:
             raise InvalidJobRequestError(
-                f"Transcription updates source videos in place, so it must be inside the gallery root: {source_name}"
+                f"Transcription updates source videos in place, so they must be inside a library: {source_name}"
             ) from e
         if request.video is not None and not source.is_file():
             raise InvalidJobRequestError(f"Video not found: {request.video}")
@@ -172,13 +177,13 @@ class MediaJobService:
         writable_parent = source.parent if request.video is not None else source
         if not os.access(writable_parent, os.W_OK | os.X_OK):
             raise InvalidJobRequestError(
-                f"The server can't update videos in {writable_parent.relative_to(self.root_path)}."
+                f"The server can't update videos in {self.libraries.rel(writable_parent)}."
             )
         return source.parent if request.video is not None else source
 
-    def _validate_optical_flow(self, request: OpticalFlowRequest) -> Path:
+    def _validate_optical_flow(self, request: OpticalFlowRequest) -> Path | None:
         try:
-            video = resolve_allowed_source(request.video, (self.root_path, *self.copy_source_roots))
+            video = resolve_allowed_source(request.video, (*self.libraries.roots, *self.copy_source_roots))
         except PathOutsideRootError as e:
             raise InvalidJobRequestError(str(e)) from e
         if not video.is_file():
@@ -186,7 +191,7 @@ class MediaJobService:
         if request.cache_dir is not None:
             try:
                 cache_dir = resolve_flow_cache_dir(
-                    request.cache_dir, self.flow_cache_path, (self.root_path, *self.copy_source_roots)
+                    request.cache_dir, self.flow_cache_path, (*self.libraries.roots, *self.copy_source_roots)
                 )
             except PathOutsideRootError as e:
                 raise InvalidJobRequestError(str(e)) from e
@@ -200,30 +205,30 @@ class MediaJobService:
         for relative, overwrite in requested:
             if relative is None:
                 continue
-            output = self._under_root(relative)
+            output = self._in_library(relative)
             if output.exists() and not (overwrite or request.overwrite):
                 raise InvalidJobRequestError(f"Output already exists: {relative}")
             outputs.append(output)
         # The job is listed under its first output's folder; with no output it only fills the flow cache.
-        return outputs[0].parent if outputs else self.root_path
+        return outputs[0].parent if outputs else None
 
     def _validate_montage(self, request: MontageRequest) -> Path:
         for source in request.sources:
             try:
-                path = resolve_allowed_source(source, (self.root_path, *self.copy_source_roots))
+                path = resolve_allowed_source(source, (*self.libraries.roots, *self.copy_source_roots))
             except PathOutsideRootError as e:
                 raise InvalidJobRequestError(str(e)) from e
             if not path.is_dir():
                 raise InvalidJobRequestError(f"Source directory not found: {source}")
-        output = self._under_root(request.output)
+        output = self._in_library(request.output)
         if output.exists() and not request.overwrite:
             raise InvalidJobRequestError(f"Output already exists: {request.output}")
         return output
 
     def _validate_compilation(self, request: CompilationRequest) -> Path:
-        output = self._under_root(request.output)
+        output = self._in_library(request.output)
         for source in dict.fromkeys(request.sources):
-            path = self._under_root(source)
+            path = self._in_library(source)
             if not path.is_file():
                 raise InvalidJobRequestError(f"Video not found: {source}")
             if path.resolve() == output.resolve():
@@ -234,9 +239,9 @@ class MediaJobService:
             raise InvalidJobRequestError(f"Output already exists: {request.output}")
         existing = next(p for p in output.parents if os.path.lexists(p))
         if not existing.is_dir():
-            raise InvalidJobRequestError(f"Can't create {request.output}: {existing.relative_to(self.root_path)} is a file, not a folder.")
+            raise InvalidJobRequestError(f"Can't create {request.output}: {self.libraries.rel(existing)} is a file, not a folder.")
         if not os.access(existing, os.W_OK | os.X_OK):
-            raise InvalidJobRequestError(f"The server can't write to {existing.relative_to(self.root_path)}.")
+            raise InvalidJobRequestError(f"The server can't write to {self.libraries.rel(existing)}.")
         return output
 
     def _validate_move(self, request: MoveRequest) -> Path:
@@ -252,9 +257,14 @@ class MediaJobService:
             raise InvalidJobRequestError(
                 "Choose a folder inside the copy source root, not the root itself: the source folder is removed after the move."
             )
+        # The folder behind a symlinked source is removed too.
+        if problem := library_folder_problem(self.libraries, source, "moved") or library_folder_problem(
+            self.libraries, source.resolve(), "moved"
+        ):
+            raise InvalidJobRequestError(problem)
         if not os.access(source, os.W_OK | os.X_OK):
             raise InvalidJobRequestError(fileops.permission_message(source, [source]))
-        dest = self._under_root(request.dest)
+        dest = self._in_library(request.dest)
         dest_real, source_real = dest.resolve(), source.resolve()
         if dest_real.is_relative_to(source_real) or source_real.is_relative_to(dest_real):
             raise InvalidJobRequestError("Source and destination must not contain each other.")
@@ -266,17 +276,17 @@ class MediaJobService:
         return dest
 
     def _validate_move_item(self, request: MoveItemRequest) -> Path:
-        source = self._under_root(request.path)
-        if source == self.root_path:
-            raise InvalidJobRequestError("The gallery root can't be moved.")
+        source = self._in_library(request.path)
+        if problem := library_folder_problem(self.libraries, source, "moved"):
+            raise InvalidJobRequestError(problem)
         if not os.path.lexists(source):
             raise InvalidJobRequestError(f"Not found: {request.path}")
-        dest = self._under_root(request.dest)
+        dest = self._in_library(request.dest)
         # Missing destination folders are created by the job; the nearest existing one must be a writable folder.
         existing = next(p for p in (dest, *dest.parents) if os.path.lexists(p))
         if not existing.is_dir():
             raise InvalidJobRequestError(
-                f"Can't create {request.dest}: {existing.relative_to(self.root_path)} is a file, not a folder."
+                f"Can't create {request.dest}: {self.libraries.rel(existing)} is a file, not a folder."
             )
         name = request.name or source.name
         is_folder = source.is_dir() and not source.is_symlink()
@@ -292,7 +302,7 @@ class MediaJobService:
             # Merging into an ancestor: source/a/b.mp4 lands on target/a/b.mp4, which must not be inside the source.
             if src_real.is_relative_to(target_real) and os.path.lexists(source.joinpath(*src_real.relative_to(target_real).parts)):
                 raise InvalidJobRequestError(
-                    f"Can't merge into {target.relative_to(self.root_path)}: {source.name} contains an entry that would land inside itself."
+                    f"Can't merge into {self.libraries.rel(target)}: {source.name} contains an entry that would land inside itself."
                 )
             if os.path.lexists(target) and not target.is_dir():
                 raise InvalidJobRequestError(f"A file named {name} already exists in the destination folder.")
@@ -306,9 +316,9 @@ class MediaJobService:
         return dest
 
     def _validate_delete_item(self, request: DeleteItemRequest) -> Path:
-        source = self._under_root(request.path)
-        if source == self.root_path:
-            raise InvalidJobRequestError("The gallery root can't be deleted.")
+        source = self._in_library(request.path)
+        if problem := library_folder_problem(self.libraries, source, "deleted"):
+            raise InvalidJobRequestError(problem)
         if not os.path.lexists(source):
             raise InvalidJobRequestError(f"Not found: {request.path}")
         if not os.access(source.parent, os.W_OK | os.X_OK):
@@ -317,9 +327,9 @@ class MediaJobService:
             )
         return source
 
-    def _under_root(self, rel: str) -> Path:
+    def _in_library(self, rel: str) -> Path:
         try:
-            return resolve_under_root(self.root_path, rel)
+            return self.libraries.resolve_available(rel)
         except PathOutsideRootError as e:
             raise InvalidJobRequestError(str(e)) from e
 

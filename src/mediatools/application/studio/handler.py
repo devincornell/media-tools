@@ -51,15 +51,12 @@ class StudioRenderHandler(_Base):
     '''Runs one compiled studio graph with ffmpeg, writing every output atomically, then indexes the outputs.'''
 
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
-        record = await self.deps.records.get(job_id)
-        if record is None:
-            raise PermanentJobError(f"No studio job record for {job_id}", code="missing_record")
-        params = record.params
+        params = (await self._record(job_id)).params
         compiled = compiled_from_params(params)
         inputs: dict[str, Path] = {}
         for node, raw in params["input_paths"].items():  # type: ignore[union-attr]
             try:
-                path = resolve_allowed_source(str(raw), (self.deps.root_path, *self.deps.copy_source_roots))
+                path = resolve_allowed_source(str(raw), (*self.deps.libraries.roots, *self.deps.copy_source_roots))
             except PathOutsideRootError as e:
                 raise PermanentJobError(str(e), code="invalid_path") from e
             if not path.is_file():

@@ -20,7 +20,7 @@ from .errors import (
     UploadPermissionError,
     UploadStorageFullError,
 )
-from .paths import resolve_under_root
+from .libraries import Libraries
 
 MAX_COMPONENT_BYTES = 255
 MAX_PATH_BYTES = 4096
@@ -77,13 +77,13 @@ def _no_clobber_move(tmp: Path, target: Path) -> None:
 
 @dataclasses.dataclass(frozen=True)
 class UploadService:
-    '''Stores uploaded files under the gallery root, preserving relative folder structure.'''
+    '''Stores uploaded files inside a library, preserving relative folder structure.'''
 
-    root_path: Path
+    libraries: Libraries
 
     def _dest_dir(self, dest: str) -> Path:
         try:
-            return resolve_under_root(self.root_path, dest)
+            return self.libraries.resolve_available(dest)
         except PathOutsideRootError as e:
             raise InvalidUploadError(str(e)) from e
 
@@ -144,7 +144,7 @@ class UploadService:
         finally:
             with contextlib.suppress(OSError):
                 tmp.unlink(missing_ok=True)
-        return UploadResult(path=self._rel(target), size=written, replaced=existed and overwrite)
+        return UploadResult(path=self.libraries.rel(target), size=written, replaced=existed and overwrite)
 
     @staticmethod
     async def _fs(target: Path, fn: Callable[..., _T], *args: object) -> _T:
@@ -191,6 +191,3 @@ class UploadService:
             os.replace(tmp, target)
         else:
             _no_clobber_move(tmp, target)
-
-    def _rel(self, path: Path) -> str:
-        return str(path.relative_to(self.root_path))

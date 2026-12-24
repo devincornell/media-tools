@@ -33,9 +33,12 @@
                 <i class="fas fa-mobile-screen" aria-hidden="true"></i><span class="label">Reels</span>
             </a>
             <a href="/browse" title="Browse all files">
-                <i class="fas fa-folder-tree" aria-hidden="true"></i><span class="label">Library</span>
+                <i class="fas fa-folder-tree" aria-hidden="true"></i><span class="label">Browse</span>
             </a>
-            <a href="/upload?dest={{ page_path_rel | urlencode }}" title="Upload files to this folder">
+            <a href="/libraries" title="Add or remove libraries">
+                <i class="fas fa-hard-drive" aria-hidden="true"></i><span class="label">Libraries</span>
+            </a>
+            <a href="/upload{% if page_path_rel not in ('.', '') %}?dest={{ page_path_rel | urlencode }}{% endif %}" title="Upload files to this folder">
                 <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i><span class="label">Upload</span>
             </a>
             <a href="/jobs?path={{ page_path_rel | urlencode }}" title="Rescan and thumbnails for this folder">
@@ -51,12 +54,13 @@
     </header>
 
     <main class="page" id="main">
-        {% set crumbs = [] if page_path_rel in ('.', '') else page_path_rel.split('/') %}
+        {% set is_top = page_path_rel in ('.', '') %}
+        {% set crumbs = [] if is_top else page_path_rel.split('/') %}
         {% set trail = namespace(path='') %}
         <div class="page-head">
             <div>
                 <nav class="breadcrumbs" aria-label="Breadcrumb">
-                    {% if crumbs %}<a href="/page/">Library</a>{% else %}<span aria-current="page">Library</span>{% endif %}
+                    {% if crumbs %}<a href="/page/">Libraries</a>{% else %}<span aria-current="page">Libraries</span>{% endif %}
                     {% for part in crumbs %}
                         {% set trail.path = (trail.path ~ '/' if trail.path else '') ~ part %}
                         <i class="fas fa-chevron-right sep" aria-hidden="true"></i>
@@ -69,20 +73,26 @@
                 </nav>
                 <h1>{{ name }}</h1>
                 <p class="page-stats">
-                    {% if subpages|length > 0 %}<a href="#folders"><i class="fas fa-folder" aria-hidden="true"></i>{{ subpages|length }} {{ 'folder' if subpages|length == 1 else 'folders' }}</a>{% endif %}
+                    {% if subpages|length > 0 %}<a href="#folders"><i class="fas fa-folder" aria-hidden="true"></i>{{ subpages|length }} {% if is_top %}{{ 'library' if subpages|length == 1 else 'libraries' }}{% else %}{{ 'folder' if subpages|length == 1 else 'folders' }}{% endif %}</a>{% endif %}
                     {% if vids|length > 0 %}<a href="#videos"><i class="fas fa-video" aria-hidden="true"></i>{{ vids|length }} {{ 'video' if vids|length == 1 else 'videos' }}</a>{% endif %}
                     {% if clips|length > 0 %}<a href="#clips"><i class="fas fa-scissors" aria-hidden="true"></i>{{ clips|length }} {{ 'clip' if clips|length == 1 else 'clips' }}</a>{% endif %}
                     {% if images|length > 0 %}<a href="#images"><i class="fas fa-image" aria-hidden="true"></i>{{ images|length }} {{ 'image' if images|length == 1 else 'images' }}</a>{% endif %}
-                    <span><i class="fas fa-hard-drive" aria-hidden="true"></i>{{ files_size_str }}</span>
+                    {% if not is_top %}<span><i class="fas fa-hard-drive" aria-hidden="true"></i>{{ files_size_str }}</span>{% endif %}
                 </p>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center;">
                 <button type="button" class="btn" id="rescanBtn" data-folder="{{ page_path_rel }}" onclick="rescanFolder(this)" title="Rescan this folder, index embedded subtitles, and generate missing thumbnails">
                     <i class="fas fa-rotate" aria-hidden="true"></i> Rescan + metadata
                 </button>
+                {% if is_top %}
+                <a class="btn" href="/libraries" title="Add or remove libraries">
+                    <i class="fas fa-hard-drive" aria-hidden="true"></i> Manage libraries
+                </a>
+                {% else %}
                 <a class="btn" href="/upload?dest={{ page_path_rel | urlencode }}" title="Upload files directly into this folder">
                     <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload here
                 </a>
+                {% endif %}
                 <button type="button" class="btn btn-primary" id="clipStreamBtn" data-folder="{{ page_path_rel }}" onclick="openClipStream(this.dataset.folder)" title="Random clips from this folder and all subfolders">
                     <i class="fas fa-shuffle" aria-hidden="true"></i> Shuffle clips
                 </button>
@@ -128,11 +138,19 @@
         {% if subpages|length == 0 and vids|length == 0 and clips|length == 0 and images|length == 0 %}
             <div class="empty-state">
                 <i class="fas fa-folder-open" aria-hidden="true"></i>
+                {% if is_top %}
+                <h2>No libraries yet</h2>
+                <p>Add a folder of media on the server to get started.</p>
+                <p style="margin-top: 0.75rem">
+                    <a class="btn btn-primary" href="/libraries?add=1"><i class="fas fa-plus" aria-hidden="true"></i> Add library</a>
+                </p>
+                {% else %}
                 <h2>This folder is empty</h2>
                 <p>Upload files here, or run a rescan if you expect to see media.</p>
                 <p style="margin-top: 0.75rem">
                     <a class="btn btn-primary" href="/upload?dest={{ page_path_rel | urlencode }}"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload files</a>
                 </p>
+                {% endif %}
             </div>
         {% endif %}
 
@@ -140,7 +158,7 @@
         {% if subpages|length > 0 %}
             <div class="gallery-section fade-in">
                 <h2 class="section-title" id="folders">
-                    <i class="fas fa-folder-open" aria-hidden="true"></i> Folders <span class="count">{{ subpages|length }}</span>
+                    <i class="fas {{ 'fa-hard-drive' if is_top else 'fa-folder-open' }}" aria-hidden="true"></i> {{ 'Libraries' if is_top else 'Folders' }} <span class="count">{{ subpages|length }}</span>
                 </h2>
                 <div class="gallery" id="foldersGallery">
                     {% for cp in subpages %}
@@ -818,7 +836,7 @@
                 }
                 detailsPane.append(list);
             } else {
-                detailsPane.append(jobEl('h3', null, 'Folder details'));
+                detailsPane.append(jobEl('h3', null, ItemOps.isLibrary(card.dataset.path) ? 'Library details' : 'Folder details'));
                 const info = Array.from(card.querySelector('.thumbnail-info-popover').childNodes, n => n.cloneNode(true));
                 detailsPane.append(...info);
             }
@@ -831,11 +849,15 @@
                 'fav',
                 run(toggleFavorite),
             ));
-            actions.append(actionGroup('File operations', 'fas fa-file-pen', [
-                item('fas fa-share', 'Move to...', '', run(startMove)),
-                item('fas fa-pen', 'Rename...', '', run(startRename)),
-                item('fas fa-trash', isFolder ? 'Delete folder...' : 'Delete...', 'danger', run(startDelete)),
-            ], true));
+            if (ItemOps.isLibrary(card.dataset.path)) {
+                actions.append(item('fas fa-hard-drive', 'Manage libraries...', '', run(() => { location.href = '/libraries'; })));
+            } else {
+                actions.append(actionGroup('File operations', 'fas fa-file-pen', [
+                    item('fas fa-share', 'Move to...', '', run(startMove)),
+                    item('fas fa-pen', 'Rename...', '', run(startRename)),
+                    item('fas fa-trash', isFolder ? 'Delete folder...' : 'Delete...', 'danger', run(startDelete)),
+                ], true));
+            }
             if (!isFolder) {
                 const libraryHost = jobEl('div', 'card-transform-library', 'Loading saved ffstudio graphs…');
                 const transforms = actionGroup('Transformations', 'fas fa-wand-magic-sparkles', [
@@ -1200,7 +1222,7 @@
             if (!thumb) return;
             e.preventDefault();
             e.stopPropagation();
-            if (thumb.dataset.path && !thumb.classList.contains('busy-card')) toggleSelectCard(thumb);
+            if (thumb.dataset.path && !ItemOps.isLibrary(thumb.dataset.path) && !thumb.classList.contains('busy-card')) toggleSelectCard(thumb);
         }, true);
 
         // Items inside a selected folder move or delete with it, so they are dropped from the batch.

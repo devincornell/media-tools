@@ -15,7 +15,7 @@ class UploadFileSpec(_Contract):
 
 
 class UploadCheckRequest(_Contract):
-    dest: Annotated[str, Field(description="Destination folder relative to the gallery root; created if missing.")]
+    dest: Annotated[str, Field(description="Destination folder, starting with the library name; created if missing.")]
     files: Annotated[list[UploadFileSpec], Field(max_length=2000, description="Files about to be uploaded.")]
 
 
@@ -34,6 +34,6 @@ class UploadCheckResponse(_Contract):
 
 
 class UploadResult(_Contract):
-    path: Annotated[str, Field(description="Stored path relative to the gallery root.")]
+    path: Annotated[str, Field(description="Stored path, starting with the library name.")]
     size: Annotated[int, Field(description="Bytes written.")]
     replaced: Annotated[bool, Field(description="True if an existing file was overwritten.")]

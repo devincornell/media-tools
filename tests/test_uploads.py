@@ -12,10 +12,11 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
 
-from apps.api.dependencies import get_uploads
+from apps.api.dependencies import get_uploads, refresh_libraries
 from apps.api.main import create_app
 from mediatools.application import (
     InvalidUploadError,
+    Libraries,
     UploadConflictError,
     UploadIncompleteError,
 )
@@ -32,12 +33,13 @@ def root(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def service(root: Path) -> UploadService:
-    return UploadService(root_path=root)
+    return UploadService(libraries=Libraries.of(media=root))
 
 
 @pytest.fixture
 def client(service: UploadService) -> TestClient:
     app = create_app()
+    app.dependency_overrides[refresh_libraries] = lambda: None
     app.dependency_overrides[get_uploads] = lambda: service
     return TestClient(app)  # lifespan (MongoDB) is skipped
 
@@ -74,8 +76,8 @@ def test_clean_relative_path_accepts_normal_names():
 # --------------------------------------------------------------------------- service
 
 def test_store_preserves_structure_and_mtime(service: UploadService, root: Path):
-    r = store(service, "imports/batch1", "Trips/Italy/clip.mp4", b"abc", b"def" * 1000, expected_size=3003, mtime_ms=1_700_000_000_000)
-    assert (r.path, r.size, r.replaced) == ("imports/batch1/Trips/Italy/clip.mp4", 3003, False)
+    r = store(service, "media/imports/batch1", "Trips/Italy/clip.mp4", b"abc", b"def" * 1000, expected_size=3003, mtime_ms=1_700_000_000_000)
+    assert (r.path, r.size, r.replaced) == ("media/imports/batch1/Trips/Italy/clip.mp4", 3003, False)
     f = root / "imports/batch1/Trips/Italy/clip.mp4"
     assert f.read_bytes() == b"abc" + b"def" * 1000 and int(f.stat().st_mtime) == 1_700_000_000
     assert leftovers(root) == []
@@ -83,27 +85,27 @@ def test_store_preserves_structure_and_mtime(service: UploadService, root: Path)
 
 def test_large_streamed_body_is_written_in_full(service: UploadService, root: Path):
     big = [os.urandom(100_000) for _ in range(60)]  # 6 MB, several write buffers
-    r = store(service, ".", "big.bin", *big, expected_size=6_000_000)
+    r = store(service, "media", "big.bin", *big, expected_size=6_000_000)
     assert r.size == 6_000_000 and (root / "big.bin").read_bytes() == b"".join(big)
 
 
 def test_conflict_overwrite_and_race_safety(service: UploadService, root: Path):
-    store(service, ".", "a/f.txt", b"one")
+    store(service, "media", "a/f.txt", b"one")
     with pytest.raises(UploadConflictError):
-        store(service, ".", "a/f.txt", b"two")
+        store(service, "media", "a/f.txt", b"two")
     assert (root / "a/f.txt").read_bytes() == b"one" and leftovers(root) == []
-    r = store(service, ".", "a/f.txt", b"three", overwrite=True)
+    r = store(service, "media", "a/f.txt", b"three", overwrite=True)
     assert r.replaced and (root / "a/f.txt").read_bytes() == b"three"
     (root / "a/dir").mkdir()
     with pytest.raises(InvalidUploadError):
-        store(service, ".", "a/dir", b"x", overwrite=True)
+        store(service, "media", "a/dir", b"x", overwrite=True)
     with pytest.raises(UploadConflictError):  # "a/f.txt" is a file, so it can't be a parent folder
-        store(service, ".", "a/f.txt/inner", b"x")
+        store(service, "media", "a/f.txt/inner", b"x")
 
 
 def test_incomplete_and_failed_uploads_leave_nothing_behind(service: UploadService, root: Path):
     with pytest.raises(UploadIncompleteError):
-        store(service, ".", "short.bin", b"12345", expected_size=10)
+        store(service, "media", "short.bin", b"12345", expected_size=10)
     assert not (root / "short.bin").exists() and leftovers(root) == []
 
     async def broken() -> AsyncIterator[bytes]:
@@ -111,11 +113,11 @@ def test_incomplete_and_failed_uploads_leave_nothing_behind(service: UploadServi
         raise ConnectionError("client went away")
 
     with pytest.raises(ConnectionError):
-        asyncio.run(service.store(".", "broken.bin", broken()))
+        asyncio.run(service.store("media", "broken.bin", broken()))
     assert not (root / "broken.bin").exists() and leftovers(root) == []
 
 
-@pytest.mark.parametrize("dest", ["..", "../x", "a/../../x"])
+@pytest.mark.parametrize("dest", ["..", "../x", "media/../../x", ".", "nolibrary"])
 def test_destination_cannot_escape_root(service: UploadService, root: Path, dest: str):
     with pytest.raises(InvalidUploadError):
         store(service, dest, "f.txt", b"x")
@@ -123,13 +125,13 @@ def test_destination_cannot_escape_root(service: UploadService, root: Path, dest
 
 
 def test_check_states(service: UploadService, root: Path):
-    store(service, "d", "same.bin", b"1234")
-    store(service, "d", "diff.bin", b"1234")
+    store(service, "media/d", "same.bin", b"1234")
+    store(service, "media/d", "diff.bin", b"1234")
     (root / "d/folder").mkdir()
     specs = [UploadFileSpec(path=p, size=s) for p, s in [
         ("same.bin", 4), ("diff.bin", 9), ("new/one.bin", 1), ("folder", 1), ("../bad", 1), ("same.bin/inner", 1),
     ]]
-    items = asyncio.run(service.check("d", specs))
+    items = asyncio.run(service.check("media/d", specs))
     assert [(i.state, i.existing_size) for i in items] == [
         ("same", 4), ("conflict", 4), ("new", None), ("conflict", None), ("invalid", None), ("conflict", None),
     ]
@@ -144,7 +146,7 @@ def test_unwritable_destination_reports_permission_error(service: UploadService,
     locked.chmod(0o555)
     try:
         with pytest.raises(UploadPermissionError, match="locked"):
-            store(service, "locked", "f.txt", b"x")
+            store(service, "media/locked", "f.txt", b"x")
     finally:
         locked.chmod(0o755)
 
@@ -156,21 +158,21 @@ def test_http_upload_streaming_body_and_metadata(client: TestClient, root: Path)
         yield b"hello "
         yield b"world"
 
-    r = client.put("/api/uploads/file", params={"dest": "in/box", "path": "Folder/sub/a.txt", "mtime": 1_600_000_000_000}, content=body())
-    assert r.status_code == 200 and r.json() == {"path": "in/box/Folder/sub/a.txt", "size": 11, "replaced": False}
+    r = client.put("/api/uploads/file", params={"dest": "media/in/box", "path": "Folder/sub/a.txt", "mtime": 1_600_000_000_000}, content=body())
+    assert r.status_code == 200 and r.json() == {"path": "media/in/box/Folder/sub/a.txt", "size": 11, "replaced": False}
     assert (root / "in/box/Folder/sub/a.txt").read_bytes() == b"hello world"
 
-    again = client.put("/api/uploads/file", params={"dest": "in/box", "path": "Folder/sub/a.txt"}, content=b"zzz")
+    again = client.put("/api/uploads/file", params={"dest": "media/in/box", "path": "Folder/sub/a.txt"}, content=b"zzz")
     assert again.status_code == 409 and "already exists" in again.json()["detail"]
-    ok = client.put("/api/uploads/file", params={"dest": "in/box", "path": "Folder/sub/a.txt", "overwrite": "true"}, content=b"zzz")
+    ok = client.put("/api/uploads/file", params={"dest": "media/in/box", "path": "Folder/sub/a.txt", "overwrite": "true"}, content=b"zzz")
     assert ok.json()["replaced"] is True and (root / "in/box/Folder/sub/a.txt").read_bytes() == b"zzz"
 
 
 @pytest.mark.parametrize("params", [
-    {"dest": ".", "path": "../escape.txt"},
+    {"dest": "media", "path": "../escape.txt"},
     {"dest": "..", "path": "x.txt"},
-    {"dest": ".", "path": "/abs.txt"},
-    {"dest": ".", "path": "a//b.txt"},
+    {"dest": "media", "path": "/abs.txt"},
+    {"dest": "media", "path": "a//b.txt"},
 ])
 def test_http_rejects_traversal(client: TestClient, root: Path, params: dict[str, str]):
     r = client.put("/api/uploads/file", params=params, content=b"x")
@@ -179,11 +181,11 @@ def test_http_rejects_traversal(client: TestClient, root: Path, params: dict[str
 
 
 def test_http_check(client: TestClient, root: Path):
-    client.put("/api/uploads/file", params={"path": "have.bin"}, content=b"1234")
-    body = {"dest": ".", "files": [{"path": "have.bin", "size": 4}, {"path": "new.bin", "size": 1}, {"path": "../x", "size": 1}]}
+    client.put("/api/uploads/file", params={"dest": "media", "path": "have.bin"}, content=b"1234")
+    body = {"dest": "media", "files": [{"path": "have.bin", "size": 4}, {"path": "new.bin", "size": 1}, {"path": "../x", "size": 1}]}
     r = client.post("/api/uploads/check", json=body)
     assert [i["state"] for i in r.json()["items"]] == ["same", "new", "invalid"]
-    assert client.post("/api/uploads/check", json={"dest": ".", "files": [{"path": "f", "size": 1}] * 2001}).status_code == 422
+    assert client.post("/api/uploads/check", json={"dest": "media", "files": [{"path": "f", "size": 1}] * 2001}).status_code == 422
 
 
 def test_upload_page_and_static_files(client: TestClient):

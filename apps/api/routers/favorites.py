@@ -11,7 +11,7 @@ router = APIRouter(prefix="/api/favorites", tags=["favorites"])
 
 @router.get("/folders")
 async def list_favorite_folders(folders: FolderFavoritesDep) -> PathList:
-    '''Favorite folder paths relative to the gallery root, most recently starred first.'''
+    '''Favorite folder paths, starting with the library name, most recently starred first.'''
     return PathList(paths=await folders.list_all())
 
 

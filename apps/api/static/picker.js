@@ -1,11 +1,12 @@
 /* Shared folder picker dialog.
  *
  *   FolderPicker.open({
- *     scope: 'gallery' | 'source',      // which allowed roots to browse
+ *     scope: 'gallery' | 'source' | 'library',  // which roots to browse: the libraries, the copy source
+ *                                       // roots, or the folders that new libraries may be added from
  *     title: 'Choose a folder',
  *     start: '/abs/path',               // optional starting folder
- *     startRel: 'path/in/gallery',      // optional, relative to the gallery root (scope 'gallery')
- *     display: 'rel' | 'path',          // how the selection is shown (default: rel for gallery, path for source)
+ *     startRel: 'Library/folder',       // optional gallery path to start at (scope 'gallery')
+ *     display: 'rel' | 'path',          // how the selection is shown (default: rel for gallery, path otherwise)
  *     note: (listing) => 'extra text',  // optional text appended to the selection line
  *     allowNewFolder: true,             // show a "New folder" button (gallery scope); nothing is created here:
  *                                       // onChoose gets a listing with virtual: true for a folder the caller must create
@@ -45,7 +46,7 @@
     .fp-sel { flex: 1; font-size: 0.82rem; color: #a3a3a3; overflow-wrap: anywhere; }
     `;
 
-    const state = { opts: null, listing: null, dom: null };
+    const state = { opts: null, listing: null, dom: null, labels: new Map() };
 
     const el = (tag, attrs = {}, ...kids) => {
         const n = document.createElement(tag);
@@ -164,9 +165,22 @@
         return `${bytes.toFixed(i ? 1 : 0)} ${units[i]}`;
     }
 
+    const NO_ROOTS = {
+        gallery: 'There are no libraries yet. Add one on the Libraries page.',
+        source: 'No folders are available here. For move sources, set SITE_COPY_SOURCE_ROOTS on the server.',
+        library: 'No folders are available here. Set SITE_LIBRARY_ROOTS on the server.',
+    };
+
     async function loadRoots() {
         const res = await fetch('/api/fs/roots');
         return res.ok ? await res.json() : [];
+    }
+
+    // The absolute path of a gallery path (`Library/folder`), or null if there is no such library.
+    function absolutePath(roots, rel) {
+        const [name, ...rest] = (rel || '').replace(/^\.?\/+/, '').split('/');
+        const root = roots.find(r => r.scope === 'gallery' && r.name === name);
+        return root ? [root.path.replace(/\/+$/, ''), ...rest].filter((p, i) => i === 0 || p).join('/') : null;
     }
 
     async function go(path) {
@@ -195,7 +209,7 @@
     function render() {
         const d = state.dom, L = state.listing, o = state.opts;
         d.root.value = L.root;
-        const crumbs = [el('a', { onclick: () => go(L.root) }, L.root)];
+        const crumbs = [el('a', { onclick: () => go(L.root), title: L.root }, state.labels.get(L.root) || L.root)];
         const rest = L.path.slice(L.root.length).split('/').filter(Boolean);
         const realCount = rest.length - (L.virtualDepth || 0);
         rest.forEach((part, i) => {
@@ -226,10 +240,10 @@
         d.choose.classList.toggle('fp-hidden', !!o.pickVideo);
         d.newFolder.classList.toggle('fp-hidden', !(o.allowNewFolder && o.scope === 'gallery'));
         d.newFolder.disabled = !L.writable;
-        const showPath = (o.display || (o.scope === 'source' ? 'path' : 'rel')) === 'path';
+        const showPath = (o.display || (o.scope === 'gallery' ? 'rel' : 'path')) === 'path';
         let note = o.pickVideo ? `${showPath ? L.path : (L.rel || '.')} \u00b7 click a video to choose it`
             : `Selected: ${showPath ? L.path : (L.rel || '.')}${L.virtual ? ' (new folder)' : ''}`;
-        if (!L.writable && !o.pickVideo) note += o.scope === 'source'
+        if (!L.writable && !o.pickVideo && o.scope !== 'library') note += o.scope === 'source'
             ? ` \u00b7 \u26a0 the server can't delete files here (owner: ${L.owner}); the move would be refused`
             : ` \u00b7 \u26a0 read-only for the server (owner: ${L.owner})`;
         const extra = o.note?.(L);
@@ -239,23 +253,25 @@
 
     async function open(opts) {
         state.opts = { scope: 'gallery', title: 'Choose a folder', ...opts };
-        const roots = (await loadRoots()).filter(r => r.scope === state.opts.scope).map(r => r.path);
-        if (!roots.length) { alert('No folders are available here. For move sources, set SITE_COPY_SOURCE_ROOTS on the server.'); return; }
+        const allRoots = await loadRoots();
+        const scoped = allRoots.filter(r => r.scope === state.opts.scope);
+        const roots = scoped.map(r => r.path);
+        state.labels = new Map(scoped.map(r => [r.path, r.name || r.path]));
+        if (!roots.length) { alert(NO_ROOTS[state.opts.scope]); return; }
         const d = build();
         d.title.textContent = state.opts.title;
         d.filter.placeholder = state.opts.pickVideo ? 'Filter folders and videos in this directory' : 'Filter folders in this directory';
-        d.root.replaceChildren(...roots.map(r => el('option', { value: r }, r)));
+        d.root.replaceChildren(...roots.map(r => el('option', { value: r, title: r }, state.labels.get(r))));
         d.root.classList.toggle('fp-hidden', roots.length < 2);
         d.modal.classList.remove('fp-hidden');
         d.filter.value = '';
         let start = state.opts.start || null;
         if (!start && state.opts.startRel !== undefined && state.opts.scope === 'gallery') {
-            const rel = (state.opts.startRel || '').replace(/^\.?\/+/, '');
-            start = rel && rel !== '.' ? `${roots[0]}/${rel}` : roots[0];
+            start = absolutePath(allRoots, state.opts.startRel) || roots[0];
         }
         if (!(await go(start))) await go(roots[0]);
         d.filter.focus();
     }
 
-    window.FolderPicker = { open, close };
+    window.FolderPicker = { open, close, loadRoots, absolutePath };
 })();

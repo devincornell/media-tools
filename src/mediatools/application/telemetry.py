@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-from pathlib import Path
 from typing import Protocol
 
 from ..contracts import TelemetryDashboard, TelemetryEvent
 from .errors import PathOutsideRootError
-from .paths import resolve_under_root
+from .libraries import Libraries
 
 
 class TelemetryStore(Protocol):
@@ -31,19 +30,17 @@ class TelemetryStore(Protocol):
 class TelemetryService:
     """Validates browser playback events and exposes aggregate playback analytics."""
 
-    root_path: Path
+    libraries: Libraries
     store: TelemetryStore
 
     async def record(self, event: TelemetryEvent) -> bool:
-        path = resolve_under_root(self.root_path, event.video_path).relative_to(
-            self.root_path
-        )
-        if not path.parts:
+        path = self.libraries.rel(self.libraries.resolve(event.video_path))
+        directory, _, name = path.rpartition("/")
+        if not name or not directory:
             raise PathOutsideRootError(
-                "A telemetry event must identify a file inside the gallery"
+                "A telemetry event must identify a file inside a library"
             )
-        directory = path.parent.as_posix()
-        normalized = event.model_copy(update={"video_path": path.as_posix()})
+        normalized = event.model_copy(update={"video_path": path})
         return await self.store.record(
             normalized,
             directory,

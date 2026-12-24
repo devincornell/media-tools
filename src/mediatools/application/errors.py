@@ -11,7 +11,23 @@ class MediaFileNotFoundError(GalleryError):
 
 
 class PathOutsideRootError(GalleryError):
-    '''The requested relative path escapes the gallery root.'''
+    '''The requested path is not inside any library.'''
+
+
+class LibraryUnavailableError(PathOutsideRootError):
+    '''The path is in a library whose folder is currently missing, so nothing can be written there.'''
+
+
+class LibraryNotFoundError(GalleryError):
+    '''No library with this name.'''
+
+
+class InvalidLibraryError(GalleryError):
+    '''A library can't be added with this name or folder.'''
+
+
+class LibraryConflictError(GalleryError):
+    '''The change clashes with another library or with a job that is using this one.'''
 
 
 class InvalidJobRequestError(GalleryError):

@@ -26,7 +26,7 @@ test:
 	uv run pytest tests/test_ffmpeg_interface.py
 	uv run pytest tests/test_image_processing.py
 	uv run pytest tests/test_media_management.py
-	uv run --group api pytest tests/test_api.py tests/test_fileops.py
+	uv run --group api pytest tests/test_api.py tests/test_fileops.py tests/test_libraries.py
 
 # Job tests need a disposable MongoDB (never point this at a real database).
 TEST_MONGODB_URL ?= mongodb://127.0.0.1:27099
@@ -65,8 +65,10 @@ serve_gopro: SERVE_THUMBS = /mnt/hdd-a/gopro/gopro_raw_organized_thumbs
 serve_gopro: SERVE_DB = gopro
 serve_gopro: SERVE_PORT = 8000
 serve_gopro: SERVE_COPY_ROOTS =
+serve_gopro: SERVE_LIBRARY_ROOTS = /mnt/hdd-a/gopro
 
 # SERVE_COPY_ROOTS: space-separated dirs that move jobs may read from (empty disables move jobs).
+# SERVE_LIBRARY_ROOTS: space-separated dirs that libraries may be added from, besides the root and copy roots.
 # SERVE_WORKERS: jobs run at once (default 4).
 # SERVE_SUDO=sudo runs the server as root using the venv Python directly (not `uv run`, which would
 # leave root-owned files in .venv and uv's cache). No bytecode is written so the repo stays user-owned.
@@ -76,6 +78,7 @@ serve_osiris serve_dwhost serve_gopro:
 		--thumb-path "$(SERVE_THUMBS)" \
 		--database-name $(SERVE_DB) \
 		$(foreach r,$(SERVE_COPY_ROOTS),--copy-source-root "$(r)") \
+		$(foreach r,$(SERVE_LIBRARY_ROOTS),--library-root "$(r)") \
 		$(if $(SERVE_WORKERS),--worker-concurrency $(SERVE_WORKERS)) \
 		--port $(SERVE_PORT)
 

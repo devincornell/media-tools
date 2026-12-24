@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PickerScope = Literal["gallery", "source"]
+PickerScope = Literal["gallery", "source", "library"]
 
 
 class _Contract(BaseModel):
@@ -12,8 +12,9 @@ class _Contract(BaseModel):
 
 
 class PickerRoot(_Contract):
-    scope: Annotated[PickerScope, Field(description="`gallery` for paths inside the gallery root, `source` for move sources.")]
+    scope: Annotated[PickerScope, Field(description="`gallery` for a library, `source` for move sources, `library` for folders new libraries may be added from.")]
     path: Annotated[str, Field(description="Absolute path of the root.")]
+    name: Annotated[str | None, Field(description="Library name, for scope `gallery`.")]
 
 
 class PickerDir(_Contract):
@@ -21,7 +22,7 @@ class PickerDir(_Contract):
 
     name: Annotated[str, Field(description="Folder name.")]
     path: Annotated[str, Field(description="Absolute path.")]
-    rel: Annotated[str | None, Field(description="Path relative to the gallery root, or null if outside it.")]
+    rel: Annotated[str | None, Field(description="Path, starting with the library name, or null outside every library.")]
     readable: Annotated[bool, Field(description="Whether the server can list this folder.")]
     is_symlink: Annotated[bool, Field(description="Whether this entry is a symbolic link to a folder (it is followed).")]
     link_target: Annotated[str | None, Field(description="Where the symbolic link points, if `is_symlink`.")]
@@ -37,7 +38,7 @@ class PickerFile(_Contract):
 
     name: Annotated[str, Field(description="File name.")]
     path: Annotated[str, Field(description="Absolute path.")]
-    rel: Annotated[str | None, Field(description="Path relative to the gallery root, or null if outside it.")]
+    rel: Annotated[str | None, Field(description="Path, starting with the library name, or null outside every library.")]
     size: Annotated[int, Field(description="Size in bytes.")]
 
 
@@ -47,7 +48,7 @@ class PickerListing(_Contract):
     scope: Annotated[PickerScope, Field(description="Scope the listing was requested for.")]
     root: Annotated[str, Field(description="Absolute path of the scope root containing `path`.")]
     path: Annotated[str, Field(description="Absolute path of the listed folder.")]
-    rel: Annotated[str | None, Field(description="`path` relative to the gallery root, or null if outside it.")]
+    rel: Annotated[str | None, Field(description="`path`, starting with the library name, or null outside every library.")]
     parent: Annotated[str | None, Field(description="Absolute path of the parent, or null at the scope root.")]
     writable: Annotated[bool, Field(description="Whether the server can create and delete entries in `path`.")]
     owner: Annotated[str, Field(description="Owning user of `path`.")]

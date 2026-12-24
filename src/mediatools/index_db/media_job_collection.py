@@ -8,6 +8,12 @@ import pydantic
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.asynchronous.database import AsyncDatabase
 
+# Fields of job parameters and results that hold gallery paths (a string, a list, or a mapping of them).
+JOB_PATH_FIELDS = frozenset({
+    "path", "dest", "source", "sources", "output", "outputs", "inputs", "overlay_output", "particles_output",
+    "completed_files", "skipped_files", "pending_file",
+})
+
 
 class MediaJobRecord(pydantic.BaseModel):
     '''Media-specific data for one job; `_id` is the generic job ID (one-to-one).'''

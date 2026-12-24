@@ -1492,7 +1492,7 @@ function inspectInput(node) {
             textField('Name', node.name, (v) => setNodeField(node, 'name', v), { key: `name:${node.id}`, mono: true, validate: nameValidator('input', node) }),
             el('label', {}, 'Sample file (pre-fills the Run dialog)',
                 el('span', { class: 'opt-row' },
-                    el('input', { type: 'text', value: node.sample_path || '', 'data-key': `sample:${node.id}`, placeholder: 'path in the gallery', spellcheck: 'false',
+                    el('input', { type: 'text', value: node.sample_path || '', 'data-key': `sample:${node.id}`, placeholder: 'e.g. Library/trips/clip.mp4', spellcheck: 'false',
                         onchange: (ev) => setNodeField(node, 'sample_path', ev.target.value.trim() || null) }),
                     el('button', { type: 'button', class: 'small', onclick: () => openFileDialog({ title: `Sample file for ${node.name}`, multi: false,
                         start: node.sample_path ? node.sample_path.split('/').slice(0, -1).join('/') : '.',
@@ -1911,6 +1911,31 @@ async function loadExamples() {
 
 // ------------------------------------------------------------------ save / import
 
+function graphFileContents() {
+    return {
+        format: 'ffstudio-graph',
+        version: 1,
+        name: $('graphName').value.trim() || S.meta.name,
+        description: S.meta.description,
+        tags: S.meta.tags,
+        graph: S.doc,
+    };
+}
+
+function exportGraph() {
+    const contents = graphFileContents();
+    const blob = new Blob([`${JSON.stringify(contents, null, 2)}\n`], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = el('a', { href: url });
+    const stem = contents.name.normalize('NFKD').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'ffstudio-graph';
+    link.download = `${stem}.ffstudio.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    toast(`Exported "${contents.name}"`);
+}
+
 function openSaveDialog(asCopy) {
     $('saveTitle').textContent = asCopy ? 'Save a copy' : 'Save to library';
     $('saveName').value = asCopy && S.meta.id ? `${S.meta.name} (copy)` : S.meta.name;
@@ -1967,7 +1992,9 @@ $('importForm').addEventListener('submit', async (ev) => {
         $('importIssues').replaceChildren(...r.issues.map(i => el('li', { class: i.level }, icon(i.level === 'error' ? 'fa-circle-xmark' : 'fa-triangle-exclamation'), el('span', {}, i.message))));
         if (errors.length && !r.graph.nodes.length) return;
         if (!confirmDiscard()) return;
-        await loadDoc(r.graph, { name: 'Imported graph', description: `Imported from:\n${text}` }, { dirty: true });
+        await loadDoc(r.graph, r.name
+            ? { name: r.name, description: r.description, tags: r.tags }
+            : { name: 'Imported graph', description: `Imported from:\n${text}` }, { dirty: true });
         if (!r.issues.length) $('importDialog').close();
         else toast('Imported with warnings: see the import dialog.');
     } catch (e) {
@@ -2008,7 +2035,7 @@ function renderFiles() {
     const L = FB.listing;
     if (!L) return;
     const parts = L.path === '.' ? [] : L.path.split('/');
-    $('fileCrumbs').replaceChildren(el('a', { onclick: () => browse('.') }, icon('fa-house'), ' gallery'),
+    $('fileCrumbs').replaceChildren(el('a', { onclick: () => browse('.') }, icon('fa-house'), ' Libraries'),
         ...parts.map((p, i) => [' / ', el('a', { onclick: () => browse(parts.slice(0, i + 1).join('/')) }, p)]).flat());
     const q = $('fileFilter').value.trim().toLowerCase();
     const rows = [];
@@ -2016,7 +2043,7 @@ function renderFiles() {
     for (const d of L.dirs) {
         if (q && !d.toLowerCase().includes(q)) continue;
         rows.push(el('div', { class: 'file-row dir', onclick: () => browse(L.path === '.' ? d : `${L.path}/${d}`) },
-            el('span', { class: 'ico' }, icon('fa-folder')), el('span', { class: 'nm' }, d)));
+            el('span', { class: 'ico' }, icon(L.path === '.' ? 'fa-hard-drive' : 'fa-folder')), el('span', { class: 'nm' }, d)));
     }
     for (const f of L.files) {
         if (FB.opts.folder) break;
@@ -2031,12 +2058,15 @@ function renderFiles() {
             el('span', { class: 'ico' }, icon(f.kind === 'video' ? 'fa-film' : f.kind === 'audio' ? 'fa-music' : 'fa-image')),
             el('span', { class: 'nm' }, f.name), el('span', { class: 'sz' }, fmtSize(f.size))));
     }
-    if (!L.dirs.length && !L.files.length) rows.push(el('div', { class: 'file-row' }, el('span', { class: 'hint' }, 'No media files here.')));
+    if (!L.dirs.length && !L.files.length) rows.push(el('div', { class: 'file-row' }, el('span', { class: 'hint' }, L.path === '.' ? 'There are no libraries yet. Add one on the Libraries page.' : 'No media files here.')));
     if (L.truncated) rows.push(el('div', { class: 'file-row' }, el('span', { class: 'hint' }, 'Too many entries: only the first ones are shown. Use the filter.')));
     $('fileList').replaceChildren(...rows);
     if (FB.opts.folder) {
-        $('fileCount').textContent = `Folder: ${L.path}`;
-        $('fileChoose').disabled = false;
+        // The top level only lists libraries; files can't be stored there.
+        const top = L.path === '.';
+        $('fileCount').textContent = top ? 'Open a library' : `Folder: ${L.path}`;
+        $('fileChoose').disabled = top;
+        $('fileNewFolder').disabled = top;
         $('fileChoose').textContent = 'Choose this folder';
         return;
     }
@@ -2058,9 +2088,8 @@ $('fileNewFolder').addEventListener('click', () => {
     const parts = name.split('/').map(p => p.trim()).filter(Boolean);
     if (!parts.length || parts.some(p => p === '.' || p === '..')) { toast('Use a plain folder name.', true); return; }
     const cb = FB.opts.onChoose;
-    const base = FB.listing.path === '.' ? '' : `${FB.listing.path}/`;
     $('fileDialog').close();
-    cb([`${base}${parts.join('/')}`]);
+    cb([[FB.listing.path, ...parts].join('/')]);
 });
 
 $('fileFilter').addEventListener('input', renderFiles);
@@ -2072,11 +2101,15 @@ $('fileAllVideos').addEventListener('click', () => {
 
 // ------------------------------------------------------------------ run dialog
 
-const RUN = { inputs: {}, outputs: {}, params: {} };
+const RUN = { inputs: {}, outputs: {}, params: {}, defaultDir: 'studio' };
 
 const dirOf = (p) => (p.includes('/') ? p.split('/').slice(0, -1).join('/') : '.');
 
-function openRun() {
+async function openRun() {
+    // Outputs of graphs without an input file go to a folder in the first library.
+    const roots = await fetch('/api/fs/roots').then(r => (r.ok ? r.json() : [])).catch(() => []);
+    const library = roots.find(r => r.scope === 'gallery');
+    if (library) RUN.defaultDir = `${library.name}/studio`;
     const c = S.compiled;
     if (!c || !c.ok) {
         toast('Fix the problems first (see the Problems tab).', true);
@@ -2092,7 +2125,7 @@ function openRun() {
     }
     for (const out of c.outputs) {
         const node = nodeById(out.node);
-        const r = RUN.outputs[out.node] || (RUN.outputs[out.node] = { dir: 'studio', name: node.filename });
+        const r = RUN.outputs[out.node] || (RUN.outputs[out.node] = { dir: RUN.defaultDir, name: node.filename });
         if (!r.touched) r.name = node.filename;
     }
     $('runGraphName').textContent = `"${S.meta.name}"`;
@@ -2113,7 +2146,7 @@ function renderRunDialog() {
     const first = primary ? (RUN.inputs[primary.node] || [])[0] : null;
     for (const o of c.outputs) {
         const r = RUN.outputs[o.node];
-        if (!r.dirTouched) r.dir = first && !first.startsWith('/') ? dirOf(first) : 'studio';
+        if (!r.dirTouched) r.dir = first && !first.startsWith('/') ? dirOf(first) : RUN.defaultDir;
     }
     $('runInputs').replaceChildren(...c.inputs.map(i => {
         const files = RUN.inputs[i.node] || [];
@@ -2128,7 +2161,7 @@ function renderRunDialog() {
                 el('button', { type: 'button', class: 'small btn-ghost', onclick: () => { RUN.inputs[i.node] = []; renderRunDialog(); } }, 'Clear')),
                 el('div', { class: 'files' }, files.slice(0, 30).map(f => el('span', { class: 'chip mono' }, f.split('/').pop())), files.length > 30 ? el('span', { class: 'hint' }, `+${files.length - 30} more`) : null)];
         } else {
-            fields = [el('div', { class: 'line' }, el('input', { type: 'text', value: files[0] || '', placeholder: 'path in the gallery, e.g. trips/clip.mp4', spellcheck: 'false',
+            fields = [el('div', { class: 'line' }, el('input', { type: 'text', value: files[0] || '', placeholder: 'e.g. Library/trips/clip.mp4', spellcheck: 'false',
                 onchange: (ev) => { RUN.inputs[i.node] = ev.target.value.trim() ? [ev.target.value.trim()] : []; renderRunDialog(); } }), browseBtn)];
         }
         return el('div', { class: 'run-row' }, el('div', { class: 'slot' }, el('span', { class: 'chip input' }, 'in'), ' ', i.name), el('div', { class: 'fields' }, fields));
@@ -2138,7 +2171,7 @@ function renderRunDialog() {
         return el('div', { class: 'run-row' }, el('div', { class: 'slot' }, el('span', { class: 'chip output' }, 'out'), ' ', o.name),
             el('div', { class: 'fields' },
                 el('div', { class: 'line' },
-                    el('input', { type: 'text', value: r.dir, title: 'Folder, relative to the gallery root', spellcheck: 'false',
+                    el('input', { type: 'text', value: r.dir, title: 'Folder, starting with the library name', spellcheck: 'false',
                         onchange: (ev) => { r.dir = ev.target.value.trim() || '.'; r.dirTouched = true; renderRunDialog(); } }),
                     el('button', { type: 'button', class: 'small', onclick: () => openFileDialog({
                         title: `Folder for output "${o.name}"`, folder: true, start: r.dir,
@@ -2331,7 +2364,30 @@ $('graphName').addEventListener('change', () => {
 $('btnNew').addEventListener('click', newGraph);
 $('btnSave').addEventListener('click', save);
 $('btnSaveAs').addEventListener('click', () => openSaveDialog(true));
-$('btnImport').addEventListener('click', () => { $('importIssues').replaceChildren(); $('importDialog').showModal(); $('importText').focus(); });
+$('btnImport').addEventListener('click', () => {
+    $('importIssues').replaceChildren();
+    $('importFile').value = '';
+    $('importFileName').textContent = '';
+    $('importDialog').showModal();
+    $('importText').focus();
+});
+$('btnExport').addEventListener('click', exportGraph);
+$('btnImportFile').addEventListener('click', () => $('importFile').click());
+$('importFile').addEventListener('change', async () => {
+    const file = $('importFile').files[0];
+    if (!file) return;
+    $('importIssues').replaceChildren();
+    if (file.size > 1_000_000) {
+        $('importIssues').replaceChildren(el('li', { class: 'error' }, icon('fa-circle-xmark'), el('span', {}, 'Graph file must be smaller than 1 MB.')));
+        return;
+    }
+    try {
+        $('importText').value = await file.text();
+        $('importFileName').textContent = file.name;
+    } catch (e) {
+        $('importIssues').replaceChildren(el('li', { class: 'error' }, icon('fa-circle-xmark'), el('span', {}, `Could not read file: ${e.message}`)));
+    }
+});
 $('emptyImport').addEventListener('click', (ev) => { ev.preventDefault(); $('btnImport').click(); });
 $('btnUndo').addEventListener('click', undo);
 $('btnRedo').addEventListener('click', redo);

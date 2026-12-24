@@ -16,6 +16,7 @@ services:
       SITE_MONGODB_URL: ${SITE_MONGODB_URL:?set SITE_MONGODB_URL to an external MongoDB URL}
       SITE_DATABASE_NAME: gopro
       SITE_COPY_SOURCE_ROOTS: '[]'
+      SITE_LIBRARY_ROOTS: '["/mnt/hdd-a/gopro"]'
       SITE_RUN_WORKER: "true"
       SITE_WORKER_CONCURRENCY: ${SITE_WORKER_CONCURRENCY:-4}
       SITE_FLOW_CACHE_PATH: /cache/optical_flow

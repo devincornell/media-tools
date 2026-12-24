@@ -36,6 +36,13 @@ from .jobs import (
     ThumbnailsRequest,
     TranscribeRequest,
 )
+from .libraries import (
+    LibraryAdded,
+    LibraryAddRequest,
+    LibraryList,
+    LibraryRemoved,
+    LibraryView,
+)
 from .telemetry import (
     PathTelemetrySummary,
     TelemetryAccepted,
@@ -69,6 +76,11 @@ __all__ = [
     "JobLogPage",
     "JobPage",
     "JobView",
+    "LibraryAddRequest",
+    "LibraryAdded",
+    "LibraryList",
+    "LibraryRemoved",
+    "LibraryView",
     "MediaJobPage",
     "MediaJobView",
     "MontageRequest",

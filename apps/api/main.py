@@ -1,17 +1,30 @@
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from .dependencies import refresh_libraries
 from .errors import register_exception_handlers
 from .lifespan import lifespan
-from .routers import favorites, fs, jobs, listings, media, media_jobs, pages, studio, telemetry, uploads
+from .routers import (
+    favorites,
+    fs,
+    jobs,
+    libraries,
+    listings,
+    media,
+    media_jobs,
+    pages,
+    studio,
+    telemetry,
+    uploads,
+)
 from .settings import STATIC_DIR, Settings
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     '''Build the app. Settings are read from the environment at startup when not given.'''
-    app = FastAPI(title="mediatools gallery", lifespan=lifespan)
+    app = FastAPI(title="mediatools gallery", lifespan=lifespan, dependencies=[Depends(refresh_libraries)])
     app.state.settings = settings
     register_exception_handlers(app)
     app.include_router(pages.router)
@@ -22,6 +35,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(jobs.router)
     app.include_router(media_jobs.router)
     app.include_router(fs.router)
+    app.include_router(libraries.router)
     app.include_router(uploads.router)
     app.include_router(studio.router)
     app.include_router(telemetry.router)

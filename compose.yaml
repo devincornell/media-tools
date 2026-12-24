@@ -19,6 +19,8 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       # Enable move jobs: list the directories and mount each one below at the same path.
       # SITE_COPY_SOURCE_ROOTS: '["/mnt/hdd-a/gopro/jdownloader"]'
+      # Folders that libraries may be added from on /libraries. Mount each one below at the same path.
+      SITE_LIBRARY_ROOTS: ${SITE_LIBRARY_ROOTS:-[]}
     volumes:
       - ${SITE_ROOT_PATH}:${SITE_ROOT_PATH}
       - ${SITE_THUMB_PATH:?set SITE_THUMB_PATH}:/thumbs

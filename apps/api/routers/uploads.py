@@ -36,7 +36,7 @@ async def upload_file(
     request: Request,
     uploads: UploadDep,
     path: Annotated[str, Query(description="File path relative to `dest`, with `/` separators.")],
-    dest: Annotated[str, Query(description="Destination folder relative to the gallery root.")] = ".",
+    dest: Annotated[str, Query(description="Destination folder, starting with the library name.")],
     overwrite: Annotated[bool, Query(description="Replace an existing file instead of answering 409.")] = False,
     mtime: Annotated[float | None, Query(description="Modification time to apply, in milliseconds since the epoch.")] = None,
 ) -> UploadResult:

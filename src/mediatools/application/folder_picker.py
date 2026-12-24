@@ -13,6 +13,7 @@ from ..contracts.picker import (
     PickerScope,
 )
 from .errors import InvalidJobRequestError, MediaFileNotFoundError, PathOutsideRootError
+from .libraries import Libraries
 from .media_jobs.fileops import user_name
 
 MAX_FILE_COUNT = 10_000
@@ -21,23 +22,30 @@ VIDEO_SUFFIXES = frozenset({".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".m
 
 @dataclasses.dataclass(frozen=True)
 class FolderPicker:
-    '''Live folder listings for choosing job paths, confined to the gallery root and copy source roots.'''
+    '''Live folder listings for choosing paths, confined to the libraries, copy source roots and folders new libraries may be added from.'''
 
-    gallery_root: Path
+    libraries: Libraries
     source_roots: tuple[Path, ...]
+    library_roots: tuple[Path, ...] = ()
 
     def roots(self) -> list[PickerRoot]:
-        return [PickerRoot(scope="gallery", path=str(self.gallery_root))] + [
-            PickerRoot(scope="source", path=str(r)) for r in self.source_roots
+        return [
+            *(PickerRoot(scope="gallery", path=str(r.path), name=r.name) for r in self.libraries.items),
+            *(PickerRoot(scope="source", path=str(r), name=None) for r in self.source_roots),
+            *(PickerRoot(scope="library", path=str(r), name=None) for r in self.library_roots),
         ]
 
     async def list(self, scope: PickerScope, path: str | None = None, videos: bool = False) -> PickerListing:
         return await asyncio.to_thread(self._list, scope, path, videos)
 
     def _scope_roots(self, scope: PickerScope) -> tuple[Path, ...]:
-        roots = (self.gallery_root,) if scope == "gallery" else self.source_roots
+        roots, missing = {
+            "gallery": (self.libraries.roots, "There are no libraries yet."),
+            "source": (self.source_roots, "Move jobs are disabled: no copy source roots are configured."),
+            "library": (self.library_roots, "Libraries can't be added: set SITE_LIBRARY_ROOTS on the server."),
+        }[scope]
         if not roots:
-            raise InvalidJobRequestError("Move jobs are disabled: no copy source roots are configured.")
+            raise InvalidJobRequestError(missing)
         return tuple(Path(os.path.normpath(r)) for r in roots)
 
     def _list(self, scope: PickerScope, path: str | None, videos: bool = False) -> PickerListing:
@@ -111,5 +119,4 @@ class FolderPicker:
         )
 
     def _rel(self, path: Path) -> str | None:
-        root = Path(os.path.normpath(self.gallery_root))
-        return str(path.relative_to(root)) if path.is_relative_to(root) else None
+        return self.libraries.rel(path) if self.libraries.find(path) is not None else None

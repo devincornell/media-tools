@@ -30,6 +30,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     worker_task: asyncio.Task[None] | None = None
     try:
         services = await build_services(config, mongo_client[config.database_name])
+        app.state.libraries = services.libraries
+        app.state.library_admin = services.library_admin
         app.state.gallery = services.gallery
         app.state.favorites = services.favorites
         app.state.folder_favorites = services.folder_favorites
@@ -49,7 +51,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.renderer = PageRenderer()
         if config.run_worker:
             worker_task = asyncio.create_task(services.worker.run(stop))
-        logger.info("Serving %s (database %r, job worker %s)", config.root_path, config.database_name,
+        logger.info("Serving %d libraries (database %r, job worker %s)", len(services.libraries.items), config.database_name,
                     "on" if config.run_worker else "off")
         yield
     finally:

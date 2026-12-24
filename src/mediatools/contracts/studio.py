@@ -84,12 +84,26 @@ class CompileView(CompiledGraph):
 
 
 class ImportRequest(_Contract):
-    text: Annotated[str, Field(min_length=1, max_length=20000, description="An ffmpeg command line, or filtergraph text.")]
+    text: Annotated[str, Field(min_length=1, max_length=1_000_000, description="An ffmpeg command, filtergraph text, or ffstudio graph JSON.")]
 
 
 class ImportResult(_Contract):
     graph: FilterGraphDoc
     issues: list[Issue]
+    name: Annotated[str | None, Field(description="Name stored in an ffstudio graph file, or null for ffmpeg text.")] = None
+    description: Annotated[str, Field(max_length=4000)] = ""
+    tags: Annotated[list[Tag], Field(max_length=20)] = []
+
+
+class StudioGraphFile(_Contract):
+    """Portable ffstudio file containing the complete editable graph representation."""
+
+    format: Literal["ffstudio-graph"] = "ffstudio-graph"
+    version: Literal[1] = 1
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] = "Imported graph"
+    description: Annotated[str, Field(max_length=4000)] = ""
+    tags: Annotated[list[Tag], Field(max_length=20)] = []
+    graph: FilterGraphDoc
 
 
 class StudioAIGraphView(_Contract):
@@ -157,8 +171,8 @@ PathStr = Annotated[str, StringConstraints(min_length=1, max_length=4096)]
 class StudioRunItem(_Contract):
     '''One ffmpeg run: a file for every input node and an output path for every output node.'''
 
-    inputs: Annotated[dict[str, PathStr], Field(description="Input node id -> file, relative to the gallery root or absolute inside an allowed root.")]
-    outputs: Annotated[dict[str, PathStr], Field(description="Output node id -> file path relative to the gallery root.")]
+    inputs: Annotated[dict[str, PathStr], Field(description="Input node id -> file, starting with the library name or absolute inside an allowed root.")]
+    outputs: Annotated[dict[str, PathStr], Field(description="Output node id -> file path, starting with the library name.")]
 
 
 class StudioRunRequest(_Contract):
@@ -178,15 +192,15 @@ class StudioRunAccepted(_Contract):
 
 class MediaEntry(_Contract):
     name: str
-    path: Annotated[str, Field(description="Relative to the gallery root.")]
+    path: Annotated[str, Field(description="Path, starting with the library name.")]
     kind: Literal["video", "audio", "image"]
     size: int
 
 
 class MediaListing(_Contract):
-    '''Folders and media files in one gallery folder, read live from disk.'''
+    '''Folders and media files in one folder of a library, read live from disk.'''
 
-    path: Annotated[str, Field(description="Listed folder relative to the gallery root (`.` for the root).")]
+    path: Annotated[str, Field(description="Listed folder, starting with the library name (`.` for the list of libraries).")]
     parent: Annotated[str | None, Field(description="Parent folder, or null at the root.")]
     dirs: list[str]
     files: list[MediaEntry]

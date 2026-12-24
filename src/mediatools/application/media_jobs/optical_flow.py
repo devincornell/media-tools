@@ -13,13 +13,11 @@ import typing
 from collections.abc import Generator, Iterator
 from pathlib import Path
 
-import pydantic
-
 from ...contracts import OpticalFlowRequest
 from ...jobs import JobContext, PermanentJobError
 from ..errors import PathOutsideRootError
 from ..paths import resolve_allowed_source, resolve_flow_cache_dir
-from .handlers import MAX_LISTED, Result, _Base, _span
+from .handlers import Result, _Base, _span, merge_rescans
 
 if typing.TYPE_CHECKING:
     from ...vision import FlowVideo
@@ -37,15 +35,6 @@ def _close(iterator: Generator[int, None, None]) -> None:
     # A generator still executing on its thread (after a cancel) refuses to close; it is closed when collected.
     with contextlib.suppress(ValueError):
         iterator.close()
-
-
-def _merge_rescans(rescans: list[Result]) -> Result:
-    '''One rescan result in the shape of a single `_reindex`, for outputs that landed in different folders.'''
-    merged: Result = {}
-    for key in ("directories", "directories_removed", "videos", "videos_new", "error_count"):
-        merged[key] = sum(int(typing.cast(int, r[key])) for r in rescans)
-    merged["errors"] = [e for r in rescans for e in typing.cast(list[pydantic.JsonValue], r["errors"])][:MAX_LISTED]
-    return merged
 
 
 @contextlib.contextmanager
@@ -131,7 +120,7 @@ class OpticalFlowHandler(_Base):
                 rescans.append(await self._reindex(
                     parent, ctx, _span(RENDER_END, 100, i, len(parents)), _span(RENDER_END, 100, i + 1, len(parents))
                 ))
-            result["reindex"] = _merge_rescans(rescans)
+            result["reindex"] = merge_rescans(rescans)
         return result
 
     async def _estimate(self, flow: FlowVideo, missing: list[int], ctx: JobContext, lo: float, hi: float) -> int:
@@ -216,7 +205,7 @@ class OpticalFlowHandler(_Base):
 
     def _source(self, video: str) -> Path:
         try:
-            path = resolve_allowed_source(video, (self.deps.root_path, *self.deps.copy_source_roots))
+            path = resolve_allowed_source(video, (*self.deps.libraries.roots, *self.deps.copy_source_roots))
         except PathOutsideRootError as e:
             raise PermanentJobError(str(e), code="invalid_source") from e
         if not path.is_file():
@@ -228,7 +217,7 @@ class OpticalFlowHandler(_Base):
             return self.deps.flow_cache_path
         try:
             path = resolve_flow_cache_dir(
-                cache_dir, self.deps.flow_cache_path, (self.deps.root_path, *self.deps.copy_source_roots)
+                cache_dir, self.deps.flow_cache_path, (*self.deps.libraries.roots, *self.deps.copy_source_roots)
             )
         except PathOutsideRootError as e:
             raise PermanentJobError(str(e), code="invalid_cache_dir") from e

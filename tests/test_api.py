@@ -18,6 +18,7 @@ from apps.api.dependencies import (
     get_gallery,
     get_picker,
     get_renderer,
+    refresh_libraries,
 )
 from apps.api.main import create_app
 from apps.api.rendering import PageRenderer
@@ -27,6 +28,7 @@ from mediatools.application import (
     FavoriteService,
     FolderFavoriteService,
     GalleryService,
+    Libraries,
     MediaFileNotFoundError,
     PathOutsideRootError,
 )
@@ -177,7 +179,7 @@ def gallery(media_root: Path, favorites: FakeFavorites, folder_favorites: FakeFa
         for name, (h, dur) in vids.items() if name != "missing.mp4"
     ]
     return GalleryService(
-        root_path=root,
+        libraries=Libraries.of(media=root),
         thumb_path=root.parent / "thumbs",
         max_clip_duration=10.0,
         dirs=FakeDirs([root_doc, trip_doc]),
@@ -189,7 +191,7 @@ def gallery(media_root: Path, favorites: FakeFavorites, folder_favorites: FakeFa
 
 @pytest.fixture
 def browser(gallery: GalleryService) -> BrowserService:
-    return BrowserService(root_path=gallery.root_path, dirs=gallery.dirs)  # type: ignore[arg-type]
+    return BrowserService(libraries=gallery.libraries, dirs=gallery.dirs)  # type: ignore[arg-type]
 
 
 @pytest.fixture
@@ -197,13 +199,14 @@ def client(
     gallery: GalleryService, browser: BrowserService, favorites: FakeFavorites, folder_favorites: FakeFavorites,
 ) -> TestClient:
     app = create_app()
+    app.dependency_overrides[refresh_libraries] = lambda: None
     app.dependency_overrides[get_gallery] = lambda: gallery
     app.dependency_overrides[get_favorites] = lambda: FavoriteService(favorites, gallery.videos)
     app.dependency_overrides[get_folder_favorites] = lambda: FolderFavoriteService(
-        gallery.root_path, folder_favorites, gallery.dirs,
+        gallery.libraries, folder_favorites, gallery.dirs,
     )
     app.dependency_overrides[get_browser] = lambda: browser
-    app.dependency_overrides[get_picker] = lambda: FolderPicker(gallery.root_path, ())
+    app.dependency_overrides[get_picker] = lambda: FolderPicker(gallery.libraries, ())
     app.dependency_overrides[get_renderer] = lambda: PageRenderer()
     return TestClient(app)  # not entered as a context manager, so lifespan (MongoDB) is skipped
 
@@ -217,8 +220,10 @@ def test_browser_tree_rolls_up_sizes(browser: BrowserService):
     by_path = {f.path: f for f in tree.folders}
     # root: three video entries (4 bytes each) + photo.jpg (3); trip: beach.mp4 (5)
     assert tree.total_size == 20
-    assert (by_path["."].size, by_path["."].direct_size, by_path["."].percent, by_path["."].files) == (20, 15, 100.0, 5)
-    assert (by_path["trip"].size, by_path["trip"].percent, by_path["trip"].parent) == (5, 25.0, ".")
+    root = by_path["media"]
+    assert (root.size, root.direct_size, root.percent, root.files, root.parent) == (20, 15, 100.0, 5, ".")
+    assert (by_path["."].size, by_path["."].direct_size, by_path["."].files) == (20, 0, 5)
+    assert (by_path["media/trip"].size, by_path["media/trip"].percent, by_path["media/trip"].parent) == (5, 25.0, "media")
     assert by_path["."].parent is None
 
 
@@ -228,42 +233,42 @@ def test_browser_tree_skips_unindexed_gaps(tmp_path: Path):
 
     root = tmp_path / "lib"
     fake = FakeDirs([doc(root), doc(root / "x" / "y"), doc(tmp_path / "library2")])
-    tree = asyncio.run(BrowserService(root_path=root, dirs=fake).tree())  # type: ignore[arg-type]
-    assert {f.path: f.parent for f in tree.folders} == {".": None, "x/y": "."}
+    tree = asyncio.run(BrowserService(libraries=Libraries.of(lib=root), dirs=fake).tree())  # type: ignore[arg-type]
+    assert {f.path: f.parent for f in tree.folders} == {".": None, "lib": ".", "lib/x/y": "lib"}
     assert tree.total_size == 0 and all(f.percent == 0 for f in tree.folders)
 
 
 def test_browser_files(browser: BrowserService):
-    listing = asyncio.run(browser.files("."))
+    listing = asyncio.run(browser.files("media"))
     assert [(f.name, f.kind) for f in listing.files] == [
         ("long_video.mp4", "video"), ("missing.mp4", "video"), ("photo.jpg", "image"), ("short_clip.mp4", "video"),
     ]
-    assert asyncio.run(browser.files("trip")).files[0].path == "trip/beach.mp4"
+    assert asyncio.run(browser.files("media/trip")).files[0].path == "media/trip/beach.mp4"
     with pytest.raises(DirectoryNotIndexedError):
-        asyncio.run(browser.files("nope"))
+        asyncio.run(browser.files("media/nope"))
     with pytest.raises(PathOutsideRootError):
         asyncio.run(browser.files(".."))
 
 
 def test_directory_page_splits_videos_and_clips(gallery: GalleryService):
-    page = asyncio.run(gallery.directory_page("."))
-    assert page.page_path_rel == "."
-    assert [v.vid_path_rel for v in page.vids] == ["long_video.mp4"]
-    assert [v.vid_path_rel for v in page.clips] == ["short_clip.mp4"]
+    page = asyncio.run(gallery.directory_page("media"))
+    assert page.page_path_rel == "media"
+    assert [v.vid_path_rel for v in page.vids] == ["media/long_video.mp4"]
+    assert [v.vid_path_rel for v in page.clips] == ["media/short_clip.mp4"]
     assert page.num_vids == 3  # missing video doc is skipped in lists but still counted
     assert page.vids[0].thumb_exists and not page.clips[0].thumb_exists
     assert page.vids[0].created == "2024-05-01 12:30:00"
     assert page.images[0].aspect == 2.0
-    assert [s.page_path_rel for s in page.subpages] == ["trip"]
+    assert [s.page_path_rel for s in page.subpages] == ["media/trip"]
     assert page.subpages[0].subfolder_thumbs_all == ["hash_beach"]
 
 
 def test_directory_page_not_indexed(gallery: GalleryService):
     with pytest.raises(DirectoryNotIndexedError):
-        asyncio.run(gallery.directory_page("nope"))
+        asyncio.run(gallery.directory_page("media/nope"))
 
 
-@pytest.mark.parametrize("rel", ["../secret.txt", "trip/../../secret.txt", "/etc/passwd"])
+@pytest.mark.parametrize("rel", ["../secret.txt", "media/trip/../../secret.txt", "/etc/passwd"])
 def test_paths_cannot_escape_root(gallery: GalleryService, rel: str):
     with pytest.raises(PathOutsideRootError):
         gallery.media_file(rel)
@@ -276,7 +281,7 @@ def test_thumbnail_rejects_invalid_or_missing(gallery: GalleryService, file_hash
 
 
 def test_list_videos(gallery: GalleryService):
-    assert sorted(asyncio.run(gallery.list_videos())) == sorted(["long_video.mp4", "short_clip.mp4", "missing.mp4", "trip/beach.mp4"])
+    assert sorted(asyncio.run(gallery.list_videos())) == sorted(["media/long_video.mp4", "media/short_clip.mp4", "media/missing.mp4", "media/trip/beach.mp4"])
 
 
 # ---------------------------------------------------------------------------
@@ -289,11 +294,11 @@ def test_root_redirects(client: TestClient):
 
 
 def test_folder_picker_endpoints(client: TestClient, media_root: Path):
-    assert client.get("/api/fs/roots").json() == [{"scope": "gallery", "path": str(media_root)}]
+    assert client.get("/api/fs/roots").json() == [{"scope": "gallery", "path": str(media_root), "name": "media"}]
     listing = client.get("/api/fs/dirs", params={"scope": "gallery"}).json()
-    assert listing["rel"] == "." and [d["name"] for d in listing["dirs"]] == ["trip"] and listing["videos"] == []
+    assert listing["rel"] == "media" and [d["name"] for d in listing["dirs"]] == ["trip"] and listing["videos"] == []
     trip = client.get("/api/fs/dirs", params={"scope": "gallery", "path": str(media_root / "trip"), "videos": "true"}).json()
-    assert trip["videos"] and all(v["rel"].startswith("trip/") for v in trip["videos"])
+    assert trip["videos"] and all(v["rel"].startswith("media/trip/") for v in trip["videos"])
     assert client.get("/api/fs/dirs", params={"scope": "gallery", "path": str(media_root.parent)}).status_code == 404
     assert client.get("/api/fs/dirs", params={"scope": "source"}).status_code == 422
 
@@ -301,14 +306,14 @@ def test_folder_picker_endpoints(client: TestClient, media_root: Path):
 def test_browse_endpoints(client: TestClient):
     assert "text/html" in client.get("/browse").headers["content-type"]
     tree = client.get("/api/browse/tree").json()
-    assert tree["total_size"] == 20 and {f["path"] for f in tree["folders"]} == {".", "trip"}
-    files = client.get("/api/browse/files", params={"path": "trip"}).json()
-    assert files == {"path": "trip", "files": [files["files"][0]]} and files["files"][0]["name"] == "beach.mp4"
-    assert client.get("/api/browse/files", params={"path": "nope"}).status_code == 404
+    assert tree["total_size"] == 20 and {f["path"] for f in tree["folders"]} == {".", "media", "media/trip"}
+    files = client.get("/api/browse/files", params={"path": "media/trip"}).json()
+    assert files == {"path": "media/trip", "files": [files["files"][0]]} and files["files"][0]["name"] == "beach.mp4"
+    assert client.get("/api/browse/files", params={"path": "media/nope"}).status_code == 404
     assert client.get("/api/browse/files", params={"path": "../.."}).status_code == 404
 
 
-@pytest.mark.parametrize("url", ["/page/", "/page/trip", "/reel/", "/reel/trip"])
+@pytest.mark.parametrize("url", ["/page/", "/page/media", "/page/media/trip", "/reel/", "/reel/media/trip"])
 def test_html_pages_render(client: TestClient, url: str):
     r = client.get(url)
     assert r.status_code == 200
@@ -316,9 +321,9 @@ def test_html_pages_render(client: TestClient, url: str):
 
 
 def test_gallery_page_contains_media(client: TestClient):
-    html = client.get("/page/").text
-    assert "/video/long_video.mp4" in html
-    assert "/file/photo.jpg" in html
+    html = client.get("/page/media").text
+    assert "/video/media/long_video.mp4" in html
+    assert "/file/media/photo.jpg" in html
     assert 'data-has-subtitles="true"' in html
     assert 'data-has-subtitles="false"' in html
     assert 'id="transcriptBtn"' in html
@@ -354,33 +359,33 @@ def test_gallery_reports_database_subtitles_without_probe_streams(
         }
     )
     gallery.videos.docs["hash_long"] = document
-    real_hash = index_hash_func(gallery.root_path / "long_video.mp4")
+    real_hash = index_hash_func(gallery.libraries.resolve("media/long_video.mp4"))
     gallery.videos.docs[real_hash] = document.model_copy(update={"file_hash": real_hash})
 
-    page = asyncio.run(gallery.directory_page("."))
+    page = asyncio.run(gallery.directory_page("media"))
     video = next(video for video in page.vids if video.file_name == "long_video.mp4")
 
     assert not document.probe.other_streams
     assert video.has_subtitles is True
-    assert asyncio.run(gallery.indexed_subtitle_tracks("long_video.mp4")) == [
+    assert asyncio.run(gallery.indexed_subtitle_tracks("media/long_video.mp4")) == [
         document.subtitle_tracks[0]
     ]
 
 
 def test_page_not_found(client: TestClient):
-    r = client.get("/page/does/not/exist")
+    r = client.get("/page/media/does/not/exist")
     assert r.status_code == 404
-    assert r.json() == {"detail": "Page not found: does/not/exist"}
+    assert r.json() == {"detail": "Page not found: media/does/not/exist"}
 
 
 def test_file_traversal_blocked(client: TestClient):
-    r = client.get("/file/..%2Fsecret.txt")
+    r = client.get("/file/media/..%2F..%2Fsecret.txt")
     assert r.status_code == 404
     assert "outside root" not in r.text
 
 
 def test_video_range_request(client: TestClient):
-    r = client.get("/video/long_video.mp4", headers={"Range": "bytes=10-19"})
+    r = client.get("/video/media/long_video.mp4", headers={"Range": "bytes=10-19"})
     assert r.status_code == 206
     assert r.content == b"0123456789"
     assert r.headers["content-type"] == "video/mp4"
@@ -388,8 +393,8 @@ def test_video_range_request(client: TestClient):
 
 
 def test_video_full_and_unsatisfiable(client: TestClient):
-    assert client.get("/video/long_video.mp4").content == b"0123456789" * 100
-    assert client.get("/video/long_video.mp4", headers={"Range": "bytes=5000-"}).status_code == 416
+    assert client.get("/video/media/long_video.mp4").content == b"0123456789" * 100
+    assert client.get("/video/media/long_video.mp4", headers={"Range": "bytes=5000-"}).status_code == 416
 
 
 def test_subtitle_endpoint_returns_webvtt(client: TestClient, monkeypatch: pytest.MonkeyPatch):
@@ -421,7 +426,7 @@ def test_subtitle_endpoint_returns_webvtt(client: TestClient, monkeypatch: pytes
         return "WEBVTT\n\n00:00.000 --> 00:01.000\nTranscription\n"
 
     monkeypatch.setattr("apps.api.routers.media._extract_webvtt", extract)
-    response = client.get("/subtitles/long_video.mp4")
+    response = client.get("/subtitles/media/long_video.mp4")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/vtt")
     assert response.headers["cache-control"] == "no-store"
@@ -445,7 +450,7 @@ def test_subtitle_tracks_endpoint_lists_embedded_tracks(
         lambda video: [track],
     )
 
-    response = client.get("/api/subtitle-tracks/long_video.mp4")
+    response = client.get("/api/subtitle-tracks/media/long_video.mp4")
 
     assert response.status_code == 200
     assert response.json()["items"] == [track.model_dump()]
@@ -467,7 +472,7 @@ def test_subtitle_endpoints_prefer_indexed_mongodb_data(
     )
 
     async def indexed(self: GalleryService, rel_path: str):
-        assert rel_path == "long_video.mp4"
+        assert rel_path == "media/long_video.mp4"
         return [track]
 
     async def unexpected_live_extract(video: Path, stream_index: int) -> str:
@@ -482,10 +487,10 @@ def test_subtitle_endpoints_prefer_indexed_mongodb_data(
         ),
     )
 
-    listing = client.get("/api/subtitle-tracks/long_video.mp4")
+    listing = client.get("/api/subtitle-tracks/media/long_video.mp4")
     assert listing.status_code == 200
     assert listing.json()["items"][0]["cues"][0]["text"] == "Stored in MongoDB"
-    subtitle = client.get("/subtitles/long_video.mp4?stream=6")
+    subtitle = client.get("/subtitles/media/long_video.mp4?stream=6")
     assert subtitle.status_code == 200
     assert "Stored in MongoDB" in subtitle.text
     assert "00:00:00.000 --> 00:00:01.250" in subtitle.text
@@ -493,7 +498,7 @@ def test_subtitle_endpoints_prefer_indexed_mongodb_data(
 
 def test_subtitle_endpoint_missing_track(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("apps.api.routers.media._subtitle_tracks", lambda video: [])
-    response = client.get("/subtitles/long_video.mp4")
+    response = client.get("/subtitles/media/long_video.mp4")
     assert response.status_code == 404
 
 
@@ -512,7 +517,7 @@ def test_subtitle_endpoint_rejects_unknown_stream(
             is_forced=False,
         )],
     )
-    response = client.get("/subtitles/long_video.mp4?stream=99")
+    response = client.get("/subtitles/media/long_video.mp4?stream=99")
     assert response.status_code == 404
 
 
@@ -522,8 +527,8 @@ def test_thumb(client: TestClient):
 
 
 def test_plaintext_listings(client: TestClient):
-    assert set(client.get("/list_directories").text.splitlines()) == {".", "trip"}
-    assert "trip/beach.mp4" in client.get("/list_videos").text.splitlines()
+    assert set(client.get("/list_directories").text.splitlines()) == {"media", "media/trip"}
+    assert "media/trip/beach.mp4" in client.get("/list_videos").text.splitlines()
 
 
 # ---------------------------------------------------------------------------
@@ -547,20 +552,20 @@ def test_favorite_videos_sort_first_and_survive_a_move(tmp_path: Path, favorites
             VideoIndexDoc(path_str=str(root / n), file_hash=f"h_{n[0]}", probe=_probe(root / n, 1.0), stat=stat(root / n))
             for n in names
         ])
-        return GalleryService(root_path=root, thumb_path=tmp_path, max_clip_duration=10.0,
+        return GalleryService(libraries=Libraries.of(lib=root), thumb_path=tmp_path, max_clip_duration=10.0,
                               dirs=FakeDirs([doc]), videos=videos, favorites=favorites, favorite_folders=FakeFavorites())
 
     old = service(tmp_path / "old")
-    page = asyncio.run(old.directory_page("."))
-    assert [c.vid_path_rel for c in page.clips] == ["a.mp4", "b.mp4"]
+    page = asyncio.run(old.directory_page("lib"))
+    assert [c.vid_path_rel for c in page.clips] == ["lib/a.mp4", "lib/b.mp4"]
 
     asyncio.run(FavoriteService(favorites, old.videos).add("h_b"))
-    page = asyncio.run(old.directory_page("."))
-    assert [(c.vid_path_rel, c.is_favorite) for c in page.clips] == [("b.mp4", True), ("a.mp4", False)]
+    page = asyncio.run(old.directory_page("lib"))
+    assert [(c.vid_path_rel, c.is_favorite) for c in page.clips] == [("lib/b.mp4", True), ("lib/a.mp4", False)]
 
     # Same content under a different root: the star follows the hash, not the path.
-    page = asyncio.run(service(tmp_path / "new").directory_page("."))
-    assert [(c.vid_path_rel, c.is_favorite) for c in page.clips] == [("b.mp4", True), ("a.mp4", False)]
+    page = asyncio.run(service(tmp_path / "new").directory_page("lib"))
+    assert [(c.vid_path_rel, c.is_favorite) for c in page.clips] == [("lib/b.mp4", True), ("lib/a.mp4", False)]
 
 
 def test_favorite_endpoints(client: TestClient):
@@ -569,8 +574,8 @@ def test_favorite_endpoints(client: TestClient):
     assert client.put("/api/favorites/hash_short").status_code == 200  # idempotent
     client.put("/api/favorites/hash_long")
     assert client.get("/api/favorites").json() == {"paths": ["hash_long", "hash_short"]}
-    assert [v["is_favorite"] for v in client.get("/api/directory/.").json()["vids"]] == [True]
-    assert "is_favorite" not in client.get("/api/directory/.").json()["images"][0]
+    assert [v["is_favorite"] for v in client.get("/api/directory/media").json()["vids"]] == [True]
+    assert "is_favorite" not in client.get("/api/directory/media").json()["images"][0]
 
     r = client.delete("/api/favorites/hash_long")
     assert r.json() == {"file_hash": "hash_long", "is_favorite": False}
@@ -589,7 +594,7 @@ def test_favorite_unknown_video_rejected_but_stale_favorite_removable(client: Te
 
 def test_gallery_page_renders_favorite_state(client: TestClient):
     client.put("/api/favorites/hash_long")
-    html = client.get("/page/").text
+    html = client.get("/page/media").text
     assert 'data-favorite="true"' in html and 'data-favorite="false"' in html
     assert html.count('class="card-menu-btn"') == 3  # two videos and the `trip` folder, no menu on images
 
@@ -599,27 +604,27 @@ def test_stream_sources_are_recursive_with_durations(client: TestClient, gallery
     gallery.videos.docs["hash_beach"] = VideoIndexDoc(  # type: ignore[attr-defined]
         path_str=str(beach), file_hash="hash_beach", probe=_probe(beach, 7.5), stat=FileStatResult.read_from_path(beach),
     )
-    r = client.get("/api/stream-sources/")
+    r = client.get("/api/stream-sources/media")
     assert r.status_code == 200
     body = r.json()
     # missing.mp4 is skipped: it has no video index entry, so no duration.
-    assert body["folder"] == "."
+    assert body["folder"] == "media"
     assert [(i["path"], i["duration"]) for i in body["items"]] == [
-        ("long_video.mp4", 120.0), ("short_clip.mp4", 3.0), ("trip/beach.mp4", 7.5),
+        ("media/long_video.mp4", 120.0), ("media/short_clip.mp4", 3.0), ("media/trip/beach.mp4", 7.5),
     ]
     assert body["total_duration"] == 130.5
-    assert [i["path"] for i in client.get("/api/stream-sources/trip").json()["items"]] == ["trip/beach.mp4"]
-    assert client.get("/api/stream-sources/nope").status_code == 404
+    assert [i["path"] for i in client.get("/api/stream-sources/media/trip").json()["items"]] == ["media/trip/beach.mp4"]
+    assert client.get("/api/stream-sources/media/nope").status_code == 404
 
 
 def test_gallery_page_has_card_menus_and_jobs_viewer(client: TestClient):
-    html = client.get("/page/").text
+    html = client.get("/page/media").text
     assert 'id="clipStream"' in html and "openClipStream(" in html
     assert html.count('class="card-menu-btn"') == 3  # two videos and the `trip` folder
-    assert 'data-path="long_video.mp4"' in html and 'id="jobsPanel"' in html
+    assert 'data-path="media/long_video.mp4"' in html and 'id="jobsPanel"' in html
     assert "Rescan + metadata" in html
     assert "? { path, extract_subtitles: true }" in html
-    assert "> Upload here" in html and '/upload?dest=.' in html
+    assert "> Upload here" in html and '/upload?dest=media' in html
     assert 'id="playbackModeBtn"' in html and 'id="nextOrderBtn"' in html
     assert 'id="playbackModeBtn"' in html and html.count('class="nav-btn playback-mode-btn"') == 1
     assert html.count('class="nav-btn next-order-btn"') == 1
@@ -653,35 +658,35 @@ def test_favorite_folders_sort_first(tmp_path: Path):
     docs += [MediaDirIndexDoc(path_str=str(root / n), subpaths={}, video_files={}, image_files={}, other_files={})
              for n in names]
     dirs, store = FakeDirs(docs), FakeFavorites()
-    svc = GalleryService(root_path=root, thumb_path=tmp_path, max_clip_duration=10.0, dirs=dirs,
+    svc = GalleryService(libraries=Libraries.of(lib=root), thumb_path=tmp_path, max_clip_duration=10.0, dirs=dirs,
                          videos=FakeVideos([]), favorites=FakeFavorites(), favorite_folders=store)
-    assert [s.page_path_rel for s in asyncio.run(svc.directory_page(".")).subpages] == ["a", "b", "c"]
+    assert [s.page_path_rel for s in asyncio.run(svc.directory_page("lib")).subpages] == ["lib/a", "lib/b", "lib/c"]
 
-    asyncio.run(FolderFavoriteService(root, store, dirs).add("c"))
-    subpages = asyncio.run(svc.directory_page(".")).subpages
-    assert [(s.page_path_rel, s.is_favorite) for s in subpages] == [("c", True), ("a", False), ("b", False)]
+    asyncio.run(FolderFavoriteService(svc.libraries, store, dirs).add("lib/c"))
+    subpages = asyncio.run(svc.directory_page("lib")).subpages
+    assert [(s.page_path_rel, s.is_favorite) for s in subpages] == [("lib/c", True), ("lib/a", False), ("lib/b", False)]
 
 
 def test_favorite_folder_endpoints(client: TestClient, folder_favorites: FakeFavorites):
-    r = client.put("/api/favorites/folders/trip")
-    assert r.status_code == 200 and r.json() == {"path": "trip", "is_favorite": True}
-    assert client.put("/api/favorites/folders/trip/").json()["path"] == "trip"  # normalised
-    assert client.get("/api/favorites/folders").json() == {"paths": ["trip"]}
-    assert client.get("/api/directory/.").json()["subpages"][0]["is_favorite"] is True
-    assert 'data-type="folder" data-path="trip" data-favorite="true"' in client.get("/page/").text
+    r = client.put("/api/favorites/folders/media/trip")
+    assert r.status_code == 200 and r.json() == {"path": "media/trip", "is_favorite": True}
+    assert client.put("/api/favorites/folders/media/trip/").json()["path"] == "media/trip"  # normalised
+    assert client.get("/api/favorites/folders").json() == {"paths": ["media/trip"]}
+    assert client.get("/api/directory/media").json()["subpages"][0]["is_favorite"] is True
+    assert 'data-type="folder" data-path="media/trip" data-favorite="true"' in client.get("/page/media").text
 
-    assert client.delete("/api/favorites/folders/trip").json() == {"path": "trip", "is_favorite": False}
+    assert client.delete("/api/favorites/folders/media/trip").json() == {"path": "media/trip", "is_favorite": False}
     assert folder_favorites.hashes == []
 
 
 def test_favorite_folder_rejects_unknown_and_outside_paths(client: TestClient, folder_favorites: FakeFavorites):
-    assert client.put("/api/favorites/folders/nope").status_code == 404
+    assert client.put("/api/favorites/folders/media/nope").status_code == 404
     assert client.put("/api/favorites/folders/..%2F..").status_code == 404
     assert client.delete("/api/favorites/folders/..%2F..").status_code == 404
     assert folder_favorites.hashes == []
 
-    folder_favorites.hashes.append("gone")  # folder no longer in the index
-    assert client.delete("/api/favorites/folders/gone").status_code == 200
+    folder_favorites.hashes.append("media/gone")  # folder no longer in the index
+    assert client.delete("/api/favorites/folders/media/gone").status_code == 200
     assert folder_favorites.hashes == []
 
 
@@ -691,8 +696,8 @@ def test_favorite_folder_rejects_unknown_and_outside_paths(client: TestClient, f
 
 def test_sdk_matches_service(client: TestClient, gallery: GalleryService):
     sdk = GalleryClient(http_client=client)
-    assert sdk.get_directory(".") == asyncio.run(gallery.directory_page("."))
-    assert sdk.get_directory("trip") == asyncio.run(gallery.directory_page("trip"))
+    assert sdk.get_directory("media") == asyncio.run(gallery.directory_page("media"))
+    assert sdk.get_directory("media/trip") == asyncio.run(gallery.directory_page("media/trip"))
     assert isinstance(sdk.get_directory(), DirectoryPage)
     assert sorted(sdk.list_videos()) == sorted(asyncio.run(gallery.list_videos()))
     assert sorted(sdk.list_directories()) == sorted(asyncio.run(gallery.list_directories()))
@@ -700,4 +705,4 @@ def test_sdk_matches_service(client: TestClient, gallery: GalleryService):
 
 def test_sdk_not_found(client: TestClient):
     with pytest.raises(DirectoryNotIndexedError, match="Page not found"):
-        GalleryClient(http_client=client).get_directory("nope")
+        GalleryClient(http_client=client).get_directory("media/nope")

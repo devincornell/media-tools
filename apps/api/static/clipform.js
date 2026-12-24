@@ -8,7 +8,7 @@
  *
  *   ClipForm.openDialog({ clips, folder, taken, onQueued: (jobId) => {} });   // the form in its own dialog
  *
- * Only `path` (relative to the gallery root) is needed for a clip. Needs picker.js; openDialog also needs itemops.js.
+ * Only `path` (a gallery path, `Library/folder/clip.mp4`) is needed for a clip. Needs picker.js; openDialog also needs itemops.js.
  */
 (function () {
     const CSS = `
@@ -106,7 +106,7 @@
                 button('Reverse', 'fa-arrow-down-up-across-line', () => { clips.reverse(); render(); })),
             list,
             el('div', { class: 'cp-grid' },
-                el('label', { class: 'cp-wide' }, 'Save as (relative to gallery root, .mp4)',
+                el('label', { class: 'cp-wide' }, 'Save as (library/folder/name.mp4)',
                     el('span', { class: 'cp-field' }, output, el('button', { type: 'button', onclick: browseOutput }, 'Browse\u2026'))),
                 el('label', {}, 'Resolution', size), ...custom,
                 el('label', {}, 'Frame rate', fps),

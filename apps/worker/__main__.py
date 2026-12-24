@@ -22,7 +22,7 @@ async def run() -> None:
         loop.add_signal_handler(sig, stop.set)
     try:
         services = await build_services(config, client[config.database_name])
-        logger.info("Worker %s processing jobs for %s", services.worker.worker_id, config.root_path)
+        logger.info("Worker %s processing jobs of database %r", services.worker.worker_id, config.database_name)
         await services.worker.run(stop)
     finally:
         await client.aclose()

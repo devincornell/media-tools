@@ -5,7 +5,10 @@ from .errors import (
     GraphConflictError,
     GraphNotFoundError,
     InvalidJobRequestError,
+    InvalidLibraryError,
     InvalidUploadError,
+    LibraryConflictError,
+    LibraryNotFoundError,
     MediaFileNotFoundError,
     PathOutsideRootError,
     StudioAIError,
@@ -23,6 +26,7 @@ from .gallery import (
     GalleryService,
     VideoIndexReader,
 )
+from .libraries import Libraries, LibraryService
 from .telemetry import TelemetryService, TelemetryStore
 
 __all__ = [
@@ -39,7 +43,12 @@ __all__ = [
     "GraphConflictError",
     "GraphNotFoundError",
     "InvalidJobRequestError",
+    "InvalidLibraryError",
     "InvalidUploadError",
+    "Libraries",
+    "LibraryConflictError",
+    "LibraryNotFoundError",
+    "LibraryService",
     "MediaFileNotFoundError",
     "PathOutsideRootError",
     "StudioAIError",

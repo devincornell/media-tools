@@ -1,9 +1,11 @@
-/* Shared helpers for renaming, moving and deleting gallery items (used by the gallery and library pages).
+/* Shared helpers for renaming, moving and deleting gallery items (used by the gallery and browse pages).
  *
- * A rename is a `move-item` job to the item's own folder under a new name. Paths are relative to the gallery root.
+ * A rename is a `move-item` job to the item's own folder under a new name. Paths are gallery paths: `<library>/<folder>/<file>`.
  */
 (function () {
     const parentOf = (path) => path.split('/').slice(0, -1).join('/');
+    // The first path component is the library, which is managed on /libraries rather than moved or deleted.
+    const isLibrary = (path) => !path.includes('/');
     const baseName = (path) => path.split('/').pop();
     const validName = (name) => name !== '' && name !== '.' && name !== '..' && !/[\/\0]/.test(name);
     const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -72,7 +74,7 @@
             if (!taken.has(parent)) taken.set(parent, new Set(siblingNames(parent)));
             if (!validName(name)) { alert(`Nothing was renamed: "${name}" is not a valid name.`); return null; }
             if (taken.get(parent).has(name)) {
-                alert(`Nothing was renamed: "${name}" would already exist in ${parent || 'the gallery root'}.`);
+                alert(`Nothing was renamed: "${name}" would already exist in ${parent}.`);
                 return null;
             }
             taken.get(parent).add(name);
@@ -81,5 +83,5 @@
         return renames.length ? renames : null;
     }
 
-    window.ItemOps = { parentOf, baseName, validName, plural, apiError, postJob, renameBody, askRenames };
+    window.ItemOps = { parentOf, isLibrary, baseName, validName, plural, apiError, postJob, renameBody, askRenames };
 })();

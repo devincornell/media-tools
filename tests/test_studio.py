@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import json
 import os
 import shutil
 import subprocess
@@ -18,9 +19,10 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from apps.api.dependencies import get_studio, get_studio_ai
+from apps.api.dependencies import get_studio, get_studio_ai, refresh_libraries
 from apps.api.main import create_app
 from apps.api.settings import ServerConfig, Settings
+from mediatools.application import Libraries
 from mediatools.application.media_jobs import STUDIO_RENDER, MediaJobService
 from mediatools.application.studio import EXAMPLES, StudioService
 from mediatools.application.studio.ai import StudioAIService
@@ -466,15 +468,16 @@ def studio_root(tmp_path: Path, sample_videos: Path) -> Path:
 
 @pytest.fixture
 def studio(studio_root: Path, catalog: FilterCatalog) -> StudioService:
-    jobs, records = FakeJobs(), FakeRecords()
-    media_jobs = MediaJobService(root_path=studio_root, copy_source_roots=(), flow_cache_path=studio_root / "flow_cache", jobs=jobs, records=records)  # type: ignore[arg-type]
-    return StudioService(root_path=studio_root, source_roots=(), catalog=catalog, store=FakeGraphs(),
+    jobs, records, libraries = FakeJobs(), FakeRecords(), Libraries.of(media=studio_root)
+    media_jobs = MediaJobService(libraries=libraries, copy_source_roots=(), flow_cache_path=studio_root / "flow_cache", jobs=jobs, records=records)  # type: ignore[arg-type]
+    return StudioService(libraries=libraries, source_roots=(), catalog=catalog, store=FakeGraphs(),
                          jobs=jobs, records=records, media_jobs=media_jobs)  # type: ignore[arg-type]
 
 
 @pytest.fixture
 def client(studio: StudioService) -> TestClient:
     app = create_app()
+    app.dependency_overrides[refresh_libraries] = lambda: None
     app.dependency_overrides[get_studio] = lambda: studio
     return TestClient(app)
 
@@ -513,6 +516,56 @@ def test_compile_and_import_endpoints(client: TestClient):
     assert {e["id"] for e in examples} == {e.id for e in EXAMPLES}
 
 
+def test_import_complete_graph_file_preserves_representation_and_metadata(client: TestClient):
+    graph_file = {
+        "format": "ffstudio-graph",
+        "version": 1,
+        "name": "Half size",
+        "description": "Scales to half width.",
+        "tags": ["resize", "portable"],
+        "graph": {
+            **SIMPLE,
+            "nodes": [
+                {**SIMPLE["nodes"][0], "position": {"x": 12.5, "y": 30}, "note": "source"},
+                {**SIMPLE["nodes"][1], "args": [], "extra_inputs": None, "note": "exact options"},
+                {**SIMPLE["nodes"][2], "filename": "{stem}-half.mp4"},
+            ],
+            "params": [{"name": "quality", "description": "CRF", "default": "20"}],
+        },
+    }
+
+    response = client.post("/api/studio/import", json={"text": json.dumps(graph_file)})
+    assert response.status_code == 200
+    imported = response.json()
+    assert imported["name"] == "Half size"
+    assert imported["description"] == "Scales to half width."
+    assert imported["tags"] == ["resize", "portable"]
+    assert imported["graph"] == FilterGraphDoc.model_validate(graph_file["graph"]).model_dump(mode="json")
+    assert not [issue for issue in imported["issues"] if issue["level"] == "error"]
+
+
+def test_import_raw_filtergraph_json(client: TestClient):
+    imported = client.post("/api/studio/import", json={"text": json.dumps(SIMPLE)}).json()
+    assert imported["name"] is None
+    assert imported["graph"] == FilterGraphDoc.model_validate(SIMPLE).model_dump(mode="json")
+    assert not [issue for issue in imported["issues"] if issue["level"] == "error"]
+
+
+def test_import_graph_file_reports_invalid_json_and_schema(client: TestClient):
+    malformed = client.post("/api/studio/import", json={"text": '{"format": "ffstudio-graph"'}).json()
+    assert malformed["graph"]["nodes"] == []
+    assert malformed["issues"][0]["level"] == "error"
+
+    invalid_graph = {
+        "format": "ffstudio-graph",
+        "name": "Broken",
+        "graph": {**SIMPLE, "nodes": [{**SIMPLE["nodes"][0], "unknown": True}]},
+    }
+    invalid = client.post("/api/studio/import", json={"text": json.dumps(invalid_graph)}).json()
+    assert invalid["graph"]["nodes"] == []
+    assert any("unknown" in issue["message"] for issue in invalid["issues"])
+
+
 def test_library_crud(client: TestClient):
     r = client.post("/api/studio/graphs", json={"name": "Half", "description": "d", "tags": ["resize"], "graph": SIMPLE})
     assert r.status_code == 201
@@ -545,8 +598,10 @@ def test_library_crud(client: TestClient):
 
 def test_media_listing(client: TestClient):
     root = client.get("/api/studio/media").json()
-    assert root["path"] == "." and root["parent"] is None and root["dirs"] == ["clips"]
-    clips = client.get("/api/studio/media", params={"path": "clips"}).json()
+    assert root["path"] == "." and root["parent"] is None and root["dirs"] == ["media"]
+    media = client.get("/api/studio/media", params={"path": "media"}).json()
+    assert (media["path"], media["parent"], media["dirs"]) == ("media", ".", ["clips"])
+    clips = client.get("/api/studio/media", params={"path": "media/clips"}).json()
     assert [(f["name"], f["kind"]) for f in clips["files"]] == [("a.mp4", "video")]
     assert client.get("/api/studio/media", params={"path": "../.."}).status_code == 404
 
@@ -555,18 +610,18 @@ def test_run_validates_and_queues(client: TestClient, studio: StudioService):
     def run(**item):
         return client.post("/api/studio/run", json={"graph": SIMPLE, "graph_name": "Half", "items": [item]})
 
-    assert "Choose a file" in run(inputs={}, outputs={"out": "x.mp4"}).json()["detail"]
-    assert "not found" in run(inputs={"in": "clips/nope.mp4"}, outputs={"out": "x.mp4"}).json()["detail"]
-    assert run(inputs={"in": "../etc/passwd"}, outputs={"out": "x.mp4"}).status_code == 422
-    assert "already exists" in run(inputs={"in": "clips/a.mp4"}, outputs={"out": "existing.mp4"}).json()["detail"]
-    assert run(inputs={"in": "clips/a.mp4"}, outputs={"out": "x.sh"}).status_code == 422
-    assert run(inputs={"in": "clips/a.mp4"}, outputs={"out": "clips/a.mp4"}).status_code == 422
+    assert "Choose a file" in run(inputs={}, outputs={"out": "media/x.mp4"}).json()["detail"]
+    assert "not found" in run(inputs={"in": "media/clips/nope.mp4"}, outputs={"out": "media/x.mp4"}).json()["detail"]
+    assert run(inputs={"in": "../etc/passwd"}, outputs={"out": "media/x.mp4"}).status_code == 422
+    assert "already exists" in run(inputs={"in": "media/clips/a.mp4"}, outputs={"out": "media/existing.mp4"}).json()["detail"]
+    assert run(inputs={"in": "media/clips/a.mp4"}, outputs={"out": "media/x.sh"}).status_code == 422
+    assert run(inputs={"in": "media/clips/a.mp4"}, outputs={"out": "media/clips/a.mp4"}).status_code == 422
 
-    r = run(inputs={"in": "clips/a.mp4"}, outputs={"out": "out/a-half.mp4"})
+    r = run(inputs={"in": "media/clips/a.mp4"}, outputs={"out": "media/out/a-half.mp4"})
     assert r.status_code == 202
     job_id = r.json()["jobs"][0]["job_id"]
     record = asyncio.run(studio.records.get(job_id))
-    assert record.job_type == STUDIO_RENDER and record.params["outputs"] == {"out": "out/a-half.mp4"}
+    assert record.job_type == STUDIO_RENDER and record.params["outputs"] == {"out": "media/out/a-half.mp4"}
     page = client.get("/api/studio/jobs").json()
     assert page["total"] == 1 and page["items"][0]["kind"] == "studio" and "graph" not in page["items"][0]["params"]
     assert client.get(f"/api/studio/jobs/{job_id}/graph").json()["nodes"][1]["filter"] == "scale"
@@ -580,7 +635,7 @@ def test_run_with_parameters(client: TestClient, studio: StudioService):
 
     def run(params: dict):
         return client.post("/api/studio/run", json={"graph": graph, "params": params,
-                                                    "items": [{"inputs": {"in": "clips/a.mp4"}, "outputs": {"out": "out/p.mp4"}}]})
+                                                    "items": [{"inputs": {"in": "media/clips/a.mp4"}, "outputs": {"out": "media/out/p.mp4"}}]})
 
     assert "no parameter" in run({"nope": "1"}).json()["detail"]
     job_id = run({"width": "320"}).json()["jobs"][0]["job_id"]
@@ -860,6 +915,7 @@ def test_ai_description_is_plain_text_and_cached_by_revision(studio: StudioServi
 
 def test_ai_endpoints_report_unavailable_without_key(studio: StudioService):
     app = create_app()
+    app.dependency_overrides[refresh_libraries] = lambda: None
     app.dependency_overrides[get_studio_ai] = lambda: StudioAIService(studio)
     ai_client = TestClient(app)
     assert ai_client.get("/api/studio/ai/status").json() == {"enabled": False, "model": None}
@@ -919,17 +975,17 @@ def test_render_job_end_to_end(studio_root: Path, tmp_path: Path):
             ))
             services = await build_services(config, client[db_name])
             accepted = await services.studio.run(StudioRunRequest.model_validate({
-                "graph": SIMPLE, "items": [{"inputs": {"in": "clips/a.mp4"}, "outputs": {"out": "renders/a-half.mp4"}}],
+                "graph": SIMPLE, "items": [{"inputs": {"in": "media/clips/a.mp4"}, "outputs": {"out": "media/renders/a-half.mp4"}}],
             }))
             await services.worker.run_once()
             view = await services.media_jobs.get(accepted.jobs[0].job_id)
             assert view.job.status == JobStatus.SUCCEEDED.value, view.job.error_message
-            assert view.result and view.result["outputs"] == ["renders/a-half.mp4"]
+            assert view.result and view.result["outputs"] == ["media/renders/a-half.mp4"]
             assert (studio_root / "renders" / "a-half.mp4").stat().st_size > 0
             assert not list((studio_root / "renders").glob(".*tmp*"))
             log = [ln.message for ln in await services.job_manager.logs(view.job.id, limit=1000)]
             assert any(m.startswith("$ ffmpeg") for m in log)
-            assert "renders" in await services.gallery.list_directories()
+            assert "media/renders" in await services.gallery.list_directories()
         finally:
             await client.drop_database(db_name)
             await client.aclose()

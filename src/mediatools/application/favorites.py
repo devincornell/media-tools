@@ -3,14 +3,13 @@ from __future__ import annotations
 import dataclasses
 import re
 from collections.abc import Collection
-from pathlib import Path
 from typing import Protocol
 
 from ..contracts import FavoriteState, FolderFavoriteState
 from ..index_db import MediaDirIndexNotFoundError, VideoFileNotFoundError
 from .errors import DirectoryNotIndexedError, MediaFileNotFoundError
 from .gallery import DirectoryIndexReader, VideoIndexReader
-from .paths import resolve_under_root
+from .libraries import Libraries
 
 _HASH = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -50,29 +49,30 @@ class FavoriteService:
 
 @dataclasses.dataclass(frozen=True)
 class FolderFavoriteService:
-    '''Star or unstar folders by path relative to the gallery root (folders have no content hash).'''
+    '''Star or unstar folders (including whole libraries) by gallery path, since folders have no content hash.'''
 
-    root_path: Path
+    libraries: Libraries
     store: FavoriteStore
     dirs: DirectoryIndexReader
 
     async def add(self, rel_path: str) -> FolderFavoriteState:
-        path = resolve_under_root(self.root_path, rel_path)
+        path = self.libraries.resolve(rel_path)
         try:
             doc = await self.dirs.find_by_path(path)
         except MediaDirIndexNotFoundError:
             doc = None
-        if doc is None:
+        if doc is None and not self.libraries.is_root(path):
             raise DirectoryNotIndexedError(f"Folder not found: {rel_path}")
-        key = str(path.relative_to(self.root_path))
+        key = self.libraries.rel(path)
         await self.store.add(key)
         return FolderFavoriteState(path=key, is_favorite=True)
 
     async def remove(self, rel_path: str) -> FolderFavoriteState:
         # No index check, so favorites of folders that were removed can still be cleared.
-        key = str(resolve_under_root(self.root_path, rel_path).relative_to(self.root_path))
+        key = self.libraries.rel(self.libraries.resolve(rel_path))
         await self.store.remove(key)
         return FolderFavoriteState(path=key, is_favorite=False)
 
     async def list_all(self) -> list[str]:
-        return await self.store.list_all()
+        # Favorites in a removed library are kept for when it is added back, but not listed.
+        return [key for key in await self.store.list_all() if self.libraries.get(key.partition("/")[0]) is not None]

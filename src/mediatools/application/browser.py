@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 from ..contracts import FileEntry, FolderFiles, FolderNode, FolderTree
 from ..index_db import DirectorySizeRow, MediaDirIndexDoc, MediaDirIndexNotFoundError
 from .errors import DirectoryNotIndexedError
-from .paths import resolve_under_root
+from .libraries import Libraries
 
 
 class FolderIndexReader(Protocol):
@@ -20,11 +20,15 @@ class FolderIndexReader(Protocol):
 class BrowserService:
     '''Folder tree with recursive sizes and per-folder file listings, read from the index only.'''
 
-    root_path: Path
+    libraries: Libraries
     dirs: FolderIndexReader
 
     async def tree(self) -> FolderTree:
-        rows = {Path(r.path_str): r for r in await self.dirs.directory_sizes(self.root_path)}
+        rows: dict[Path, DirectorySizeRow] = {}
+        for root in self.libraries.roots:
+            # A library is listed even before its first scan.
+            rows[root] = DirectorySizeRow(path_str=str(root), bytes=0, num_videos=0, num_images=0, num_other=0, num_subdirs=0)
+            rows |= {Path(r.path_str): r for r in await self.dirs.directory_sizes(root)}
         parent = {p: self._indexed_ancestor(p, rows) for p in rows}
         size = {p: r.bytes for p, r in rows.items()}
         files = {p: r.num_videos + r.num_images + r.num_other for p, r in rows.items()}
@@ -38,9 +42,14 @@ class BrowserService:
             total_size=total,
             folders=[
                 FolderNode(
-                    path=self._rel(p),
-                    name=p.name,
-                    parent=self._rel_or_none(parent[p]),
+                    path=".", name="Libraries", parent=None, size=total, direct_size=0, percent=100.0 if total else 0.0,
+                    files=sum(r.num_videos + r.num_images + r.num_other for r in rows.values()),
+                    num_videos=0, num_images=0, num_other=0, num_subdirs=len(self.libraries.roots),
+                ),
+                *(FolderNode(
+                    path=(rel := self.libraries.rel(p)),
+                    name=rel.rsplit("/", 1)[-1],
+                    parent="." if (up := parent[p]) is None else self.libraries.rel(up),
                     size=size[p],
                     direct_size=r.bytes,
                     percent=100 * size[p] / total if total else 0.0,
@@ -50,17 +59,21 @@ class BrowserService:
                     num_other=r.num_other,
                     num_subdirs=r.num_subdirs,
                 )
-                for p, r in sorted(rows.items())
+                for p, r in sorted(rows.items())),
             ],
         )
 
     async def files(self, rel_path: str) -> FolderFiles:
-        path = resolve_under_root(self.root_path, rel_path)
+        if self.libraries.is_top(rel_path):
+            return FolderFiles(path=".", files=[])
+        path = self.libraries.resolve(rel_path)
         try:
             doc = await self.dirs.find_by_path(path)
         except MediaDirIndexNotFoundError:
             doc = None
         if doc is None:
+            if self.libraries.is_root(path):  # added, but not scanned yet
+                return FolderFiles(path=self.libraries.rel(path), files=[])
             raise DirectoryNotIndexedError(f"Folder not indexed: {rel_path}")
 
         groups: list[tuple[Literal["video", "image", "other"], dict]] = [
@@ -69,28 +82,19 @@ class BrowserService:
         entries = [
             FileEntry(
                 name=f.name,
-                path=self._rel(f.path),
+                path=self.libraries.rel(f.path),
                 kind=kind,
                 size=f.stat.st_size,
                 modified=datetime.datetime.fromtimestamp(f.stat.st_mtime, datetime.UTC),
             )
             for kind, group in groups
             for f in group.values()
-            if f.path.is_relative_to(self.root_path)
+            if self.libraries.find(f.path) is not None
         ]
-        return FolderFiles(path=self._rel(path), files=sorted(entries, key=lambda e: e.name.lower()))
+        return FolderFiles(path=self.libraries.rel(path), files=sorted(entries, key=lambda e: e.name.lower()))
 
     def _indexed_ancestor(self, path: Path, indexed: dict[Path, DirectorySizeRow]) -> Path | None:
-        '''Nearest ancestor that is in the index (skipping unindexed gaps), staying within the root.'''
-        for ancestor in path.parents:
-            if not ancestor.is_relative_to(self.root_path):
-                return None
-            if ancestor in indexed:
-                return ancestor
-        return None
-
-    def _rel(self, path: Path) -> str:
-        return str(path.relative_to(self.root_path))
-
-    def _rel_or_none(self, path: Path | None) -> str | None:
-        return None if path is None else self._rel(path)
+        '''Nearest ancestor that is in the index (skipping unindexed gaps), or None for a library's own folder.'''
+        if self.libraries.is_root(path):
+            return None
+        return next(ancestor for ancestor in path.parents if ancestor in indexed)

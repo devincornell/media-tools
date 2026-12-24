@@ -8,6 +8,9 @@ from mediatools.application import (
     GraphConflictError,
     GraphNotFoundError,
     InvalidJobRequestError,
+    InvalidLibraryError,
+    LibraryConflictError,
+    LibraryNotFoundError,
     MediaFileNotFoundError,
     PathOutsideRootError,
     StudioAIError,
@@ -62,6 +65,9 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(PathOutsideRootError, _outside_root)
     app.add_exception_handler(JobNotFoundError, _not_found)
     app.add_exception_handler(InvalidJobRequestError, _invalid_request)
+    app.add_exception_handler(InvalidLibraryError, _invalid_request)
+    app.add_exception_handler(LibraryConflictError, _conflict)
+    app.add_exception_handler(LibraryNotFoundError, _not_found)
     app.add_exception_handler(UploadError, _upload_error)
     app.add_exception_handler(GraphNotFoundError, _not_found)
     app.add_exception_handler(UnknownFilterError, _not_found)

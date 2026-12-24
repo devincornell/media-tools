@@ -36,6 +36,10 @@ class MongoJobRepository:
         await self._collection.create_index([("status", 1), ("available_at", 1), ("created_at", 1)])
         await self._collection.create_index([("status", 1), ("lease_expires_at", 1)])
 
+    async def change_scope(self, old: str, new: str) -> int:
+        '''Move every job of one scope to another.'''
+        return (await self._collection.update_many({"scope_id": old}, {"$set": {"scope_id": new}})).modified_count
+
     async def insert(self, job: Job) -> None:
         doc = job.model_dump(by_alias=True, exclude={"attempts"})
         doc |= {"status": job.status.value, "attempts": []}

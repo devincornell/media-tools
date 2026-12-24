@@ -17,7 +17,8 @@
         </a>
         <nav class="appnav" aria-label="Primary">
             <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
-            <a href="/browse" title="Browse all files"><i class="fas fa-folder-tree" aria-hidden="true"></i><span class="label">Library</span></a>
+            <a href="/browse" title="Browse all files"><i class="fas fa-folder-tree" aria-hidden="true"></i><span class="label">Browse</span></a>
+            <a href="/libraries" title="Add or remove libraries"><i class="fas fa-hard-drive" aria-hidden="true"></i><span class="label">Libraries</span></a>
             <a href="/upload" title="Upload files"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i><span class="label">Upload</span></a>
             <a href="/jobs" title="Background jobs"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
             <a href="/telemetry" title="Playback telemetry"><i class="fas fa-chart-line" aria-hidden="true"></i><span class="label">Telemetry</span></a>
@@ -34,7 +35,8 @@
             <button type="button" class="small" id="btnNew" title="New graph"><i class="fas fa-file"></i><span>New</span></button>
             <button type="button" class="small" id="btnSave" title="Save to the library (Ctrl+S)"><i class="fas fa-floppy-disk"></i><span>Save</span></button>
             <button type="button" class="small" id="btnSaveAs" title="Save a copy under a new name"><i class="fas fa-copy"></i><span>Save as</span></button>
-            <button type="button" class="small" id="btnImport" title="Build a graph from an ffmpeg command or filtergraph text"><i class="fas fa-terminal"></i><span>Import ffmpeg</span></button>
+            <button type="button" class="small" id="btnImport" title="Import an ffstudio JSON file, ffmpeg command, or filtergraph text"><i class="fas fa-file-import"></i><span>Import</span></button>
+            <button type="button" class="small" id="btnExport" title="Download the complete editable graph as JSON"><i class="fas fa-file-export"></i><span>Export</span></button>
         </div>
         <div class="tb-group">
             <button type="button" class="small btn-icon" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo"><i class="fas fa-rotate-left"></i></button>
@@ -200,13 +202,18 @@
     <!-- Import -->
     <dialog id="importDialog" class="dlg wide">
         <form method="dialog" id="importForm">
-            <header><h2><i class="fas fa-terminal"></i> Import from ffmpeg</h2>
+            <header><h2><i class="fas fa-file-import"></i> Import graph</h2>
                 <button type="button" class="btn-ghost btn-icon" data-close aria-label="Close"><i class="fas fa-xmark"></i></button></header>
             <div class="dlg-body">
-                <p class="hint">Paste a whole command (<code>ffmpeg -i in.mp4 -vf "scale=640:-2" out.mp4</code>) or just filtergraph text
+                <p class="hint">Choose an exported <code>.ffstudio.json</code> file, or paste its JSON. You can also paste a whole command
+                    (<code>ffmpeg -i in.mp4 -vf "scale=640:-2" out.mp4</code>) or filtergraph text
                     (<code>[0:v]split[a][b];[a]hflip[l];[l][b]hstack</code>). Inputs, <code>-filter_complex</code>, <code>-vf</code>/<code>-af</code>,
-                    <code>-map</code> and common encoding options are understood.</p>
-                <textarea id="importText" rows="8" spellcheck="false" aria-label="ffmpeg command"></textarea>
+                    <code>-map</code> and common encoding options are understood. JSON import preserves every node, connection, option, parameter,
+                    note, and position exactly.</p>
+                <input type="file" id="importFile" accept=".json,.ffstudio.json,.txt,application/json,text/plain" hidden>
+                <button type="button" class="small" id="btnImportFile"><i class="fas fa-folder-open"></i> Choose graph file</button>
+                <span id="importFileName" class="hint"></span>
+                <textarea id="importText" rows="10" spellcheck="false" aria-label="ffstudio JSON, ffmpeg command, or filtergraph text"></textarea>
                 <ul id="importIssues" class="problems"></ul>
             </div>
             <footer>
@@ -263,7 +270,9 @@
                     <li><b>Configure</b>: select a node; the panel on the right lists its options and shows what each pad is connected to and under which label.
                         Click <i class="fas fa-sliders"></i> next to an option to make it a <b>graph parameter</b>; with nothing selected, the panel lists the graph's parameters.</li>
                     <li><b>Check</b> the <i>Problems</i> tab: unconnected pads, wrong types, unknown options. The <i>Run</i> button works once there are none.</li>
-                    <li><b>Save</b> it to the library with a name and description. Saved graphs can be opened, run, or added as a single node to other graphs.</li>
+                    <li><b>Save</b> it to the library with a name and description. Saved graphs can be opened, run, or added as a single node to other graphs.
+                        Use <b>Export</b> to download a portable <code>.ffstudio.json</code> file containing the complete editable graph and metadata, then
+                        restore it on this or another server with <b>Import</b>.</li>
                     <li><b>Run</b>: pick a file per input (or many files for one input to process a batch) and where outputs go. Progress and logs appear under <i>Runs</i>.</li>
                 </ol>
                 <h3>ffmpeg rules worth knowing</h3>

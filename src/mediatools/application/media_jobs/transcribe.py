@@ -145,7 +145,7 @@ class TranscribeHandler(_Base):
         warnings = list(cast(list[str], saved.get("warnings", [])))
         pending = cast(str | None, saved.get("pending_file"))
         if pending and pending not in completed:
-            pending_path = self.deps.root_path / pending
+            pending_path = self._target(pending)
             try:
                 embedded = pending_path.is_file() and await asyncio.to_thread(
                     has_whisper_subtitles, pending_path
@@ -299,10 +299,10 @@ class TranscribeHandler(_Base):
         source_name = request.video or request.directory
         assert source_name is not None
         try:
-            source = resolve_allowed_source(source_name, (self.deps.root_path,))
+            source = resolve_allowed_source(source_name, self.deps.libraries.roots)
         except PathOutsideRootError as e:
             raise PermanentJobError(
-                "Transcription updates source videos in place and only gallery paths are allowed.",
+                "Transcription updates source videos in place and only library paths are allowed.",
                 code="invalid_source",
             ) from e
         if request.video is not None:
@@ -322,7 +322,7 @@ class TranscribeHandler(_Base):
                 for path in candidates
                 if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES
             ),
-            key=lambda path: str(path.relative_to(self.deps.root_path)),
+            key=self._rel,
         )
         return source, videos
 

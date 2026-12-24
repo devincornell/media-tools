@@ -59,7 +59,8 @@ from ...video.ffmpeg.core.probe import probe
 from ...video.subtitles import extract_subtitle_tracks
 from ...video.video_file import VideoFile
 from ..errors import PathOutsideRootError
-from ..paths import resolve_allowed_source, resolve_under_root
+from ..libraries import Libraries, library_folder_problem
+from ..paths import resolve_allowed_source
 from . import fileops
 from .locks import PathLocks
 from .types import (
@@ -96,7 +97,7 @@ class PathFavoriteStore(typing.Protocol):
 
 @dataclasses.dataclass(frozen=True)
 class MediaJobDeps:
-    root_path: Path
+    libraries: Libraries
     thumb_path: Path
     copy_source_roots: tuple[Path, ...]
     index: MediaIndexDB
@@ -139,27 +140,64 @@ async def _bounded(
             task.cancel()
 
 
+def merge_rescans(rescans: Sequence[Result]) -> Result:
+    '''One rescan result in the shape of a single `_reindex`, for a job that rescanned several folders.'''
+    if len(rescans) == 1:
+        return rescans[0]
+    merged: Result = {}
+    for result in rescans:
+        for key, value in result.items():
+            if isinstance(value, int):
+                merged[key] = typing.cast(int, merged.get(key, 0)) + value
+            elif isinstance(value, list):
+                merged[key] = _capped([*typing.cast(list[str], merged.get(key, [])), *typing.cast(list[str], value)])
+    if subtitles := [typing.cast(Result, r["subtitles"]) for r in rescans if "subtitles" in r]:
+        merged["subtitles"] = merge_rescans(subtitles)
+    return merged
+
+
 class _Base:
     def __init__(self, deps: MediaJobDeps):
         self.deps = deps
 
     async def _load(self, job_id: str, model: type[Req]) -> Req:
-        record: MediaJobRecord | None = await self.deps.records.get(job_id)
+        return model.model_validate((await self._record(job_id)).params)
+
+    async def _record(self, job_id: str) -> MediaJobRecord:
+        # Libraries may have been added or removed by the web server since the last job.
+        await self.deps.libraries.refresh()
+        record = await self.deps.records.get(job_id)
         if record is None:
             raise PermanentJobError(f"No media job record for {job_id}", code="missing_record")
-        return model.model_validate(record.params)
+        return record
 
     def _target(self, rel: str) -> Path:
         try:
-            return resolve_under_root(self.deps.root_path, rel)
+            return self.deps.libraries.resolve_available(rel)
         except PathOutsideRootError as e:
             raise PermanentJobError(str(e), code="invalid_path") from e
 
+    def _targets(self, rel: str, ctx: JobContext) -> tuple[list[Path], list[str]]:
+        '''Folders a folder-wide job works on: the one at `rel`, or at the top level every library that is reachable
+        now, with a warning for each one that isn't (its index entries are left alone).'''
+        if not self.deps.libraries.is_top(rel):
+            path = self._target(rel)
+            if not path.is_dir():
+                raise PermanentJobError(f"Directory not found: {rel}", code="not_found")
+            return [path], []
+        found = [r for r in self.deps.libraries.items if r.path.is_dir()]
+        warnings = [f"Library {r.name} was skipped: {r.path} is not available." for r in self.deps.libraries.items if r not in found]
+        for warning in warnings:
+            ctx.log(warning)
+        if not found:
+            raise PermanentJobError("No library is available.", code="not_found")
+        return [r.path for r in found], warnings
+
     def _rel(self, path: Path) -> str:
-        return str(path.relative_to(self.deps.root_path))
+        return self.deps.libraries.rel(path)
 
     def _display(self, path: Path) -> str:
-        return self._rel(path) if path.is_relative_to(self.deps.root_path) else str(path)
+        return str(path) if self.deps.libraries.find(path) is None else self._rel(path)
 
     @contextlib.asynccontextmanager
     async def _locked(self, ctx: JobContext, paths: Sequence[Path], *, exclusive: bool) -> AsyncIterator[None]:
@@ -189,6 +227,18 @@ class _Base:
             f"{len(mdir.all_image_files())} images"
         )
         return mdir
+
+    async def _scan_all(self, paths: Sequence[Path], ctx: JobContext) -> list[MediaDir]:
+        return [await self._scan(path, ctx) for path in paths]
+
+    async def _reindex_all(
+        self, paths: Sequence[Path], ctx: JobContext, lo: float = 0, hi: float = 100, **options: typing.Any,
+    ) -> Result:
+        n = len(paths)
+        return merge_rescans([
+            await self._reindex(path, ctx, _span(lo, hi, i, n), _span(lo, hi, i + 1, n), **options)
+            for i, path in enumerate(paths)
+        ])
 
     async def _reindex(
         self,
@@ -377,7 +427,7 @@ class _Base:
 
     async def _link_into_parent(self, path: Path) -> None:
         '''Make sure an indexed parent lists `path` among its subdirectories (e.g. a folder created by a move).'''
-        if path == self.deps.root_path:
+        if self.deps.libraries.is_root(path):
             return
         try:
             parent = await self.deps.index.dirs.find_by_path(path.parent)
@@ -391,7 +441,7 @@ class _Base:
     async def _outermost_unindexed(self, path: Path) -> Path:
         '''`path`, or its highest ancestor whose parent isn't indexed yet, so one rescan links new folders into the tree.'''
         top = path
-        while top != self.deps.root_path and top.parent.is_relative_to(self.deps.root_path):
+        while not self.deps.libraries.is_root(top):
             try:
                 parent = await self.deps.index.dirs.find_by_path(top.parent)
             except MediaDirIndexNotFoundError:
@@ -414,15 +464,17 @@ class _Base:
 class ReindexHandler(_Base):
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, ReindexRequest)
-        path = self._target(req.path)
-        async with self._locked(ctx, [path], exclusive=True):
-            result = await self._reindex(
-                path,
+        paths, warnings = self._targets(req.path, ctx)
+        async with self._locked(ctx, paths, exclusive=True):
+            result = await self._reindex_all(
+                paths,
                 ctx,
                 extract_subtitles=req.extract_subtitles,
                 overwrite_subtitles=req.overwrite_subtitles,
                 subtitle_workers=req.subtitle_workers,
             )
+        if warnings:
+            result["warnings"] = _capped(warnings)
         await self.deps.records.set_result(job_id, result)
         return None
 
@@ -430,15 +482,16 @@ class ReindexHandler(_Base):
 class ThumbnailsHandler(_Base):
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, ThumbnailsRequest)
-        path = self._target(req.path)
-        async with self._locked(ctx, [path], exclusive=False):
-            result = await self._run(req, path, ctx)
+        paths, warnings = self._targets(req.path, ctx)
+        async with self._locked(ctx, paths, exclusive=False):
+            result = await self._run(req, paths, ctx)
+        if warnings:
+            result["warnings"] = _capped(warnings)
         await self.deps.records.set_result(job_id, result)
         return None
 
-    async def _run(self, req: ThumbnailsRequest, path: Path, ctx: JobContext) -> Result:
-        mdir = await self._scan(path, ctx)
-        videos = list(mdir.all_video_files())
+    async def _run(self, req: ThumbnailsRequest, paths: list[Path], ctx: JobContext) -> Result:
+        videos = [vf for mdir in await self._scan_all(paths, ctx) for vf in mdir.all_video_files()]
         self.deps.thumb_path.mkdir(parents=True, exist_ok=True)
         created, skipped = 0, 0
         errors: list[str] = []
@@ -481,15 +534,17 @@ class ThumbnailsHandler(_Base):
 class CleanupHandler(_Base):
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, CleanupRequest)
-        path = self._target(req.path)
-        async with self._locked(ctx, [path], exclusive=not req.dry_run):
-            result = await self._run(req, path, ctx)
+        paths, warnings = self._targets(req.path, ctx)
+        async with self._locked(ctx, paths, exclusive=not req.dry_run):
+            result = await self._run(req, paths, ctx)
+        if warnings:
+            result["warnings"] = _capped(warnings)
         await self.deps.records.set_result(job_id, result)
         return None
 
-    async def _run(self, req: CleanupRequest, path: Path, ctx: JobContext) -> Result:
-        mdir = await self._scan(path, ctx)
-        videos = [vf for vf in mdir.all_video_files() if vf.path.exists()]
+    async def _run(self, req: CleanupRequest, paths: list[Path], ctx: JobContext) -> Result:
+        mdirs = await self._scan_all(paths, ctx)
+        videos = [vf for mdir in mdirs for vf in mdir.all_video_files() if vf.path.exists()]
         empty: list[Path] = []
         unprobable: list[Path] = []
         duplicates: list[tuple[Path, Path]] = []
@@ -513,7 +568,7 @@ class CleanupHandler(_Base):
             flagged |= set(unprobable)
 
         if req.delete_duplicates:
-            all_dirs = mdir.all_dirs()
+            all_dirs = [md for mdir in mdirs for md in mdir.all_dirs()]
             for i, md in enumerate(all_dirs, 1):
                 in_dir = [vf.path for vf in md.videos if vf.path.exists() and vf.path not in flagged]
                 found = await asyncio.to_thread(fileops.find_duplicates, in_dir)
@@ -540,22 +595,23 @@ class CleanupHandler(_Base):
             "duplicates": _capped(f"{self._rel(d)} (kept {k.name})" for d, k in duplicates),
         }
         if to_delete and not req.dry_run:
-            result["reindex"] = await self._reindex(path, ctx, 85, 100)
+            result["reindex"] = await self._reindex_all(paths, ctx, 85, 100)
         return result
 
 
 class ConvertMp4Handler(_Base):
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, ConvertMp4Request)
-        path = self._target(req.path)
-        async with self._locked(ctx, [path], exclusive=True):
-            result = await self._run(job_id, path, ctx)
+        paths, warnings = self._targets(req.path, ctx)
+        async with self._locked(ctx, paths, exclusive=True):
+            result = await self._run(job_id, paths, ctx)
+        if warnings:
+            result["warnings"] = _capped(warnings)
         await self.deps.records.set_result(job_id, result)
         return None
 
-    async def _run(self, job_id: str, path: Path, ctx: JobContext) -> Result:
-        mdir = await self._scan(path, ctx)
-        sources = [vf.path for vf in mdir.all_video_files() if vf.path.suffix.lower() != ".mp4"]
+    async def _run(self, job_id: str, paths: list[Path], ctx: JobContext) -> Result:
+        sources = [vf.path for mdir in await self._scan_all(paths, ctx) for vf in mdir.all_video_files() if vf.path.suffix.lower() != ".mp4"]
         total = len(sources)
         converted, skipped = 0, 0
         errors: list[str] = []
@@ -585,7 +641,7 @@ class ConvertMp4Handler(_Base):
             "errors": _capped(errors), "error_count": len(errors),
         }
         if converted:
-            result["reindex"] = await self._reindex(path, ctx, 85, 100)
+            result["reindex"] = await self._reindex_all(paths, ctx, 85, 100)
         return result
 
 
@@ -599,7 +655,7 @@ class MontageHandler(_Base):
         sources = []
         for source in req.sources:
             try:
-                sources.append(resolve_allowed_source(source, (self.deps.root_path, *self.deps.copy_source_roots)))
+                sources.append(resolve_allowed_source(source, (*self.deps.libraries.roots, *self.deps.copy_source_roots)))
             except PathOutsideRootError as e:
                 raise PermanentJobError(str(e), code="invalid_source") from e
         output = self._target(req.output)
@@ -820,9 +876,8 @@ class MoveIncompleteError(Exception):
 
 class _MoveRunner(_Base):
     async def _run(self, job_id: str, workers: int, source: Path, dest: Path, ctx: JobContext) -> None:
-        root = self.deps.root_path
         # Index entries live under the source's path as the gallery sees it, which may be a link or its target.
-        in_gallery = [p for p in dict.fromkeys((source, Path(os.path.realpath(source)))) if p.is_relative_to(root)]
+        in_gallery = [p for p in dict.fromkeys((source, Path(os.path.realpath(source)))) if self.deps.libraries.find(p)]
         files: list[Path] = []
         others: list[Path] = []
         if source.is_dir():
@@ -911,7 +966,7 @@ class _MoveRunner(_Base):
 
         dest_lo = 90 if in_gallery else 82
         if in_gallery:
-            ctx.log(f"Source is inside the gallery; updating the index for {self._rel(in_gallery[0])}")
+            ctx.log(f"Source is inside a library; updating the index for {self._rel(in_gallery[0])}")
             source_results = [await self._rescan_source(p, ctx, 82, dest_lo) for p in in_gallery]
             result["source_reindex"] = source_results[0]
             await self.deps.records.set_result(job_id, result)
@@ -952,6 +1007,10 @@ class MoveHandler(_MoveRunner):
                 "A copy source root itself can't be moved, because the source folder is removed afterwards.",
                 code="protected_source",
             )
+        if problem := library_folder_problem(self.deps.libraries, source, "moved") or library_folder_problem(
+            self.deps.libraries, source.resolve(), "moved"
+        ):
+            raise PermanentJobError(problem, code="protected_source")
         if not source.is_dir():
             if ctx.job.attempt_count <= 1:
                 raise PermanentJobError(f"Source directory not found: {source}", code="not_found")
@@ -969,8 +1028,8 @@ class MoveItemHandler(_MoveRunner):
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, MoveItemRequest)
         source, dest_dir = self._target(req.path), self._target(req.dest)
-        if source == self.deps.root_path:
-            raise PermanentJobError("The gallery root can't be moved.", code="invalid_path")
+        if problem := library_folder_problem(self.deps.libraries, source, "moved"):
+            raise PermanentJobError(problem, code="invalid_path")
         dest = dest_dir if req.merge_into_dest else dest_dir / (req.name or source.name)
         gone = not os.path.lexists(source)
         if gone:
@@ -1034,8 +1093,8 @@ class DeleteItemHandler(_Base):
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, DeleteItemRequest)
         source = self._target(req.path)
-        if source == self.deps.root_path:
-            raise PermanentJobError("The gallery root can't be deleted.", code="invalid_path")
+        if problem := library_folder_problem(self.deps.libraries, source, "deleted"):
+            raise PermanentJobError(problem, code="invalid_path")
         if not os.path.lexists(source):
             if ctx.job.attempt_count <= 1:
                 raise PermanentJobError(f"Not found: {req.path}", code="not_found")

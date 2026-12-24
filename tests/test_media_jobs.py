@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime
 import os
 import shutil
@@ -17,12 +18,18 @@ import pytest
 from apps.api.composition import Services, build_services
 from apps.api.settings import ServerConfig, Settings
 from mediatools.ai.transcribe import TranscriptionResult, TranscriptionSegment
-from mediatools.application import DirectoryNotIndexedError, InvalidJobRequestError
+from mediatools.application import (
+    DirectoryNotIndexedError,
+    InvalidJobRequestError,
+    LibraryConflictError,
+)
+from mediatools.application.library_setup import LibrarySetupError
 from mediatools.contracts import (
     CleanupRequest,
     CompilationRequest,
     ConvertMp4Request,
     DeleteItemRequest,
+    LibraryAddRequest,
     MoveItemRequest,
     MoveRequest,
     OpticalFlowRequest,
@@ -32,7 +39,7 @@ from mediatools.contracts import (
     ThumbnailsRequest,
     TranscribeRequest,
 )
-from mediatools.index_db import index_hash_func
+from mediatools.index_db import MediaJobRecord, index_hash_func
 from mediatools.jobs import JobStatus
 from mediatools.video.ffmpeg.core.probe import probe_dict
 
@@ -132,12 +139,12 @@ def test_reindex_subdir_tracks_stale_and_siblings(tree: dict[str, Path]):
         r = out["result"]
         assert r["directories"] == 6 and r["videos_new"] == 5  # clip1/clip1_copy share a hash
         assert r["error_count"] == 3  # empty.mp4, bad.mp4, trip/batch/conflict.mp4 can't be probed
-        assert set(await s.gallery.list_directories()) == {".", "a", "b", "trip", "trip/batch", "trip2"}
+        assert set(await s.gallery.list_directories()) == {"media", "media/a", "media/b", "media/trip", "media/trip/batch", "media/trip2"}
         log = [ln.message for ln in await s.job_manager.logs(out["view"].job.id, limit=1000)]
         assert any(m.startswith("Found 6 directories") for m in log)
-        assert "[1/6] .: 0 videos, 0 images" in log
+        assert "[1/6] media: 0 videos, 0 images" in log
         assert sum(m.startswith("[") and "/6] " in m for m in log) == 6
-        assert any("unreadable: a/bad.mp4" in m for m in log)
+        assert any("unreadable: media/a/bad.mp4" in m for m in log)
         assert log[-1] == "Finished"
 
         def disk_size(p: Path) -> int:
@@ -146,21 +153,21 @@ def test_reindex_subdir_tracks_stale_and_siblings(tree: dict[str, Path]):
         ftree = await s.browser.tree()
         by_path = {f.path: f for f in ftree.folders}
         assert ftree.total_size == disk_size(tree["root"]) == by_path["."].size
-        assert by_path["trip"].size == disk_size(tree["root"] / "trip")
-        assert by_path["trip/batch"].parent == "trip" and by_path["trip"].num_subdirs == 1
-        assert round(by_path["a"].percent, 6) == round(100 * disk_size(tree["root"] / "a") / ftree.total_size, 6)
-        assert (by_path["a"].num_videos, by_path["a"].files) == (4, 4)
-        listing = await s.browser.files("trip/batch")
+        assert by_path["media/trip"].size == disk_size(tree["root"] / "trip")
+        assert by_path["media/trip/batch"].parent == "media/trip" and by_path["media/trip"].num_subdirs == 1
+        assert round(by_path["media/a"].percent, 6) == round(100 * disk_size(tree["root"] / "a") / ftree.total_size, 6)
+        assert (by_path["media/a"].num_videos, by_path["media/a"].files) == (4, 4)
+        listing = await s.browser.files("media/trip/batch")
         assert [(f.name, f.size) for f in listing.files] == [
             ("conflict.mp4", 9), ("dupe.mp4", (tree["root"] / "trip/batch/dupe.mp4").stat().st_size),
         ]
 
         shutil.rmtree(tree["root"] / "trip" / "batch")
-        status, out = await submit_and_run(s, ReindexRequest(path="trip"))
+        status, out = await submit_and_run(s, ReindexRequest(path="media/trip"))
         assert status is JobStatus.SUCCEEDED and out["result"]["directories_removed"] == 1
-        assert set(await s.gallery.list_directories()) == {".", "a", "b", "trip", "trip2"}  # trip2 untouched
-        page = await s.gallery.directory_page("trip")
-        assert [v.vid_path_rel for v in page.vids] == ["trip/x.mp4"]
+        assert set(await s.gallery.list_directories()) == {"media", "media/a", "media/b", "media/trip", "media/trip2"}  # trip2 untouched
+        page = await s.gallery.directory_page("media/trip")
+        assert [v.vid_path_rel for v in page.vids] == ["media/trip/x.mp4"]
 
     run_services(tree, body)
 
@@ -210,7 +217,7 @@ def test_reindex_can_store_subtitles_in_video_index(
         assert document.subtitles_indexed is True
         assert document.subtitle_tracks == [track]
 
-        indexed = await s.gallery.indexed_subtitle_tracks("trip/x.mp4")
+        indexed = await s.gallery.indexed_subtitle_tracks("media/trip/x.mp4")
         assert indexed == [track]
 
         status, out = await submit_and_run(
@@ -239,8 +246,8 @@ def test_overlapping_jobs_wait_disjoint_jobs_run_in_parallel(tree: dict[str, Pat
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         jobs = [
             await s.media_jobs.submit(ReindexRequest(path=".")),
-            await s.media_jobs.submit(ReindexRequest(path="trip")),
-            await s.media_jobs.submit(ThumbnailsRequest(path="a")),
+            await s.media_jobs.submit(ReindexRequest(path="media/trip")),
+            await s.media_jobs.submit(ThumbnailsRequest(path="media/a")),
         ]
         stop = asyncio.Event()
         run = asyncio.create_task(s.worker.run(stop))
@@ -264,13 +271,13 @@ def test_overlapping_jobs_wait_disjoint_jobs_run_in_parallel(tree: dict[str, Pat
 
 def test_thumbnails_created_then_skipped(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
-        status, out = await submit_and_run(s, ThumbnailsRequest(path="trip", workers=2))
+        status, out = await submit_and_run(s, ThumbnailsRequest(path="media/trip", workers=2))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert out["result"]["created"] == 2 and out["result"]["error_count"] == 1  # batch/conflict.mp4 isn't a video
         gif = tree["thumbs"] / f"{index_hash_func(tree['root'] / 'trip' / 'x.mp4')}.gif"
         assert gif.stat().st_size > 0
         assert not list(tree["thumbs"].glob(".*tmp*"))
-        status, out = await submit_and_run(s, ThumbnailsRequest(path="trip"))
+        status, out = await submit_and_run(s, ThumbnailsRequest(path="media/trip"))
         assert out["result"]["created"] == 0 and out["result"]["skipped_existing"] == 2
 
     run_services(tree, body)
@@ -280,12 +287,12 @@ def test_cleanup_dry_run_then_delete(tree: dict[str, Path]):
     a = tree["root"] / "a"
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
-        req = {"path": "a", "delete_empty": True, "delete_unprobable": True, "delete_duplicates": True}
+        req = {"path": "media/a", "delete_empty": True, "delete_unprobable": True, "delete_duplicates": True}
         status, out = await submit_and_run(s, CleanupRequest(**req))
         r = out["result"]
         assert status is JobStatus.SUCCEEDED and r["dry_run"] is True and r["deleted"] == 0
         assert r["counts"] == {"empty": 1, "unprobable": 1, "duplicates": 1}
-        assert r["duplicates"] == ["a/clip1.mp4 (kept clip1_copy.mp4)"]
+        assert r["duplicates"] == ["media/a/clip1.mp4 (kept clip1_copy.mp4)"]
         assert len(list(a.iterdir())) == 4
 
         status, out = await submit_and_run(s, CleanupRequest(**req, dry_run=False))
@@ -298,7 +305,7 @@ def test_cleanup_dry_run_then_delete(tree: dict[str, Path]):
 
 def test_convert_mp4(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
-        status, out = await submit_and_run(s, ConvertMp4Request(path="b"))
+        status, out = await submit_and_run(s, ConvertMp4Request(path="media/b"))
         assert status is JobStatus.SUCCEEDED and out["result"]["converted"] == 1
         assert (tree["root"] / "b" / "clip2.mp4").stat().st_size > 0
         assert (tree["root"] / "b" / "clip2.mkv").exists()
@@ -314,24 +321,24 @@ def test_move_from_inside_gallery_drops_source_entries(tree: dict[str, Path]):
         (src / "deep").mkdir()
         shutil.move(src / "clip1.mp4", src / "deep" / "clip1.mp4")
         await submit_and_run(s, ReindexRequest(path="."))
-        assert {"a", "a/deep"} <= set(await s.gallery.list_directories())
-        assert len((await s.gallery.directory_page("a")).vids) >= 1
+        assert {"media/a", "media/a/deep"} <= set(await s.gallery.list_directories())
+        assert len((await s.gallery.directory_page("media/a")).vids) >= 1
 
-        status, out = await submit_and_run(s, MoveRequest(source=str(src), dest="b/from_a"))
+        status, out = await submit_and_run(s, MoveRequest(source=str(src), dest="media/b/from_a"))
         r = out["result"]
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert r["source_removed"] is True and not src.exists()
         assert r["source_reindex"]["directories_removed"] == 2  # a and a/deep
 
         dirs = set(await s.gallery.list_directories())
-        assert not {"a", "a/deep"} & dirs and "b/from_a" in dirs and "b/from_a/deep" in dirs
+        assert not {"media/a", "media/a/deep"} & dirs and "media/b/from_a" in dirs and "media/b/from_a/deep" in dirs
         with pytest.raises(DirectoryNotIndexedError):
-            await s.gallery.directory_page("a")
-        root_page = await s.gallery.directory_page(".")
-        assert "a" not in [sp.page_path_rel for sp in root_page.subpages]  # the parent no longer lists it
-        assert len((await s.gallery.directory_page("b/from_a")).vids) >= 1
+            await s.gallery.directory_page("media/a")
+        root_page = await s.gallery.directory_page("media")
+        assert "media/a" not in [sp.page_path_rel for sp in root_page.subpages]  # the parent no longer lists it
+        assert len((await s.gallery.directory_page("media/b/from_a")).vids) >= 1
         log = [ln.message for ln in await s.job_manager.logs(out["view"].job.id, limit=1000)]
-        assert any(m.startswith("Source is inside the gallery") for m in log)
+        assert any(m.startswith("Source is inside a library") for m in log)
 
     run_services(tree, body, site_copy_source_roots=[root])
 
@@ -342,7 +349,7 @@ def test_move_then_rescan(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         await submit_and_run(s, ReindexRequest(path="."))
 
-        status, out = await submit_and_run(s, MoveRequest(source=str(tree["batch"]), dest="trip/batch", workers=3))
+        status, out = await submit_and_run(s, MoveRequest(source=str(tree["batch"]), dest="media/trip/batch", workers=3))
         r = out["result"]
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert (r["moved"], r["deduplicated"], r["renamed"]) == (2, 1, ["conflict.mp4 -> conflict (1).mp4"])
@@ -351,7 +358,7 @@ def test_move_then_rescan(tree: dict[str, Path]):
         assert (dest / "sub" / "new2.mp4").is_file() and (dest / "new1.mp4").is_file()
         assert (dest / "conflict.mp4").read_bytes() == b"different"  # the existing file is untouched
         assert (dest / "conflict (1).mp4").stat().st_size > 100  # the clashing file was kept under a new name
-        assert "trip/batch/sub" in await s.gallery.list_directories()
+        assert "media/trip/batch/sub" in await s.gallery.list_directories()
         assert r["reindex"]["videos_new"] == 3  # new1, new2 and the renamed file
 
     run_services(tree, body)
@@ -361,11 +368,11 @@ def test_move_creates_new_folder_linked_into_parent(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         await submit_and_run(s, ReindexRequest(path="."))
         (tree["batch"] / "conflict.mp4").unlink()
-        status, out = await submit_and_run(s, MoveRequest(source=str(tree["batch"]), dest="imported"))
+        status, out = await submit_and_run(s, MoveRequest(source=str(tree["batch"]), dest="media/imported"))
         assert status is JobStatus.SUCCEEDED and out["result"]["source_removed"] is True
         assert not tree["batch"].exists()
-        root_page = await s.gallery.directory_page(".")
-        assert "imported" in [sp.page_path_rel for sp in root_page.subpages]
+        root_page = await s.gallery.directory_page("media")
+        assert "media/imported" in [sp.page_path_rel for sp in root_page.subpages]
         root_doc = await s.gallery.dirs.find_by_path(tree["root"])
         assert root_doc is not None and "imported" in root_doc.subpaths
 
@@ -379,15 +386,15 @@ def test_move_item_file_between_gallery_folders(tree: dict[str, Path]):
         await submit_and_run(s, ReindexRequest(path="."))
         (root / "trip2" / "x.mp4").write_bytes(b"something else with a clashing name")
 
-        status, out = await submit_and_run(s, MoveItemRequest(path="trip/x.mp4", dest="trip2"))
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip/x.mp4", dest="media/trip2"))
         r = out["result"]
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
-        assert r["outcome"] == "renamed" and r["dest"] == "trip2/x (1).mp4" and len(r["warnings"]) == 1
+        assert r["outcome"] == "renamed" and r["dest"] == "media/trip2/x (1).mp4" and len(r["warnings"]) == 1
         assert not (root / "trip" / "x.mp4").exists()
         assert (root / "trip2" / "x.mp4").read_bytes() == b"something else with a clashing name"
         assert (root / "trip2" / "x (1).mp4").stat().st_size > 100
-        assert [v.vid_path_rel for v in (await s.gallery.directory_page("trip")).vids] == []
-        assert "trip2/x (1).mp4" in [v.vid_path_rel for v in (await s.gallery.directory_page("trip2")).vids]
+        assert [v.vid_path_rel for v in (await s.gallery.directory_page("media/trip")).vids] == []
+        assert "media/trip2/x (1).mp4" in [v.vid_path_rel for v in (await s.gallery.directory_page("media/trip2")).vids]
 
     run_services(tree, body)
 
@@ -397,20 +404,20 @@ def test_move_item_with_new_name(tree: dict[str, Path]):
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         await submit_and_run(s, ReindexRequest(path="."))
-        status, out = await submit_and_run(s, MoveItemRequest(path="trip/x.mp4", dest="trip2", name="renamed.mp4"))
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip/x.mp4", dest="media/trip2", name="renamed.mp4"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
-        assert out["result"]["dest"] == "trip2/renamed.mp4"
+        assert out["result"]["dest"] == "media/trip2/renamed.mp4"
         assert (root / "trip2" / "renamed.mp4").is_file() and not (root / "trip" / "x.mp4").exists()
 
-        status, out = await submit_and_run(s, MoveItemRequest(path="trip2/renamed.mp4", dest="trip2", name="again.mp4"))
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip2/renamed.mp4", dest="media/trip2", name="again.mp4"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message  # a rename in place
         assert (root / "trip2" / "again.mp4").is_file() and not (root / "trip2" / "renamed.mp4").exists()
 
         for bad in ("../x", "a/b", ".."):
             with pytest.raises(ValueError):
-                MoveItemRequest(path="trip2/again.mp4", dest="a", name=bad)
+                MoveItemRequest(path="media/trip2/again.mp4", dest="media/a", name=bad)
         with pytest.raises(InvalidJobRequestError):
-            await s.media_jobs.submit(MoveItemRequest(path="trip2/again.mp4", dest="trip2", name="again.mp4"))
+            await s.media_jobs.submit(MoveItemRequest(path="media/trip2/again.mp4", dest="media/trip2", name="again.mp4"))
 
     run_services(tree, body)
 
@@ -420,20 +427,20 @@ def test_move_item_merges_folder_into_its_parent(tree: dict[str, Path]):
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         await submit_and_run(s, ReindexRequest(path="."))
-        # The path dialog sends "<gallery>/trip" for trip/batch: dest=".", name="trip".
-        status, out = await submit_and_run(s, MoveItemRequest(path="trip/batch", dest=".", name="trip"))
+        # The path dialog sends "<gallery>/trip" for trip/batch: dest="media", name="trip".
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip/batch", dest="media", name="trip"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert not (root / "trip" / "batch").exists()
         assert sorted(p.name for p in (root / "trip").iterdir()) == ["conflict.mp4", "dupe.mp4", "x.mp4"]
         dirs = set(await s.gallery.list_directories())
-        assert "trip" in dirs and "trip/batch" not in dirs
-        assert "trip/batch" not in [sp.page_path_rel for sp in (await s.gallery.directory_page("trip")).subpages]
+        assert "media/trip" in dirs and "media/trip/batch" not in dirs
+        assert "media/trip/batch" not in [sp.page_path_rel for sp in (await s.gallery.directory_page("media/trip")).subpages]
 
         (root / "trip2" / "inner" / "inner").mkdir(parents=True)  # inner/inner/... would land back in inner/
         with pytest.raises(InvalidJobRequestError, match="land inside itself"):
-            await s.media_jobs.submit(MoveItemRequest(path="trip2/inner", dest=".", name="trip2"))
+            await s.media_jobs.submit(MoveItemRequest(path="media/trip2/inner", dest="media", name="trip2"))
         with pytest.raises(InvalidJobRequestError, match="folder named"):
-            await s.media_jobs.submit(MoveItemRequest(path="trip2/y.mp4", dest=".", name="trip2"))
+            await s.media_jobs.submit(MoveItemRequest(path="media/trip2/y.mp4", dest="media", name="trip2"))
 
     run_services(tree, body)
 
@@ -443,18 +450,18 @@ def test_move_item_creates_missing_parent_folders(tree: dict[str, Path]):
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         await submit_and_run(s, ReindexRequest(path="."))
-        status, out = await submit_and_run(s, MoveItemRequest(path="trip/x.mp4", dest="dir_b/dir_c/dir_d"))
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip/x.mp4", dest="media/dir_b/dir_c/dir_d"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert (root / "dir_b" / "dir_c" / "dir_d" / "x.mp4").is_file() and not (root / "trip" / "x.mp4").exists()
-        assert {"dir_b", "dir_b/dir_c", "dir_b/dir_c/dir_d"} <= set(await s.gallery.list_directories())
-        assert "dir_b" in [sp.page_path_rel for sp in (await s.gallery.directory_page(".")).subpages]
-        assert [v.vid_path_rel for v in (await s.gallery.directory_page("dir_b/dir_c/dir_d")).vids] == ["dir_b/dir_c/dir_d/x.mp4"]
+        assert {"media/dir_b", "media/dir_b/dir_c", "media/dir_b/dir_c/dir_d"} <= set(await s.gallery.list_directories())
+        assert "media/dir_b" in [sp.page_path_rel for sp in (await s.gallery.directory_page("media")).subpages]
+        assert [v.vid_path_rel for v in (await s.gallery.directory_page("media/dir_b/dir_c/dir_d")).vids] == ["media/dir_b/dir_c/dir_d/x.mp4"]
 
-        status, out = await submit_and_run(s, MoveItemRequest(path="trip2", dest="a/new/deeper"))  # a folder
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip2", dest="media/a/new/deeper"))  # a folder
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert (root / "a" / "new" / "deeper" / "trip2" / "y.mp4").is_file() and not (root / "trip2").exists()
-        assert "a/new" in [sp.page_path_rel for sp in (await s.gallery.directory_page("a")).subpages]
-        assert "a/new/deeper/trip2" in set(await s.gallery.list_directories())
+        assert "media/a/new" in [sp.page_path_rel for sp in (await s.gallery.directory_page("media/a")).subpages]
+        assert "media/a/new/deeper/trip2" in set(await s.gallery.list_directories())
 
     run_services(tree, body)
 
@@ -462,18 +469,18 @@ def test_move_item_creates_missing_parent_folders(tree: dict[str, Path]):
 def test_folder_favorites_follow_moves_and_deletes(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         await submit_and_run(s, ReindexRequest(path="."))
-        for folder in ("trip", "trip/batch", "trip2", "b"):
+        for folder in ("media/trip", "media/trip/batch", "media/trip2", "media/b"):
             await s.folder_favorites.add(folder)
 
-        status, out = await submit_and_run(s, MoveItemRequest(path="trip", dest="a/archive"))
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip", dest="media/a/archive"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
-        assert set(await s.folder_favorites.list_all()) == {"a/archive/trip", "a/archive/trip/batch", "trip2", "b"}
-        page = await s.gallery.directory_page("a/archive")
-        assert [(sp.page_path_rel, sp.is_favorite) for sp in page.subpages] == [("a/archive/trip", True)]
+        assert set(await s.folder_favorites.list_all()) == {"media/a/archive/trip", "media/a/archive/trip/batch", "media/trip2", "media/b"}
+        page = await s.gallery.directory_page("media/a/archive")
+        assert [(sp.page_path_rel, sp.is_favorite) for sp in page.subpages] == [("media/a/archive/trip", True)]
 
-        status, out = await submit_and_run(s, DeleteItemRequest(path="a/archive"))
+        status, out = await submit_and_run(s, DeleteItemRequest(path="media/a/archive"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
-        assert set(await s.folder_favorites.list_all()) == {"trip2", "b"}
+        assert set(await s.folder_favorites.list_all()) == {"media/trip2", "media/b"}
 
     run_services(tree, body)
 
@@ -483,16 +490,16 @@ def test_move_item_merges_folder_into_the_gallery_root(tree: dict[str, Path]):
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         await submit_and_run(s, ReindexRequest(path="."))
-        status, out = await submit_and_run(s, MoveItemRequest(path="trip2", dest=".", merge_into_dest=True))
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip2", dest="media", merge_into_dest=True))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert (root / "y.mp4").is_file() and not (root / "trip2").exists()
-        assert "trip2" not in set(await s.gallery.list_directories())
-        assert "y.mp4" in [v.vid_path_rel for v in (await s.gallery.directory_page(".")).vids]
+        assert "media/trip2" not in set(await s.gallery.list_directories())
+        assert "media/y.mp4" in [v.vid_path_rel for v in (await s.gallery.directory_page("media")).vids]
 
         with pytest.raises(InvalidJobRequestError, match="Only a folder"):
-            await s.media_jobs.submit(MoveItemRequest(path="y.mp4", dest="a", merge_into_dest=True))
+            await s.media_jobs.submit(MoveItemRequest(path="media/y.mp4", dest="media/a", merge_into_dest=True))
         with pytest.raises(ValueError):
-            MoveItemRequest(path="a", dest=".", name="x", merge_into_dest=True)
+            MoveItemRequest(path="media/a", dest="media", name="x", merge_into_dest=True)
 
     run_services(tree, body)
 
@@ -502,10 +509,10 @@ def test_stream_sources_from_real_index(tree: dict[str, Path]):
         await submit_and_run(s, ReindexRequest(path="."))
         sources = await s.gallery.stream_sources(".")
         # b/clip2.mkv isn't browser-playable; empty/bad/conflict files have no probe entry.
-        assert [i.path for i in sources.items] == ["a/clip1.mp4", "a/clip1_copy.mp4", "trip/batch/dupe.mp4", "trip/x.mp4", "trip2/y.mp4"]
+        assert [i.path for i in sources.items] == ["media/a/clip1.mp4", "media/a/clip1_copy.mp4", "media/trip/batch/dupe.mp4", "media/trip/x.mp4", "media/trip2/y.mp4"]
         assert all(i.duration > 0.5 for i in sources.items)
         assert sources.total_duration == pytest.approx(sum(i.duration for i in sources.items))
-        assert [i.path for i in (await s.gallery.stream_sources("trip")).items] == ["trip/batch/dupe.mp4", "trip/x.mp4"]
+        assert [i.path for i in (await s.gallery.stream_sources("media/trip")).items] == ["media/trip/batch/dupe.mp4", "media/trip/x.mp4"]
 
     run_services(tree, body)
 
@@ -516,14 +523,14 @@ def test_move_item_folder_between_gallery_folders(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         await submit_and_run(s, ReindexRequest(path="."))
 
-        status, out = await submit_and_run(s, MoveItemRequest(path="trip", dest="b"))
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip", dest="media/b"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert not (root / "trip").exists() and (root / "b" / "trip" / "x.mp4").is_file()
         assert (root / "b" / "trip" / "batch" / "dupe.mp4").is_file()
         dirs = set(await s.gallery.list_directories())
-        assert not {"trip", "trip/batch"} & dirs and {"b/trip", "b/trip/batch"} <= dirs
-        assert "trip" not in [sp.page_path_rel for sp in (await s.gallery.directory_page(".")).subpages]
-        assert "b/trip" in [sp.page_path_rel for sp in (await s.gallery.directory_page("b")).subpages]
+        assert not {"media/trip", "media/trip/batch"} & dirs and {"media/b/trip", "media/b/trip/batch"} <= dirs
+        assert "media/trip" not in [sp.page_path_rel for sp in (await s.gallery.directory_page("media")).subpages]
+        assert "media/b/trip" in [sp.page_path_rel for sp in (await s.gallery.directory_page("media/b")).subpages]
 
     run_services(tree, body)
 
@@ -532,15 +539,16 @@ def test_move_item_validation(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         (tree["root"] / "trip2" / "trip").write_text("a file where the folder would go")
         bad = [
-            MoveItemRequest(path="trip", dest="trip2"),  # a file with the folder's name is in the way
-            MoveItemRequest(path=".", dest="a"),
-            MoveItemRequest(path="nope.mp4", dest="a"),
-            MoveItemRequest(path="trip/x.mp4", dest="a/clip1_copy.mp4/sub"),  # a file is in the way
-            MoveItemRequest(path="a/clip1.mp4", dest="a"),  # already there
-            MoveItemRequest(path="trip", dest="trip/batch"),  # into itself
-            MoveItemRequest(path="trip", dest="trip"),
-            MoveItemRequest(path="trip/x.mp4", dest="../outside"),
-            MoveItemRequest(path="../incoming", dest="a"),
+            MoveItemRequest(path="media/trip", dest="media/trip2"),  # a file with the folder's name is in the way
+            MoveItemRequest(path=".", dest="media/a"),
+            MoveItemRequest(path="media", dest="media/a"),  # the library itself
+            MoveItemRequest(path="media/nope.mp4", dest="media/a"),
+            MoveItemRequest(path="media/trip/x.mp4", dest="media/a/clip1_copy.mp4/sub"),  # a file is in the way
+            MoveItemRequest(path="media/a/clip1.mp4", dest="media/a"),  # already there
+            MoveItemRequest(path="media/trip", dest="media/trip/batch"),  # into itself
+            MoveItemRequest(path="media/trip", dest="media/trip"),
+            MoveItemRequest(path="media/trip/x.mp4", dest="../outside"),
+            MoveItemRequest(path="../incoming", dest="media/a"),
         ]
         for req in bad:
             with pytest.raises(InvalidJobRequestError):
@@ -556,24 +564,24 @@ def test_delete_item_file_and_folder(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         await submit_and_run(s, ReindexRequest(path="."))
 
-        status, out = await submit_and_run(s, DeleteItemRequest(path="a/clip1_copy.mp4"))
+        status, out = await submit_and_run(s, DeleteItemRequest(path="media/a/clip1_copy.mp4"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert out["result"]["deleted"] == 1 and not (root / "a" / "clip1_copy.mp4").exists()
-        assert "a/clip1_copy.mp4" not in [v.vid_path_rel for v in (await s.gallery.directory_page("a")).vids]
+        assert "media/a/clip1_copy.mp4" not in [v.vid_path_rel for v in (await s.gallery.directory_page("media/a")).vids]
 
-        status, out = await submit_and_run(s, DeleteItemRequest(path="trip"))
+        status, out = await submit_and_run(s, DeleteItemRequest(path="media/trip"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert out["result"]["deleted"] == 3 and out["result"]["directories_removed"] == 2  # trip and trip/batch
         assert not (root / "trip").exists() and (root / "trip2" / "y.mp4").is_file()  # trip2 is untouched
-        assert not {"trip", "trip/batch"} & set(await s.gallery.list_directories())
-        assert "trip" not in [sp.page_path_rel for sp in (await s.gallery.directory_page(".")).subpages]
+        assert not {"media/trip", "media/trip/batch"} & set(await s.gallery.list_directories())
+        assert "media/trip" not in [sp.page_path_rel for sp in (await s.gallery.directory_page("media")).subpages]
 
     run_services(tree, body)
 
 
 def test_delete_item_validation(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
-        for req in [DeleteItemRequest(path="."), DeleteItemRequest(path="nope.mp4"), DeleteItemRequest(path="../incoming")]:
+        for req in [DeleteItemRequest(path="."), DeleteItemRequest(path="media"), DeleteItemRequest(path="media/nope.mp4"), DeleteItemRequest(path="../incoming")]:
             with pytest.raises(InvalidJobRequestError):
                 await s.media_jobs.submit(req)
         assert (await s.media_jobs.list()).total == 0
@@ -589,13 +597,13 @@ def test_move_refuses_sources_it_cannot_delete_from(tree: dict[str, Path]):
         batch.chmod(0o555)
         try:
             with pytest.raises(InvalidJobRequestError, match="sudo chown -R"):
-                await s.media_jobs.submit(MoveRequest(source=str(batch), dest="imported"))
+                await s.media_jobs.submit(MoveRequest(source=str(batch), dest="media/imported"))
         finally:
             batch.chmod(0o755)
 
         (batch / "sub").chmod(0o555)
         try:
-            status, out = await submit_and_run(s, MoveRequest(source=str(batch), dest="imported"))
+            status, out = await submit_and_run(s, MoveRequest(source=str(batch), dest="media/imported"))
         finally:
             (batch / "sub").chmod(0o755)
         job = out["view"].job
@@ -613,7 +621,7 @@ def test_move_fails_rather_than_leave_the_source_behind(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         (root / "blocked").mkdir()
         (root / "blocked" / "sub").write_text("a file where the folder 'sub' has to go")
-        job = await s.media_jobs.submit(MoveRequest(source=str(batch), dest="blocked"))
+        job = await s.media_jobs.submit(MoveRequest(source=str(batch), dest="media/blocked"))
         await s.worker.run_once()
 
         first = await s.media_jobs.get(job.id)
@@ -640,7 +648,7 @@ def test_move_retry_succeeds_when_the_source_is_already_gone(tree: dict[str, Pat
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         (root / "blocked").mkdir()
         (root / "blocked" / "sub").write_text("a file where the folder 'sub' has to go")
-        job = await s.media_jobs.submit(MoveRequest(source=str(batch), dest="blocked"))
+        job = await s.media_jobs.submit(MoveRequest(source=str(batch), dest="media/blocked"))
         await s.worker.run_once()
         assert (await s.media_jobs.get(job.id)).job.status == "queued"  # attempt 1 could not empty the source
 
@@ -668,7 +676,7 @@ def test_move_follows_symlinked_source(tree: dict[str, Path], tmp_path: Path):
     link.symlink_to(real)
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
-        status, out = await submit_and_run(s, MoveRequest(source=str(link), dest="imported_link"))
+        status, out = await submit_and_run(s, MoveRequest(source=str(link), dest="media/imported_link"))
         r = out["result"]
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert (r["moved"], r["links_moved"]) == (1, 1) and r["source"] == str(link)
@@ -676,7 +684,7 @@ def test_move_follows_symlinked_source(tree: dict[str, Path], tmp_path: Path):
         assert os.readlink(tree["root"] / "imported_link" / "inner_link") == str(inner_target)
         assert (inner_target / "keep.txt").read_text() == "not part of the move"
         assert not os.path.lexists(link) and not real.exists()  # the link and the folder behind it are both gone
-        assert (await s.gallery.directory_page("imported_link")).num_vids == 1
+        assert (await s.gallery.directory_page("media/imported_link")).num_vids == 1
 
     run_services(tree, body)
 
@@ -685,20 +693,20 @@ def test_submission_validation(tree: dict[str, Path], tmp_path: Path):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         bad = [
             ReindexRequest(path="../incoming"),
-            ReindexRequest(path="does/not/exist"),
-            MoveRequest(source=str(tree["root"] / "a"), dest="x"),
-            MoveRequest(source="/etc", dest="x"),
-            MoveRequest(source="relative/path", dest="x"),
+            ReindexRequest(path="media/does/not/exist"),
+            MoveRequest(source=str(tree["root"] / "a"), dest="media/x"),
+            MoveRequest(source="/etc", dest="media/x"),
+            MoveRequest(source="relative/path", dest="media/x"),
             MoveRequest(source=str(tree["batch"]), dest="../outside"),
-            MoveRequest(source=str(tree["incoming"] / "nope"), dest="x"),
+            MoveRequest(source=str(tree["incoming"] / "nope"), dest="media/x"),
         ]
         for req in bad:
             with pytest.raises(InvalidJobRequestError):
                 await s.media_jobs.submit(req)
         with pytest.raises(InvalidJobRequestError, match="not the root itself"):
-            await s.media_jobs.submit(MoveRequest(source=str(tree["incoming"]), dest="x"))
+            await s.media_jobs.submit(MoveRequest(source=str(tree["incoming"]), dest="media/x"))
         with pytest.raises(InvalidJobRequestError, match="not the root itself"):
-            await s.media_jobs.submit(MoveRequest(source=str(tree["incoming"] / "batch" / ".."), dest="x"))
+            await s.media_jobs.submit(MoveRequest(source=str(tree["incoming"] / "batch" / ".."), dest="media/x"))
         assert (await s.media_jobs.list()).total == 0
 
     run_services(tree, body)
@@ -735,8 +743,8 @@ def test_compilation_keeps_every_clip_whole_and_in_order(tree: dict[str, Path]):
     make_solid(trip / "blue.mkv", "blue", 1.5, "128x96", 10, audio=True)
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
-        sources = ["trip/it's red.mp4", "trip/blue.mkv", "trip/green.mp4", "trip/it's red.mp4"]
-        status, out = await submit_and_run(s, CompilationRequest(sources=sources, output="trip/made/all.mp4"))
+        sources = ["media/trip/it's red.mp4", "media/trip/blue.mkv", "media/trip/green.mp4", "media/trip/it's red.mp4"]
+        status, out = await submit_and_run(s, CompilationRequest(sources=sources, output="media/trip/made/all.mp4"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         r, made = out["result"], trip / "made" / "all.mp4"
         assert (r["clips"], r["width"], r["height"], r["fps"], r["reencoded"]) == (4, 64, 48, 20, True)
@@ -744,10 +752,10 @@ def test_compilation_keeps_every_clip_whole_and_in_order(tree: dict[str, Path]):
         audio = next(st for st in probe_dict(made)["streams"] if st["codec_type"] == "audio")
         assert abs(float(audio["duration"]) - 4.0) < 0.05
         assert [p.name for p in made.parent.iterdir()] == ["all.mp4"]
-        assert [v.vid_path_rel for v in (await s.gallery.directory_page("trip/made")).vids] == ["trip/made/all.mp4"]
+        assert [v.vid_path_rel for v in (await s.gallery.directory_page("media/trip/made")).vids] == ["media/trip/made/all.mp4"]
 
         status, out = await submit_and_run(s, CompilationRequest(
-            sources=sources, output="trip/made/all.mp4", resolution="largest", fps=10, overwrite=True,
+            sources=sources, output="media/trip/made/all.mp4", resolution="largest", fps=10, overwrite=True,
         ))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert [out["result"][k] for k in ("width", "height", "fps")] == [128, 96, 10]
@@ -762,9 +770,9 @@ def test_compilation_of_same_format_clips_is_lossless(tree: dict[str, Path]):
         return [ln.split(",")[-1].strip() for ln in out.splitlines() if not ln.startswith("#")]
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
-        sources = ["trip2/y.mp4", "a/clip1.mp4", "trip/x.mp4"]
-        expected = [h for source in sources for h in frame_hashes(tree["root"] / source)]
-        status, out = await submit_and_run(s, CompilationRequest(sources=sources, output="joined.mp4"))
+        sources = ["media/trip2/y.mp4", "media/a/clip1.mp4", "media/trip/x.mp4"]
+        expected = [h for source in sources for h in frame_hashes(tree["root"].parent / source)]
+        status, out = await submit_and_run(s, CompilationRequest(sources=sources, output="media/joined.mp4"))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert out["result"]["reencoded"] is False
         assert frame_hashes(tree["root"] / "joined.mp4") == expected
@@ -775,36 +783,36 @@ def test_compilation_of_same_format_clips_is_lossless(tree: dict[str, Path]):
 def test_compilation_refuses_to_leave_out_an_unreadable_clip(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         status, out = await submit_and_run(
-            s, CompilationRequest(sources=["a/clip1.mp4", "a/bad.mp4", "trip/x.mp4"], output="a/joined.mp4")
+            s, CompilationRequest(sources=["media/a/clip1.mp4", "media/a/bad.mp4", "media/trip/x.mp4"], output="media/a/joined.mp4")
         )
         assert status is JobStatus.FAILED and out["view"].job.error_code == "unreadable_clip"
-        assert "a/bad.mp4" in out["view"].job.error_message
+        assert "media/a/bad.mp4" in out["view"].job.error_message
         assert not (tree["root"] / "a" / "joined.mp4").exists()
 
     run_services(tree, body)
 
 
 def test_compilation_validation(tree: dict[str, Path]):
-    pair = ["a/clip1.mp4", "trip/x.mp4"]
+    pair = ["media/a/clip1.mp4", "media/trip/x.mp4"]
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         for sources, output, message in [
-            (["a/clip1.mp4", "a/nope.mp4"], "o.mp4", "Video not found: a/nope.mp4"),
-            (["a/clip1.mp4", "trip"], "o.mp4", "Video not found: trip"),
-            (["a/clip1.mp4", "../incoming/batch/new1.mp4"], "o.mp4", "outside"),
+            (["media/a/clip1.mp4", "media/a/nope.mp4"], "media/o.mp4", "Video not found: media/a/nope.mp4"),
+            (["media/a/clip1.mp4", "media/trip"], "media/o.mp4", "Video not found: media/trip"),
+            (["media/a/clip1.mp4", "../incoming/batch/new1.mp4"], "media/o.mp4", "outside"),
             (pair, "../o.mp4", "outside"),
-            (pair, "trip2/y.mp4", "already exists"),
-            (pair, "a/bad.mp4/o.mp4", "not a folder"),
+            (pair, "media/trip2/y.mp4", "already exists"),
+            (pair, "media/a/bad.mp4/o.mp4", "not a folder"),
         ]:
             with pytest.raises(InvalidJobRequestError, match=message):
                 await s.media_jobs.submit(CompilationRequest(sources=sources, output=output))
         with pytest.raises(InvalidJobRequestError, match="can't replace one of the videos"):
-            await s.media_jobs.submit(CompilationRequest(sources=pair, output="a/../trip/x.mp4", overwrite=True))
+            await s.media_jobs.submit(CompilationRequest(sources=pair, output="media/a/../trip/x.mp4", overwrite=True))
 
     run_services(tree, body)
     for bad in ({"sources": pair[:1]}, {"output": "o.mkv"}, {"resolution": "custom", "width": 640}, {"width": 640, "height": 480}):
         with pytest.raises(ValueError):
-            CompilationRequest(**{"sources": pair, "output": "o.mp4", **bad})
+            CompilationRequest(**{"sources": pair, "output": "media/o.mp4", **bad})
 
 
 def test_optical_flow_job_caches_and_resumes(tree: dict[str, Path]):
@@ -824,33 +832,33 @@ def test_optical_flow_job_caches_and_resumes(tree: dict[str, Path]):
 
         # A longer request reuses the 5 cached pairs and renders both videos from the cache.
         status, out = await submit_and_run(s, OpticalFlowRequest(
-            **flow, overlay_output="flow/overlay.mp4", particles_output="flow/particles.mp4",
+            **flow, overlay_output="media/flow/overlay.mp4", particles_output="media/flow/particles.mp4",
             particle_count=200, particle_height=32,
         ))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         r = out["result"]
         assert (r["pairs"], r["flows_cached"], r["flows_computed"], r["frames_written"]) == (11, 5, 6, 11)
         assert r["reindex"]["videos_new"] == 2 and r["reindex"]["directories"] >= 1
-        assert out["view"].target == "flow"
+        assert out["view"].target == "media/flow"
         for name in ("overlay.mp4", "particles.mp4"):
             assert (tree["root"] / "flow" / name).stat().st_size > 0
         assert not list((tree["root"] / "flow").glob(".*"))  # no temporary files left behind
-        assert "flow" in await s.gallery.list_directories()
+        assert "media/flow" in await s.gallery.list_directories()
         log = [ln.message for ln in await s.job_manager.logs(out["view"].job.id, limit=1000)]
         assert any("5 cached, 6 to compute" in m for m in log) and log[-1] == "Finished"
 
         # Everything is cached now; an existing output is only replaced when asked.
         with pytest.raises(InvalidJobRequestError, match="already exists"):
-            await s.media_jobs.submit(OpticalFlowRequest(**flow, overlay_output="flow/overlay.mp4"))
+            await s.media_jobs.submit(OpticalFlowRequest(**flow, overlay_output="media/flow/overlay.mp4"))
         status, out = await submit_and_run(s, OpticalFlowRequest(
-            **flow, overlay_output="flow/overlay.mp4", overlay_overwrite=True,
+            **flow, overlay_output="media/flow/overlay.mp4", overlay_overwrite=True,
         ))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert out["result"]["flows_computed"] == 0 and out["result"]["flows_cached"] == 11
 
         # The former all-output overwrite flag still works for saved older requests.
         status, out = await submit_and_run(s, OpticalFlowRequest(
-            **flow, particles_output="flow/particles.mp4", overwrite=True,
+            **flow, particles_output="media/flow/particles.mp4", overwrite=True,
         ))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
 
@@ -877,11 +885,11 @@ def test_optical_flow_submission_validation(tree: dict[str, Path]):
         inside = str(tree["root"] / "trip" / "x.mp4")
         for req in (
             OpticalFlowRequest(video="/etc/passwd"),
-            OpticalFlowRequest(video="trip/x.mp4"),  # must be absolute
+            OpticalFlowRequest(video="media/trip/x.mp4"),  # must be absolute
             OpticalFlowRequest(video=str(tree["root"] / "trip" / "missing.mp4")),
             OpticalFlowRequest(video=str(tree["root"] / "trip")),  # a folder
             OpticalFlowRequest(video=inside, overlay_output="../escape.mp4"),
-            OpticalFlowRequest(video=inside, particles_output="a/clip1.mp4"),  # exists, no overwrite
+            OpticalFlowRequest(video=inside, particles_output="media/a/clip1.mp4"),  # exists, no overwrite
             OpticalFlowRequest(video=inside, cache_dir="/tmp/elsewhere"),  # outside the allowed roots
             OpticalFlowRequest(video=inside, cache_dir="flow_cache"),  # must be absolute
             OpticalFlowRequest(video=inside, cache_dir=inside),  # a file, not a folder
@@ -962,7 +970,7 @@ def test_transcribe_job_embeds_subtitles_without_duplicate_tracks(
         request = TranscribeRequest(video=video, model="base")
         status, out = await submit_and_run(s, request)
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
-        assert out["view"].kind == "transcribe" and out["view"].target == "trip"
+        assert out["view"].kind == "transcribe" and out["view"].target == "media/trip"
         assert {key: out["result"][key] for key in (
             "video",
             "model",
@@ -1054,10 +1062,10 @@ def test_transcribe_directory_job_reuses_model_and_includes_subdirectories(
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert loads == 1
         assert set(transcribed) == candidates
-        assert out["view"].target == "trip"
+        assert out["view"].target == "media/trip"
         assert out["result"]["files"] == len(candidates)
         assert len(out["result"]["completed_files"]) == len(valid)
-        assert out["result"]["skipped_files"] == ["trip/batch/conflict.mp4"]
+        assert out["result"]["skipped_files"] == ["media/trip/batch/conflict.mp4"]
         assert out["result"]["segments"] == len(valid)
         assert len(out["result"]["warnings"]) == 1
         for video in valid:
@@ -1125,6 +1133,210 @@ def test_api_end_to_end(tree: dict[str, Path]):
             assert client.get(f"/v1/jobs/{accepted['job_id']}/logs", params={"after": "bad"}).status_code == 422
             assert client.post(f"/v1/jobs/{accepted['job_id']}/cancel").json()["status"] == "succeeded"
 
-            assert "/jobs?path=trip" in client.get("/page/trip").text
+            assert "/jobs?path=media/trip" in client.get("/page/media/trip").text
     finally:
         pymongo.MongoClient(MONGO_URL).drop_database(db_name)
+
+
+# --------------------------------------------------------------------------- several libraries
+
+@pytest.fixture
+def films(tree: dict[str, Path], video_cache: dict[str, Path], tmp_path: Path) -> Path:
+    films = tmp_path / "films"
+    (films / "old").mkdir(parents=True)
+    shutil.copy(video_cache["v3"], films / "old" / "f.mp4")
+    return films
+
+
+def snapshot(root: Path) -> dict[str, tuple[int, int]]:
+    return {str(p.relative_to(root)): (p.stat().st_size, p.stat().st_mtime_ns) for p in root.rglob("*")}
+
+
+def test_library_can_be_added_removed_and_added_back(tree: dict[str, Path], films: Path):
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        await submit_and_run(s, ReindexRequest(path="media"))
+        before = snapshot(films)
+
+        added = await s.library_admin.add(LibraryAddRequest(path=str(films)))
+        assert added.library.name == "films" and added.library.folders == 0 and len(added.job_ids) == 1
+        assert (await s.gallery.directory_page("films")).subpages == []  # shown as empty until it is scanned
+        assert [p.page_path_rel for p in (await s.gallery.directory_page(".")).subpages] == ["films", "media"]
+
+        with pytest.raises(LibraryConflictError, match="is using"):  # its scan is still queued
+            await s.library_admin.remove("films")
+        assert (await s.library_admin.list()).items[0].name == "films"
+
+        await s.worker.run_once()
+        assert [v.vid_path_rel for v in (await s.gallery.directory_page("films/old")).vids] == ["films/old/f.mp4"]
+        assert {lib.name: lib.videos for lib in (await s.library_admin.list()).items}["films"] == 1
+        await s.folder_favorites.add("films/old")
+
+        removed = await s.library_admin.remove("films")
+        assert removed.folders_removed == 2 and snapshot(films) == before
+        assert not [d for d in await s.gallery.list_directories() if d.startswith("films")]
+        assert "media/trip" in await s.gallery.list_directories()
+        assert await s.folder_favorites.list_all() == []
+        with pytest.raises(InvalidJobRequestError, match="no library named"):
+            await s.media_jobs.submit(ReindexRequest(path="films"))
+
+        await s.library_admin.add(LibraryAddRequest(path=str(films)))
+        await s.worker.run_once()
+        assert await s.folder_favorites.list_all() == ["films/old"]  # favorites come back with the library
+
+    run_services(tree, body, site_library_roots=[films.parent])
+
+
+def test_jobs_work_across_libraries(tree: dict[str, Path], films: Path):
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        await s.library_admin.add(LibraryAddRequest(path=str(films), name="Old films", scan=False))
+        status, out = await submit_and_run(s, ReindexRequest(path="."))
+        assert status is JobStatus.SUCCEEDED and out["result"]["directories"] == 8 and out["view"].target == "."
+        assert "warnings" not in out["result"]
+        await s.folder_favorites.add("media/trip")
+
+        status, out = await submit_and_run(s, MoveItemRequest(path="media/trip", dest="Old films/old"))
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert (films / "old" / "trip" / "x.mp4").is_file() and not (tree["root"] / "trip").exists()
+        dirs = set(await s.gallery.list_directories())
+        assert "Old films/old/trip/batch" in dirs and "media/trip" not in dirs
+        assert await s.folder_favorites.list_all() == ["Old films/old/trip"]
+
+        status, out = await submit_and_run(
+            s, CompilationRequest(sources=["media/a/clip1.mp4", "Old films/old/f.mp4"], output="media/both.mp4"),
+        )
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+
+        for request in (MoveItemRequest(path="Old films", dest="media"), DeleteItemRequest(path="Old films")):
+            with pytest.raises(InvalidJobRequestError, match="folder of library"):
+                await s.media_jobs.submit(request)
+
+    run_services(tree, body, site_library_roots=[films.parent])
+
+
+def test_unavailable_library_keeps_its_index(tree: dict[str, Path], films: Path):
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        await s.library_admin.add(LibraryAddRequest(path=str(films), scan=False))
+        await submit_and_run(s, ReindexRequest(path="."))
+        films.rename(films.with_name("unplugged"))
+
+        status, out = await submit_and_run(s, ReindexRequest(path="."))
+        assert status is JobStatus.SUCCEEDED and out["result"]["directories"] == 6
+        assert len(out["result"]["warnings"]) == 1 and "films was skipped" in out["result"]["warnings"][0]
+        assert "films/old" in await s.gallery.list_directories()
+        view = {lib.name: lib for lib in (await s.library_admin.list()).items}["films"]
+        assert view.available is False and view.videos == 1
+        with pytest.raises(InvalidJobRequestError, match="not available"):  # would create the folder on another disk
+            await s.media_jobs.submit(MoveItemRequest(path="media/a", dest="films/new"))
+        assert not films.exists()
+
+    run_services(tree, body, site_library_roots=[films.parent])
+
+
+def test_move_source_holding_a_library_is_refused(tree: dict[str, Path]):
+    library = tree["batch"] / "sub"
+    link = tree["incoming"] / "link"
+    link.symlink_to(tree["batch"])
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        await s.library_admin.add(LibraryAddRequest(path=str(library), scan=False))
+        for source in (tree["batch"], library, link):
+            with pytest.raises(InvalidJobRequestError, match="folder of library 'sub'"):
+                await s.media_jobs.submit(MoveRequest(source=str(source), dest="media/x"))
+        assert (library / "new2.mp4").is_file()
+
+    run_services(tree, body)
+
+
+def test_initial_root_is_added_once(tree: dict[str, Path]):
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        config = ServerConfig.from_settings(settings_for(tree, db))
+        await s.library_admin.remove("media")
+        restarted = await build_services(config, client[db])
+        assert restarted.libraries.items == ()  # removing it survives a restart
+        await restarted.library_admin.add(LibraryAddRequest(path=str(tree["root"]), name="Home", scan=False))
+
+        await s.libraries.refresh()  # what every request does: changes made by another process apply
+        assert [r.name for r in s.libraries.items] == ["Home"]
+
+    run_services(tree, body)
+
+
+def test_single_root_database_is_upgraded_once(tree: dict[str, Path]):
+    old = datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
+    graph = {"nodes": [{"kind": "input", "id": "in", "name": "in", "sample_path": "trip/x.mp4"}], "edges": []}
+
+    async def main() -> None:
+        name = f"test_media_jobs_{uuid.uuid4().hex[:8]}"
+        client: pymongo.AsyncMongoClient = pymongo.AsyncMongoClient(MONGO_URL)
+        db = client[name]
+        try:
+            await db["favorite_folders"].insert_many([{"_id": "trip", "created_at": old}, {"_id": "media/trip", "created_at": old}])
+            await db["playback_telemetry"].insert_many([
+                {"_id": "1", "video_path": "trip/x.mp4", "directory_path": "trip", "received_at": old},
+                {"_id": "2", "video_path": "y.mp4", "directory_path": ".", "received_at": old},
+            ])
+            await db["studio_graphs"].insert_one({
+                "_id": "g", "name": "G", "name_key": "g", "graph": graph, "revision": 1, "created_at": old, "updated_at": old,
+            })
+            await db["jobs"].insert_one({
+                "_id": "j", "job_type": "media.move_item.v1", "scope_id": str(tree["root"].resolve()), "status": "queued",
+                "max_attempts": 3, "attempt_count": 0, "available_at": old, "created_at": old, "updated_at": old, "attempts": [],
+                "cancel_requested_at": None,
+            })
+            await db["media_jobs"].insert_one(MediaJobRecord(
+                job_id="j", job_type="media.move_item.v1", target_path=".",
+                params={"path": "trip/x.mp4", "dest": ".", "name": "moved.mp4"},
+            ).model_dump(by_alias=True))
+
+            config = ServerConfig.from_settings(settings_for(tree, name))
+            with pytest.raises(LibrarySetupError, match="SITE_ROOT_PATH"):
+                await build_services(dataclasses.replace(config, root_path=None), db)
+
+            await build_services(config, db)
+            services = await build_services(config, db)  # a second start changes nothing more
+
+            # A folder that already had the library's name is still told apart from an upgraded path.
+            assert set(await services.folder_favorites.list_all()) == {"media/trip", "media/media/trip"}
+            telemetry = {d["_id"]: (d["video_path"], d["directory_path"]) async for d in db["playback_telemetry"].find()}
+            assert telemetry == {"1": ("media/trip/x.mp4", "media/trip"), "2": ("media/y.mp4", "media")}
+            saved = await services.studio.get_graph("g")
+            assert saved.graph.nodes[0].sample_path == "media/trip/x.mp4"  # type: ignore[union-attr]
+
+            await services.worker.run_once()  # the job queued before the upgrade still runs
+            view = await services.media_jobs.get("j")
+            assert view.job.status == "succeeded" and view.target == "media", view.job.error_message
+            assert (tree["root"] / "moved.mp4").is_file()
+        finally:
+            await client.drop_database(name)
+            await client.aclose()
+
+    asyncio.run(main())
+
+
+def test_library_http_api(tree: dict[str, Path], films: Path):
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import create_app
+    from mediatools.client import GalleryClient, GalleryClientError
+
+    db_name = f"test_media_api_{uuid.uuid4().hex[:8]}"
+    app = create_app(settings_for(tree, db_name, site_run_worker=False, site_library_roots=[films]))
+    try:
+        with TestClient(app) as client:
+            assert "text/html" in client.get("/libraries").headers["content-type"]
+            sdk = GalleryClient(http_client=client)
+            assert [lib.name for lib in sdk.list_libraries()] == ["media"]
+            for bad, status in [
+                ({"path": "/etc"}, 422), ({"path": str(films / "nope")}, 422), ({"path": str(films), "name": "a/b"}, 422),
+                ({"path": str(tree["root"] / "trip")}, 409), ({"path": str(films), "name": "MEDIA"}, 409),
+            ]:
+                assert client.post("/api/libraries", json=bad).status_code == status, bad
+            assert sdk.add_library(str(films), "Old films", scan=False).job_ids == []
+            assert client.get("/video/Old%20films/old/f.mp4").status_code == 200
+            assert sdk.remove_library("Old films").path == str(films)
+            assert client.get("/video/Old%20films/old/f.mp4").status_code == 404 and (films / "old" / "f.mp4").is_file()
+            with pytest.raises(GalleryClientError, match="no library named"):
+                sdk.remove_library("Old films")
+    finally:
+        with pymongo.MongoClient(MONGO_URL) as mongo:
+            mongo.drop_database(db_name)

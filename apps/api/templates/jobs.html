@@ -74,7 +74,8 @@
         </a>
         <nav class="appnav" aria-label="Primary">
             <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
-            <a href="/browse" title="Browse all files"><i class="fas fa-folder-tree" aria-hidden="true"></i><span class="label">Library</span></a>
+            <a href="/browse" title="Browse all files"><i class="fas fa-folder-tree" aria-hidden="true"></i><span class="label">Browse</span></a>
+            <a href="/libraries" title="Add or remove libraries"><i class="fas fa-hard-drive" aria-hidden="true"></i><span class="label">Libraries</span></a>
             <a href="/upload" title="Upload files"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i><span class="label">Upload</span></a>
             <a href="/jobs" aria-current="page" title="Background jobs"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
             <a href="/telemetry" title="Playback telemetry"><i class="fas fa-chart-line" aria-hidden="true"></i><span class="label">Telemetry</span></a>
@@ -106,7 +107,7 @@
                     <select id="kind">
                         <option value="reindex">Rescan index</option>
                         <option value="cleanup">Clean up videos</option>
-                        <option value="move">Move into gallery + rescan</option>
+                        <option value="move">Move into library + rescan</option>
                         <option value="montage">Create montage</option>
                         <option value="compilation">Compile clips in order</option>
                         <option value="optical_flow">Optical flow</option>
@@ -118,17 +119,17 @@
                         <option value="delete_item" data-rerun-only hidden>Delete item (run again)</option>
                     </select>
                 </label>
-                <label data-for="reindex thumbnails convert_mp4 cleanup">Directory (relative to gallery root)
+                <label data-for="reindex thumbnails convert_mp4 cleanup">Folder (starts with the library name; . for every library)
                     <span class="field"><input type="text" id="path" value="."><button type="button" data-pick="path">Browse&hellip;</button></span>
                 </label>
-                <label data-for="move_item delete_item">Item path (relative to gallery root)
+                <label data-for="move_item delete_item">Item (starts with the library name)
                     <span class="field"><input type="text" id="itemPath"><button type="button" data-pick="itemPath">Browse item&hellip;</button></span>
                 </label>
                 <label data-for="move">Source directory (absolute)
                     <span class="field"><input type="text" id="source" placeholder="/path/inside/an/allowed/root"><button type="button" data-pick="source">Browse&hellip;</button></span>
                 </label>
-                <label data-for="move">Destination (relative to gallery root; created if missing)
-                    <span class="field"><input type="text" id="dest" placeholder="new/folder"><button type="button" data-pick="dest">Browse&hellip;</button></span>
+                <label data-for="move">Destination (starts with the library name; created if missing)
+                    <span class="field"><input type="text" id="dest" placeholder="Library/new/folder"><button type="button" data-pick="dest">Browse&hellip;</button></span>
                 </label>
                 <label data-for="move">Parallel workers
                     <input type="number" id="workers" value="4" min="1" max="16">
@@ -141,7 +142,7 @@
                 <label class="check"><input type="checkbox" id="thumbOnlyOverwrite"> Regenerate existing thumbnails</label>
             </div>
             <div class="row" data-for="move_item" style="margin-top: 0.75rem">
-                <label>Destination folder (relative to gallery root)
+                <label>Destination folder (starts with the library name)
                     <span class="field"><input type="text" id="itemDest" value="."><button type="button" data-pick="itemDest">Browse&hellip;</button></span>
                 </label>
                 <label>New name (optional)
@@ -197,8 +198,8 @@
                 <fieldset>
                     <legend>Montage</legend>
                     <div class="grid">
-                        <label class="wide">Output file (relative to gallery root, .mp4)
-                            <span class="field"><input type="text" id="mOutput" placeholder="montages/trip.mp4"><button type="button" data-pick="mOutput">Browse&hellip;</button></span>
+                        <label class="wide">Output file (library/folder/name.mp4)
+                            <span class="field"><input type="text" id="mOutput" placeholder="Library/montages/trip.mp4"><button type="button" data-pick="mOutput">Browse&hellip;</button></span>
                         </label>
                         <label>Length by
                             <select id="mMode">
@@ -285,8 +286,8 @@
                 <fieldset>
                     <legend><label class="check"><input type="checkbox" id="fOverlayEnabled" checked> Overlay video</label></legend>
                     <div class="grid" id="fOverlayFields">
-                        <label class="wide">Output path (relative to gallery root, .mp4)
-                            <span class="field"><input type="text" id="fOverlay" placeholder="optical_flow/clip_overlay.mp4"><button type="button" data-pick="fOverlay">Browse&hellip;</button></span>
+                        <label class="wide">Output file (library/folder/name.mp4)
+                            <span class="field"><input type="text" id="fOverlay" placeholder="Library/optical_flow/clip_overlay.mp4"><button type="button" data-pick="fOverlay">Browse&hellip;</button></span>
                         </label>
                         <label>Color opacity <input type="number" id="fAlpha" value="0.5" min="0" max="1" step="0.05"></label>
                         <label>Full-brightness flow (px) <input type="number" id="fMaxFlow" min="0.01" step="any" placeholder="2% of width"></label>
@@ -301,8 +302,8 @@
                 <fieldset>
                     <legend><label class="check"><input type="checkbox" id="fParticlesEnabled" checked> Particle video</label></legend>
                     <div class="grid" id="fParticlesFields">
-                        <label class="wide">Output path (relative to gallery root, .mp4)
-                            <span class="field"><input type="text" id="fParticles" placeholder="optical_flow/clip_particles.mp4"><button type="button" data-pick="fParticles">Browse&hellip;</button></span>
+                        <label class="wide">Output file (library/folder/name.mp4)
+                            <span class="field"><input type="text" id="fParticles" placeholder="Library/optical_flow/clip_particles.mp4"><button type="button" data-pick="fParticles">Browse&hellip;</button></span>
                         </label>
                         <label>Particles <input type="number" id="fPCount" value="4000" min="1" max="100000"></label>
                         <label>Lifetime (frames) <input type="number" id="fPLifetime" value="90" min="1" max="10000"></label>
@@ -336,13 +337,13 @@
                             </select>
                         </label>
                         <label class="wide" data-transcribe-mode="video">Video (absolute path)
-                            <input type="text" id="tVideo" placeholder="/path/to/gallery/clip.mp4">
+                            <input type="text" id="tVideo" placeholder="/path/to/library/clip.mp4">
                             <span class="field">
                                 <button type="button" class="small" data-pick="tVideo">Choose from gallery&hellip;</button>
                             </span>
                         </label>
                         <label class="wide" data-transcribe-mode="directory">Directory (absolute path)
-                            <input type="text" id="tDirectory" placeholder="/path/to/gallery">
+                            <input type="text" id="tDirectory" placeholder="/path/to/library">
                             <span class="field">
                                 <button type="button" class="small" data-pick="tDirectory">Choose from gallery&hellip;</button>
                             </span>
@@ -384,11 +385,11 @@
                 </fieldset>
                 <fieldset id="sInputsBox" class="hidden">
                     <legend>Inputs</legend>
-                    <p class="muted" style="margin: 0 0 var(--s-3); font-size: 13px">One file per line, relative to the gallery root or absolute inside a source root. Give <b>several files for one input</b> to run the graph once per file.</p>
+                    <p class="muted" style="margin: 0 0 var(--s-3); font-size: 13px">One file per line, starting with the library name, or absolute inside a source root. Give <b>several files for one input</b> to run the graph once per file.</p>
                     <div class="grid" id="sInputs"></div>
                 </fieldset>
                 <fieldset id="sOutputsBox" class="hidden">
-                    <legend>Outputs (relative to gallery root)</legend>
+                    <legend>Outputs (paths start with the library name)</legend>
                     <p class="muted" style="margin: 0 0 var(--s-3); font-size: 13px">File names may use <code>{stem}</code> <code>{name}</code> <code>{ext}</code> <code>{graph}</code> <code>{n}</code> <code>{date}</code> <code>{output}</code>.</p>
                     <div class="grid" id="sOutputs"></div>
                 </fieldset>
@@ -480,8 +481,10 @@ function errorText(body, fallback) {
 
 // ---------------------------------------------------------------- folder picker
 let copyRoots = [];
-let galleryRoot = null;
+let pickerRoots = [];  // libraries and source roots, from /api/fs/roots
 let cfgFlowCache = null;
+// A folder for outputs that have no input video in a library to go next to.
+const fallbackDir = (name) => [pickerRoots.find(r => r.scope === 'gallery')?.name, name].filter(Boolean).join('/');
 const baseName = (p) => p.replace(/\/+$/, '').split('/').pop();
 
 function destFor(rel) {
@@ -493,7 +496,7 @@ function destFor(rel) {
 function suggestFlowOutputs(videoPath, rel) {
     const name = baseName(videoPath);
     const stem = name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
-    const dir = rel != null ? rel.split('/').slice(0, -1).join('/') : 'optical_flow';
+    const dir = rel != null ? rel.split('/').slice(0, -1).join('/') : fallbackDir('optical_flow');
     const out = (suffix) => [dir, `${stem}_${suffix}.mp4`].filter(Boolean).join('/');
     $('fOverlay').value = out('overlay');
     $('fParticles').value = out('particles');
@@ -731,7 +734,7 @@ async function queue(kind) {
         return data.jobs.map(j => j.job_id);
     }
     const body = buildRequest(kind);
-    if (kind === 'cleanup' && !body.dry_run && !confirm(`Permanently delete matching files under "${body.path}"?`)) return null;
+    if (kind === 'cleanup' && !body.dry_run && !confirm(`Permanently delete matching files ${body.path === '.' ? 'in every library' : `under "${body.path}"`}?`)) return null;
     if (kind === 'move' && !confirm(`Move everything from\n${body.source}\ninto\n${body.dest}?\nThe source folder is removed afterwards. Files whose names clash with different files already there are kept under a numbered name.`)) return null;
     if (kind === 'move_item' && !confirm(`Move "${body.path}" into "${body.dest}" with the same settings?`)) return null;
     if (kind === 'delete_item' && !confirm(`Permanently delete "${body.path}"? This can't be undone.`)) return null;
@@ -875,7 +878,7 @@ async function chooseGraph() {
         if (!compiled.outputs.length) { info.replaceChildren(el('span', { class: 'danger' }, 'This graph has no output node. '), open); return; }
         Object.assign(ST, { doc, name, graphId: type === 'saved' ? id : null, compiled, inputs: {}, outputs: {}, params: {} });
         for (const i of compiled.inputs) ST.inputs[i.node] = i.sample_path ? [i.sample_path] : [];
-        for (const o of compiled.outputs) ST.outputs[o.node] = { dir: 'studio', name: o.filename, dirTouched: false };
+        for (const o of compiled.outputs) ST.outputs[o.node] = { dir: fallbackDir('studio'), name: o.filename, dirTouched: false };
         info.replaceChildren(description ? `${description} ` : '', open);
         renderStudio();
     } catch (e) {
@@ -909,7 +912,7 @@ function addInputFile(node, path) {
 function renderStudio() {
     const c = ST.compiled;
     $('sInputs').replaceChildren(...c.inputs.map(i => {
-        const area = el('textarea', { id: `sIn-${i.node}`, rows: '2', spellcheck: 'false', placeholder: 'trips/clip.mp4' });
+        const area = el('textarea', { id: `sIn-${i.node}`, rows: '2', spellcheck: 'false', placeholder: 'Library/trips/clip.mp4' });
         area.value = ST.inputs[i.node].join('\n');
         area.addEventListener('input', () => { ST.inputs[i.node] = area.value.split('\n').map(x => x.trim()).filter(Boolean); updateStudio(); });
         const pick = (scope) => FolderPicker.open({
@@ -963,7 +966,7 @@ function updateStudio() {
     const first = primary ? ST.inputs[primary.node][0] : null;
     for (const o of c.outputs) {
         const r = ST.outputs[o.node];
-        if (!r.dirTouched) { r.dir = first && !first.startsWith('/') ? dirOf(first) : 'studio'; $(`sDir-${o.node}`).value = r.dir; }
+        if (!r.dirTouched) { r.dir = first && !first.startsWith('/') ? dirOf(first) : fallbackDir('studio'); $(`sDir-${o.node}`).value = r.dir; }
     }
     const { items, error } = studioItems();
     $('sSummary').className = error ? 'danger' : 'muted';
@@ -1341,7 +1344,7 @@ async function init() {
         copyRoots = cfg.copy_source_roots;
         cfgFlowCache = cfg.flow_cache_path;
         $('workerOff').classList.toggle('hidden', cfg.worker_enabled);
-        galleryRoot = (await (await fetch('/api/fs/roots')).json()).find(r => r.scope === 'gallery')?.path ?? null;
+        pickerRoots = await FolderPicker.loadRoots();
     } catch (e) { /* config is optional for rendering */ }
     document.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => openPicker(b.dataset.pick)));
     $('kind').addEventListener('change', updateForm);
@@ -1374,8 +1377,9 @@ async function init() {
     }]));
     const wantKind = [...$('kind').options].some(o => o.value === query.get('kind') && o.dataset.rerunOnly == null);
     if (wantKind) $('kind').value = query.get('kind');
-    // From the gallery's "Optical flow..." menu: the video path is relative to the gallery root.
+    // From the gallery's "Optical flow..." menu: the video is given as a gallery path (`Library/folder/clip.mp4`).
     const videoRel = query.get('video_rel');
+    const absolute = videoRel ? FolderPicker.absolutePath(pickerRoots, videoRel) : null;
     if (query.get('kind') === 'studio') {
         const graphId = query.get('graph');
         if (graphId) {
@@ -1386,8 +1390,7 @@ async function init() {
                 $('formMsg').textContent = e.message;
             }
         }
-    } else if (videoRel && galleryRoot) {
-        const absolute = `${galleryRoot.replace(/\/+$/, '')}/${videoRel}`;
+    } else if (absolute) {
         if (query.get('kind') === 'transcribe') {
             $('tMode').value = 'video';
             $('tVideo').value = absolute;

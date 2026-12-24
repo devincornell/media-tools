@@ -3,11 +3,14 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime
+import json
 import os
 import shlex
 import typing
 import uuid
 from pathlib import Path
+
+import pydantic
 
 from ...contracts import JobAccepted, MediaJobPage
 from ...contracts.studio import (
@@ -23,6 +26,7 @@ from ...contracts.studio import (
     MediaEntry,
     MediaListing,
     SavedGraphView,
+    StudioGraphFile,
     StudioRunAccepted,
     StudioRunItem,
     StudioRunRequest,
@@ -43,6 +47,7 @@ from ...video.ffmpeg.filtergraph import (
     FilterNode,
     FilterSpec,
     GraphRef,
+    Issue,
     compile_graph,
     graph_interface,
     import_command,
@@ -55,8 +60,9 @@ from ..errors import (
     MediaFileNotFoundError,
     PathOutsideRootError,
 )
+from ..libraries import Libraries
 from ..media_jobs import STUDIO_RENDER, MediaJobService
-from ..paths import resolve_allowed_source, resolve_under_root
+from ..paths import resolve_allowed_source
 from .examples import EXAMPLES
 
 MAX_REFS = 64
@@ -99,7 +105,7 @@ def _summary(record: FilterGraphRecord, doc: FilterGraphDoc) -> dict[str, typing
 class StudioService:
     '''Filter catalog, saved-graph library, compilation and render jobs for the studio.'''
 
-    root_path: Path
+    libraries: Libraries
     source_roots: tuple[Path, ...]
     catalog: FilterCatalog
     store: GraphStore
@@ -144,8 +150,42 @@ class StudioService:
         return CompileView(**compiled.model_dump(), command=compiled.preview())
 
     async def import_text(self, text: str) -> ImportResult:
+        if text.lstrip().startswith("{"):
+            return await self._import_json(text)
         doc, issues = await asyncio.to_thread(import_command, text, self.catalog)
         return ImportResult(graph=doc, issues=issues)
+
+    async def _import_json(self, text: str) -> ImportResult:
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError as e:
+            return ImportResult(
+                graph=FilterGraphDoc(),
+                issues=[Issue(level="error", message=f"Graph file is not valid JSON: {e.msg}.")],
+            )
+        if not isinstance(raw, dict):
+            return ImportResult(
+                graph=FilterGraphDoc(),
+                issues=[Issue(level="error", message="Graph file JSON must be an object.")],
+            )
+
+        try:
+            if "graph" in raw or "format" in raw:
+                graph_file = StudioGraphFile.model_validate(raw)
+                doc = graph_file.graph
+                name, description, tags = graph_file.name, graph_file.description, graph_file.tags
+            else:
+                doc = FilterGraphDoc.model_validate(raw)
+                name, description, tags = None, "", []
+        except pydantic.ValidationError as e:
+            issues = []
+            for error in e.errors(include_url=False)[:20]:
+                location = ".".join(str(part) for part in error["loc"])
+                issues.append(Issue(level="error", message=f"{location or 'graph file'}: {error['msg']}"))
+            return ImportResult(graph=FilterGraphDoc(), issues=issues)
+
+        compiled = await self._compile(doc)
+        return ImportResult(graph=doc, issues=compiled.issues, name=name, description=description, tags=tags)
 
     async def _compile(self, doc: FilterGraphDoc, values: typing.Mapping[str, str] | None = None) -> CompiledGraph:
         refs = await self._load_refs(doc)
@@ -253,7 +293,7 @@ class StudioService:
         for _, outputs in plans:
             for path in outputs.values():
                 if path in seen:
-                    raise InvalidJobRequestError(f"Two runs would write the same file: {path.relative_to(self.root_path)}")
+                    raise InvalidJobRequestError(f"Two runs would write the same file: {self.libraries.rel(path)}")
                 seen.add(path)
 
         batch_id = uuid.uuid4().hex[:12]
@@ -262,7 +302,7 @@ class StudioService:
         accepted = []
         for i, (item, (inputs, outputs)) in enumerate(zip(req.items, plans)):
             job_id = new_job_id()
-            out_rel = {n: str(p.relative_to(self.root_path)) for n, p in outputs.items()}
+            out_rel = {n: self.libraries.rel(p) for n, p in outputs.items()}
             command = compiled.ffmpeg_command({n: str(p) for n, p in inputs.items()}, {n: str(p) for n, p in outputs.items()},
                                        overwrite=req.overwrite)
             params: dict[str, typing.Any] = {
@@ -278,7 +318,7 @@ class StudioService:
             await self.records.insert(MediaJobRecord(
                 job_id=job_id,
                 job_type=STUDIO_RENDER,
-                target_path=str(next(iter(outputs.values())).parent.relative_to(self.root_path)),
+                target_path=self.libraries.rel(next(iter(outputs.values())).parent),
                 params=params,
             ))
             job = await self.jobs.submit(STUDIO_RENDER, job_id=job_id, max_attempts=self.max_attempts)
@@ -292,8 +332,8 @@ class StudioService:
             if not raw:
                 raise InvalidJobRequestError(f"Choose a file for input '{inp.name}'.")
             try:
-                path = (resolve_allowed_source(raw, (self.root_path, *self.source_roots)) if os.path.isabs(raw)
-                        else resolve_under_root(self.root_path, raw))
+                path = (resolve_allowed_source(raw, (*self.libraries.roots, *self.source_roots)) if os.path.isabs(raw)
+                        else self.libraries.resolve(raw))
             except PathOutsideRootError as e:
                 raise InvalidJobRequestError(str(e)) from e
             if not path.is_file():
@@ -305,7 +345,7 @@ class StudioService:
             if not raw:
                 raise InvalidJobRequestError(f"Choose a file name for output '{out.name}'.")
             try:
-                path = resolve_under_root(self.root_path, raw)
+                path = self.libraries.resolve_available(raw)
             except PathOutsideRootError as e:
                 raise InvalidJobRequestError(str(e)) from e
             if path.suffix.lower() not in OUTPUT_SUFFIXES:
@@ -344,7 +384,9 @@ class StudioService:
         return await asyncio.to_thread(self._media, rel)
 
     def _media(self, rel: str) -> MediaListing:
-        folder = resolve_under_root(self.root_path, rel)
+        if self.libraries.is_top(rel):
+            return MediaListing(path=".", parent=None, dirs=sorted(r.name for r in self.libraries.items), files=[], truncated=False)
+        folder = self.libraries.resolve(rel)
         if not folder.is_dir():
             raise MediaFileNotFoundError(f"Folder not found: {rel}")
         dirs: list[str] = []
@@ -364,10 +406,10 @@ class StudioService:
                 if entry.is_dir():
                     dirs.append(entry.name)
                 elif entry.is_file() and (kind := MEDIA_KINDS.get(os.path.splitext(entry.name)[1].lower())):
-                    path = str((folder / entry.name).relative_to(self.root_path))
+                    path = self.libraries.rel(folder / entry.name)
                     files.append(MediaEntry(name=entry.name, path=path, kind=kind, size=entry.stat().st_size))
             except OSError:
                 continue
-        here = str(folder.relative_to(self.root_path))
-        parent = None if folder == self.root_path else str(folder.parent.relative_to(self.root_path))
+        here = self.libraries.rel(folder)
+        parent = here.rpartition("/")[0] or "."
         return MediaListing(path=here, parent=parent, dirs=dirs, files=files, truncated=truncated)

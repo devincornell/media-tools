@@ -12,7 +12,7 @@ class _Contract(BaseModel):
 class VideoSummary(_Contract):
     '''A single indexed video shown on a directory page.'''
 
-    vid_path_rel: Annotated[str, Field(description="Video path relative to the gallery root; also the `/video/{path}` URL suffix.")]
+    vid_path_rel: Annotated[str, Field(description="Video path, starting with the library name; also the `/video/{path}` URL suffix.")]
     file_name: Annotated[str, Field(description="Actual file name, including its extension.")]
     absolute_path: Annotated[str, Field(description="Absolute filesystem path of the indexed video.")]
     thumb_exists: Annotated[bool, Field(description="Whether a GIF thumbnail exists for `hash` under the thumbnail directory.")]
@@ -79,7 +79,7 @@ class SubtitleTrackPage(_Contract):
 class ImageSummary(_Contract):
     '''A single indexed image shown on a directory page.'''
 
-    img_path_rel: Annotated[str, Field(description="Image path relative to the gallery root; also the `/file/{path}` URL suffix.")]
+    img_path_rel: Annotated[str, Field(description="Image path, starting with the library name; also the `/file/{path}` URL suffix.")]
     title: Annotated[str, Field(description="Human-readable title derived from the file name.")]
     aspect: Annotated[float, Field(description="Width divided by height; 1.0 if unknown.")]
 
@@ -87,7 +87,7 @@ class ImageSummary(_Contract):
 class SubdirectorySummary(_Contract):
     '''A direct subdirectory of the directory being displayed.'''
 
-    page_path_rel: Annotated[str, Field(description="Subdirectory path relative to the gallery root; also the `/page/{path}` URL suffix.")]
+    page_path_rel: Annotated[str, Field(description="Subdirectory path, starting with the library name; also the `/page/{path}` URL suffix.")]
     idx: Annotated[str, Field(description="HTML-safe identifier derived from the directory name.")]
     name: Annotated[str, Field(description="Human-readable directory name.")]
     num_vids: Annotated[int, Field(description="Number of videos directly in this subdirectory.")]
@@ -100,7 +100,7 @@ class SubdirectorySummary(_Contract):
 class DirectoryPage(_Contract):
     '''Everything needed to display one indexed directory.'''
 
-    page_path_rel: Annotated[str, Field(description="Directory path relative to the gallery root (`.` for the root).")]
+    page_path_rel: Annotated[str, Field(description="Directory path, starting with the library name (`.` for the list of libraries).")]
     idx: Annotated[str, Field(description="HTML-safe identifier derived from the directory name.")]
     name: Annotated[str, Field(description="Human-readable directory name.")]
     files_size_str: Annotated[str, Field(description="Human-readable total size of videos and images directly in this directory.")]
@@ -114,22 +114,22 @@ class DirectoryPage(_Contract):
 
 
 class PathList(_Contract):
-    '''A list of paths relative to the gallery root.'''
+    '''A list of paths, starting with the library name.'''
 
-    paths: Annotated[list[str], Field(description="Paths relative to the gallery root.")]
+    paths: Annotated[list[str], Field(description="Paths, starting with the library name.")]
 
 
 class StreamSource(_Contract):
     '''One video a random-clip stream can sample from.'''
 
-    path: Annotated[str, Field(description="Video path relative to the gallery root (serve it from `/video/{path}`).")]
+    path: Annotated[str, Field(description="Video path, starting with the library name (serve it from `/video/{path}`).")]
     duration: Annotated[float, Field(description="Length in seconds.")]
 
 
 class StreamSources(_Contract):
     '''Browser-playable videos in a folder and all its subfolders.'''
 
-    folder: Annotated[str, Field(description="Folder relative to the gallery root.")]
+    folder: Annotated[str, Field(description="Folder, starting with the library name (`.` for every library).")]
     items: Annotated[list[StreamSource], Field(description="Videos with a known duration.")]
     total_duration: Annotated[float, Field(description="Sum of all durations in seconds.")]
 
@@ -144,7 +144,7 @@ class FavoriteState(_Contract):
 class FolderFavoriteState(_Contract):
     '''Favorite status of one folder.'''
 
-    path: Annotated[str, Field(description="Folder path relative to the gallery root.")]
+    path: Annotated[str, Field(description="Folder path, starting with the library name.")]
     is_favorite: Annotated[bool, Field(description="Whether the folder is starred after the request.")]
 
 

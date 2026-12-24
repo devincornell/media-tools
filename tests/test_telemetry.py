@@ -11,9 +11,9 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
 
-from apps.api.dependencies import get_telemetry
+from apps.api.dependencies import get_telemetry, refresh_libraries
 from apps.api.main import create_app
-from mediatools.application import PathOutsideRootError, TelemetryService
+from mediatools.application import Libraries, PathOutsideRootError, TelemetryService
 from mediatools.contracts import (
     PathTelemetrySummary,
     TelemetryDashboard,
@@ -65,9 +65,9 @@ class FakeTelemetryStore:
             ),
             videos=[
                 VideoTelemetrySummary(
-                    video_path="trip/beach.mp4",
+                    video_path="gallery/trip/beach.mp4",
                     video_title="Beach",
-                    directory_path="trip",
+                    directory_path="gallery/trip",
                     watch_seconds=42.0,
                     play_count=2,
                     session_count=1,
@@ -82,7 +82,7 @@ class FakeTelemetryStore:
             ],
             paths=[
                 PathTelemetrySummary(
-                    path="trip",
+                    path="gallery/trip",
                     watch_seconds=42.0,
                     play_count=2,
                     session_count=1,
@@ -99,7 +99,7 @@ class FakeTelemetryStore:
         )
 
 
-def event(video_path: str = "trip/beach.mp4") -> TelemetryEvent:
+def event(video_path: str = "gallery/trip/beach.mp4") -> TelemetryEvent:
     return TelemetryEvent(
         event_id="event-1",
         session_id="session-1",
@@ -123,12 +123,13 @@ def store() -> FakeTelemetryStore:
 def service(tmp_path: Path, store: FakeTelemetryStore) -> TelemetryService:
     root = tmp_path / "gallery"
     root.mkdir()
-    return TelemetryService(root_path=root, store=store)
+    return TelemetryService(libraries=Libraries.of(gallery=root), store=store)
 
 
 @pytest.fixture
 def client(service: TelemetryService) -> TestClient:
     app = create_app()
+    app.dependency_overrides[refresh_libraries] = lambda: None
     app.dependency_overrides[get_telemetry] = lambda: service
     return TestClient(app)
 
@@ -137,14 +138,14 @@ def test_service_normalizes_path_and_derives_directory(
     service: TelemetryService,
     store: FakeTelemetryStore,
 ):
-    assert asyncio.run(service.record(event("trip/other/../beach.mp4")))
+    assert asyncio.run(service.record(event("gallery/trip/other/../beach.mp4")))
     stored, directory, received_at = store.events[0]
-    assert stored.video_path == "trip/beach.mp4"
-    assert directory == "trip"
+    assert stored.video_path == "gallery/trip/beach.mp4"
+    assert directory == "gallery/trip"
     assert received_at.tzinfo == datetime.UTC
 
 
-@pytest.mark.parametrize("path", [".", "../outside.mp4", "/tmp/outside.mp4"])
+@pytest.mark.parametrize("path", [".", "gallery", "../outside.mp4", "/tmp/outside.mp4"])
 def test_service_rejects_non_file_or_outside_paths(
     service: TelemetryService, path: str
 ):
@@ -157,7 +158,7 @@ def test_summary_forwards_bounded_period(
 ):
     dashboard = asyncio.run(service.dashboard(days=7, limit=25))
     assert dashboard.overview.watch_seconds == 42.0
-    assert dashboard.videos[0].video_path == "trip/beach.mp4"
+    assert dashboard.videos[0].video_path == "gallery/trip/beach.mp4"
     assert store.summary_args is not None
     since, days, limit, generated_at = store.summary_args
     assert since is not None and generated_at - since == datetime.timedelta(days=7)
@@ -175,7 +176,7 @@ def test_telemetry_http_endpoints(client: TestClient, store: FakeTelemetryStore)
     response = client.get("/api/telemetry/summary", params={"days": 7, "limit": 20})
     assert response.status_code == 200
     assert response.json()["overview"]["watch_seconds"] == 42.0
-    assert response.json()["videos"][0]["directory_path"] == "trip"
+    assert response.json()["videos"][0]["directory_path"] == "gallery/trip"
     assert client.get("/api/telemetry/summary", params={"days": 0}).status_code == 422
 
 

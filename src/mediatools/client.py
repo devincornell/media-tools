@@ -7,7 +7,16 @@ from urllib.parse import quote
 import httpx
 
 from .application.errors import DirectoryNotIndexedError, GalleryError
-from .contracts import DirectoryPage, ErrorResponse, PathList
+from .contracts import (
+    DirectoryPage,
+    ErrorResponse,
+    LibraryAdded,
+    LibraryAddRequest,
+    LibraryList,
+    LibraryRemoved,
+    LibraryView,
+    PathList,
+)
 
 __all__ = ["GalleryClient", "GalleryClientError"]
 
@@ -39,19 +48,36 @@ class GalleryClient:
         self._http = http_client
 
     def get_directory(self, rel_path: str = ".") -> DirectoryPage:
-        '''Get the page data for a directory relative to the gallery root.'''
+        '''Get the page data for a gallery path (`<library>/<folder>`), or `.` for the list of libraries.'''
         response = self._http.get(f"/api/directory/{quote(rel_path)}")
         if response.status_code == 404:
             raise DirectoryNotIndexedError(self._detail(response))
         return DirectoryPage.model_validate(self._ok(response).json())
 
     def list_directories(self) -> list[str]:
-        '''List all indexed directories relative to the gallery root.'''
+        '''List all indexed directories as gallery paths.'''
         return PathList.model_validate(self._ok(self._http.get("/api/directories")).json()).paths
 
     def list_videos(self) -> list[str]:
-        '''List all indexed videos relative to the gallery root.'''
+        '''List all indexed videos as gallery paths.'''
         return PathList.model_validate(self._ok(self._http.get("/api/videos")).json()).paths
+
+    def list_libraries(self) -> list[LibraryView]:
+        '''List the libraries with their folders and index totals.'''
+        return LibraryList.model_validate(self._ok(self._http.get("/api/libraries")).json()).items
+
+    def add_library(
+        self, path: str, name: str | None = None, *, scan: bool = True, thumbnails: bool = False,
+    ) -> LibraryAdded:
+        '''Make a folder on the server a library, queueing jobs that index it.'''
+        request = LibraryAddRequest(path=path, name=name, scan=scan, thumbnails=thumbnails)
+        response = self._http.post("/api/libraries", json=request.model_dump())
+        return LibraryAdded.model_validate(self._ok(response).json())
+
+    def remove_library(self, name: str) -> LibraryRemoved:
+        '''Remove a library from the index; its files are not touched.'''
+        response = self._http.delete(f"/api/libraries/{quote(name, safe='')}")
+        return LibraryRemoved.model_validate(self._ok(response).json())
 
     def close(self) -> None:
         self._http.close()

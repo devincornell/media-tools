@@ -9,6 +9,7 @@ from mediatools.application import (
     FavoriteService,
     FolderFavoriteService,
     GalleryService,
+    LibraryService,
     TelemetryService,
 )
 from mediatools.application.folder_picker import FolderPicker
@@ -20,6 +21,15 @@ from mediatools.contracts import JobConfigView
 from mediatools.jobs import JobManager
 
 from .rendering import PageRenderer
+
+
+async def refresh_libraries(request: Request) -> None:
+    '''Runs before every request, so libraries changed by another process apply immediately.'''
+    await request.app.state.libraries.refresh()
+
+
+def get_library_admin(request: Request) -> LibraryService:
+    return request.app.state.library_admin
 
 
 def get_gallery(request: Request) -> GalleryService:
@@ -75,6 +85,7 @@ def get_telemetry(request: Request) -> TelemetryService:
 
 
 GalleryDep = Annotated[GalleryService, Depends(get_gallery)]
+LibraryAdminDep = Annotated[LibraryService, Depends(get_library_admin)]
 BrowserDep = Annotated[BrowserService, Depends(get_browser)]
 FavoritesDep = Annotated[FavoriteService, Depends(get_favorites)]
 FolderFavoritesDep = Annotated[FolderFavoriteService, Depends(get_folder_favorites)]

@@ -80,7 +80,7 @@ class JobAccepted(_Contract):
 
 # --------------------------------------------------------------------------- media job requests
 
-_PATH_DESC = "Directory relative to the gallery root (`.` for the root)."
+_PATH_DESC = "Directory, starting with the library name (`.` for every library)."
 
 
 class ReindexRequest(_Contract):
@@ -137,17 +137,17 @@ class MoveRequest(_Contract):
     '''Move a directory's contents into the gallery, then rescan the destination.'''
 
     source: Annotated[str, Field(description="Absolute source directory; must be inside a configured copy source root.")]
-    dest: Annotated[str, Field(description="Destination directory relative to the gallery root; created if missing.")]
+    dest: Annotated[str, Field(description="Destination directory, starting with the library name; created if missing.")]
     workers: Annotated[int, Field(ge=1, le=32, description="Files transferred concurrently.")] = 4
 
 
 class MoveItemRequest(_Contract):
     '''Move one file or folder of the gallery into another gallery folder, then rescan both locations.'''
 
-    path: Annotated[str, Field(description="File or folder to move, relative to the gallery root.")]
-    dest: Annotated[str, Field(description="Destination folder relative to the gallery root (`.` for the root); missing folders are created.")]
+    path: Annotated[str, Field(description="File or folder to move, starting with the library name.")]
+    dest: Annotated[str, Field(description="Destination folder, starting with the library name; missing folders are created.")]
     name: Annotated[str | None, Field(description="Name the item gets in the destination folder; defaults to its current name.")] = None
-    merge_into_dest: Annotated[bool, Field(description="Merge a folder's contents into `dest` itself (e.g. the gallery root) instead of moving it to `dest/name`.")] = False
+    merge_into_dest: Annotated[bool, Field(description="Merge a folder's contents into `dest` itself (e.g. a whole library) instead of moving it to `dest/name`.")] = False
     workers: Annotated[int, Field(ge=1, le=32, description="Files transferred concurrently when moving a folder.")] = 4
 
     @field_validator("name")
@@ -167,16 +167,16 @@ class MoveItemRequest(_Contract):
 class DeleteItemRequest(_Contract):
     '''Permanently delete one file or folder (and everything in it) from the gallery, then rescan its parent.'''
 
-    path: Annotated[str, Field(description="File or folder to delete, relative to the gallery root.")]
+    path: Annotated[str, Field(description="File or folder to delete, starting with the library name.")]
 
 
 class MontageRequest(_Contract):
     '''Build one montage video from random clips of the videos found in the sources, optionally limited to a creation date range.'''
 
-    sources: Annotated[list[str], Field(min_length=1, description="Absolute directories to search recursively; each must be inside the gallery root or a configured copy source root.")]
+    sources: Annotated[list[str], Field(min_length=1, description="Absolute directories to search recursively; each must be inside a library or a configured copy source root.")]
     start: Annotated[datetime.datetime | None, Field(description="Earliest `creation_time` tag to include (naive values are UTC). Omit for no lower bound.")] = None
     end: Annotated[datetime.datetime | None, Field(description="Latest `creation_time` tag to include (naive values are UTC). Omit for no upper bound.")] = None
-    output: Annotated[str, Field(description="Output `.mp4` path relative to the gallery root.")]
+    output: Annotated[str, Field(description="Output `.mp4` path, starting with the library name.")]
     name_contains: Annotated[str | None, Field(description="Only consider files whose name contains this text (e.g. `GX` for GoPro).")] = None
     width: Annotated[int, Field(ge=16, le=7680, description="Output width in pixels.")] = 1920
     height: Annotated[int, Field(ge=16, le=4320, description="Output height in pixels.")] = 1080
@@ -213,8 +213,8 @@ class MontageRequest(_Contract):
 class CompilationRequest(_Contract):
     '''Join whole gallery videos end to end, in the order given, into one video. Nothing is cut, cropped or skipped.'''
 
-    sources: Annotated[list[str], Field(min_length=2, max_length=1000, description="Videos to join, in playback order, relative to the gallery root. A video may appear more than once.")]
-    output: Annotated[str, Field(description="Output `.mp4` path relative to the gallery root; must not be one of the sources.")]
+    sources: Annotated[list[str], Field(min_length=2, max_length=1000, description="Videos to join, in playback order, starting with the library name. A video may appear more than once.")]
+    output: Annotated[str, Field(description="Output `.mp4` path, starting with the library name; must not be one of the sources.")]
     resolution: Annotated[Literal["first", "largest", "custom"], Field(description="Output size: that of the first video, that of the largest video, or `width` x `height`. Videos of another shape are fitted with black bars.")] = "first"
     width: Annotated[int | None, Field(ge=16, le=7680, multiple_of=2, description="Output width in pixels, only with `resolution: custom`.")] = None
     height: Annotated[int | None, Field(ge=16, le=4320, multiple_of=2, description="Output height in pixels, only with `resolution: custom`.")] = None
@@ -242,7 +242,7 @@ class OpticalFlowRequest(_Contract):
     given, the job only fills the cache.
     '''
 
-    video: Annotated[str, Field(description="Absolute path of the video; must be inside the gallery root or a configured copy source root.")]
+    video: Annotated[str, Field(description="Absolute path of the video; must be inside a library or a configured copy source root.")]
     max_frames: Annotated[int | None, Field(ge=1, description="Only process the first this many frame pairs. Omit for the whole video.")] = None
     algorithm: Annotated[Literal["raft", "dis", "farneback"], Field(description="`raft` is the most accurate (deep learning, GPU recommended), `dis` is fast on CPU, `farneback` is classical.")] = "dis"
     step: Annotated[int, Field(ge=1, le=600, description="Estimate flow between frames this many apart.")] = 1
@@ -252,9 +252,9 @@ class OpticalFlowRequest(_Contract):
     raft_variant: Annotated[Literal["small", "large"], Field(description="`large` is more accurate and needs more memory.")] = "small"
     raft_flow_updates: Annotated[int | None, Field(ge=1, le=64, description="`raft` refinement iterations; the model default if omitted. More is slower, not larger in memory.")] = None
     recompute: Annotated[bool, Field(description="Ignore cached flow for the selected pairs and overwrite it.")] = False
-    cache_dir: Annotated[str | None, Field(description="Absolute folder to cache flow in, created if missing; must be inside the server's default flow cache folder, the gallery root or a copy source root. Omit for the server default.")] = None
+    cache_dir: Annotated[str | None, Field(description="Absolute folder to cache flow in, created if missing; must be inside the server's default flow cache folder, a library or a copy source root. Omit for the server default.")] = None
 
-    overlay_output: Annotated[str | None, Field(description="Write the overlay video (flow drawn over the source) to this `.mp4` path relative to the gallery root.")] = None
+    overlay_output: Annotated[str | None, Field(description="Write the overlay video (flow drawn over the source) to this `.mp4` path, starting with the library name.")] = None
     overlay_overwrite: Annotated[bool, Field(description="Replace the overlay output if it already exists.")] = False
     side_by_side: Annotated[bool, Field(description="Overlay video: show the original frame next to the overlay.")] = False
     alpha: Annotated[float, Field(ge=0, le=1, description="Overlay video: opacity of the flow color layer.")] = 0.5
@@ -262,7 +262,7 @@ class OpticalFlowRequest(_Contract):
     arrow_every: Annotated[int, Field(ge=0, le=512, description="Overlay video: arrow grid spacing in pixels; 0 disables arrows.")] = 48
     arrow_scale: Annotated[float, Field(gt=0, le=50, description="Overlay video: arrow length multiplier.")] = 3.0
 
-    particles_output: Annotated[str | None, Field(description="Write the particle video (particles drifting with the flow on black) to this `.mp4` path relative to the gallery root.")] = None
+    particles_output: Annotated[str | None, Field(description="Write the particle video (particles drifting with the flow on black) to this `.mp4` path, starting with the library name.")] = None
     particles_overwrite: Annotated[bool, Field(description="Replace the particle output if it already exists.")] = False
     particle_count: Annotated[int, Field(ge=1, le=100_000, description="Particle video: number of particles.")] = 4000
     particle_lifetime: Annotated[int, Field(ge=1, le=10_000, description="Particle video: frames before a particle respawns elsewhere.")] = 90
@@ -321,7 +321,7 @@ class TranscribeRequest(_Contract):
         if video is None:
             return None
         if not os.path.isabs(video):
-            raise ValueError("video must be an absolute path inside the gallery root.")
+            raise ValueError("video must be an absolute path inside a library.")
         if os.path.splitext(video)[1].lower() not in {".mp4", ".mov", ".mkv"}:
             raise ValueError("video must end in .mp4, .mov, or .mkv.")
         return video
@@ -330,7 +330,7 @@ class TranscribeRequest(_Contract):
     @classmethod
     def _absolute_directory(cls, directory: str | None) -> str | None:
         if directory is not None and not os.path.isabs(directory):
-            raise ValueError("directory must be an absolute path inside the gallery root.")
+            raise ValueError("directory must be an absolute path inside a library.")
         return directory
 
     @model_validator(mode="after")
@@ -357,7 +357,7 @@ class MediaJobView(_Contract):
 
     job: Annotated[JobView, Field(description="Generic lifecycle state.")]
     kind: Annotated[str, Field(description="Short task name: reindex, thumbnails, cleanup, convert_mp4, move, move_item, delete_item, montage, compilation, optical_flow, transcribe, studio.")]
-    target: Annotated[str | None, Field(description="Target directory relative to the gallery root.")]
+    target: Annotated[str | None, Field(description="Target directory, starting with the library name.")]
     params: Annotated[dict[str, JsonValue], Field(description="Parameters the job was submitted with.")]
     result: Annotated[dict[str, JsonValue] | None, Field(description="Handler-written result summary, once available.")]
     attempts: Annotated[list[JobAttemptView], Field(description="Execution attempts, oldest first.")]
