@@ -364,52 +364,49 @@
                     </video>
                     
                     <div class="player-controls">
-                <button class="nav-btn" onclick="navigateVideo(-1)" title="Previous Video">
-                    <i class="fas fa-chevron-left"></i>
-                </button>
-                
-                <select id="speedSelect" class="speed-control">
-                    <option value="0.125">0.125×</option>
-                    <option value="0.25">0.25×</option>
-                    <option value="0.5">0.5×</option>
-                    <option value="1" selected>1×</option>
-                    <option value="1.5">1.5×</option>
-                    <option value="2">2×</option>
-                    <option value="4">4×</option>
-                    <option value="8">8×</option>
-                </select>
-                
-                <div class="player-mode-group" role="group" aria-label="Playback modes">
-                    <button type="button" class="nav-btn playback-mode-btn" id="playbackModeBtn" onclick="cyclePlaybackMode()" title="Stop after this video">
-                        <i class="fas fa-stop" aria-hidden="true"></i>
-                        <span class="visually-hidden">Stop after this video</span>
-                    </button>
-                    <button type="button" class="nav-btn next-order-btn" id="nextOrderBtn" aria-pressed="false" onclick="toggleNextOrder()" title="Play videos in gallery order" disabled>
-                        <i class="fas fa-list-ol" aria-hidden="true"></i>
-                        <span class="visually-hidden">Play videos in gallery order</span>
-                    </button>
-                </div>
-                
-                <button class="nav-btn" onclick="navigateVideo(1)" title="Next Video">
-                    <i class="fas fa-chevron-right"></i>
-                </button>
-                
-                <div class="dropdown-menu-container">
-                    <button class="dropdown-toggle-btn" onclick="toggleActionMenu(event)" title="More Options">
-                        <i class="fas fa-ellipsis-v"></i>
-                    </button>
-                    <div class="dropdown-content" id="actionMenuDropdown">
-                        <a id="downloadLink" href="" download>
-                            <i class="fas fa-download"></i> Download
-                        </a>
-                        <a id="openLink" href="" target="_blank">
-                            <i class="fas fa-external-link-alt"></i> Open
-                        </a>
-                        <a href="#" role="button" onclick="openPlayerCardMenu(event)">
-                            <i class="fas fa-sliders"></i> Details &amp; actions
-                        </a>
-                    </div>
-                </div>
+                        <div class="player-control-group playback-controls" role="group" aria-label="Playback controls">
+                            <button class="nav-btn" onclick="navigateVideo(-1)" title="Previous Video" aria-label="Previous Video">
+                                <i class="fas fa-backward-step" aria-hidden="true"></i>
+                            </button>
+
+                            <select id="speedSelect" class="speed-control" aria-label="Playback speed">
+                                <option value="0.125">0.125×</option>
+                                <option value="0.25">0.25×</option>
+                                <option value="0.5">0.5×</option>
+                                <option value="1" selected>1×</option>
+                                <option value="1.5">1.5×</option>
+                                <option value="2">2×</option>
+                                <option value="4">4×</option>
+                                <option value="8">8×</option>
+                            </select>
+
+                            <div class="player-mode-group" role="group" aria-label="Playback modes">
+                                <button type="button" class="nav-btn playback-mode-btn" id="playbackModeBtn" onclick="cyclePlaybackMode()" title="Stop after this video">
+                                    <i class="fas fa-stop" aria-hidden="true"></i>
+                                    <span class="visually-hidden">Stop after this video</span>
+                                </button>
+                                <button type="button" class="nav-btn next-order-btn" id="nextOrderBtn" aria-pressed="false" onclick="toggleNextOrder()" title="Play videos in gallery order" disabled>
+                                    <i class="fas fa-list-ol" aria-hidden="true"></i>
+                                    <span class="visually-hidden">Play videos in gallery order</span>
+                                </button>
+                            </div>
+
+                            <button class="nav-btn" onclick="navigateVideo(1)" title="Next Video" aria-label="Next Video">
+                                <i class="fas fa-forward-step" aria-hidden="true"></i>
+                            </button>
+                        </div>
+
+                        <div class="player-control-group player-actions" role="group" aria-label="Media actions">
+                            <a class="player-action-btn" id="downloadLink" href="" download title="Download" aria-label="Download">
+                                <i class="fas fa-download" aria-hidden="true"></i>
+                            </a>
+                            <a class="player-action-btn" id="openLink" href="" target="_blank" rel="noopener" title="Open" aria-label="Open">
+                                <i class="fas fa-external-link-alt" aria-hidden="true"></i>
+                            </a>
+                            <button type="button" class="player-action-btn player-details-btn" onclick="openPlayerCardMenu(event)" title="Details &amp; actions" aria-label="Details &amp; actions">
+                                <i class="fas fa-sliders" aria-hidden="true"></i>
+                            </button>
+                        </div>
                     </div>
                 </div>
                 
@@ -691,7 +688,6 @@
         function openPlayerCardMenu(event) {
             event.stopPropagation();
             event.preventDefault();
-            document.getElementById('actionMenuDropdown').classList.remove('show');
             if (currentThumbnail) showCardMenu(currentThumbnail, event.currentTarget);
         }
 
@@ -1524,30 +1520,13 @@
             video.pause();
             // Remove auto-play event listener
             video.removeEventListener('ended', handleVideoEnd);
-            // Close dropdown if open
-            const dropdown = document.getElementById('actionMenuDropdown');
-            if (dropdown) dropdown.classList.remove('show');
             document.body.style.overflow = 'auto';
             
             currentThumbnail = null;
         }
 
-        // Action Menu Dropdown Toggle
-        function toggleActionMenu(event) {
-            event.stopPropagation();
-            const dropdown = document.getElementById('actionMenuDropdown');
-            dropdown.classList.toggle('show');
-        }
-
-        // Close dropdowns and the card menu when clicking outside
+        // Close the card menu when clicking outside
         window.addEventListener('click', function(e) {
-            const dropdown = document.getElementById('actionMenuDropdown');
-            if (dropdown && dropdown.classList.contains('show')) {
-                if (!e.target.closest('.dropdown-menu-container')) {
-                    dropdown.classList.remove('show');
-                }
-            }
-
             if (!e.target.closest('.card-menu')) closeCardMenu();
         });
         window.addEventListener('resize', closeCardMenu);
