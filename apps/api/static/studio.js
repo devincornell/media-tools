@@ -2407,7 +2407,7 @@ async function refreshAiStatus() {
         S.aiEnabled = status.enabled;
         $('aiStatus').textContent = status.enabled
             ? `Powered by ${status.model}`
-            : 'Set GEMINI_API_KEY and restart the server to enable the assistant.';
+            : 'Add a Gemini API key in Admin to enable the assistant.';
         $('aiPrompt').disabled = !status.enabled;
         $('aiSubmit').disabled = !status.enabled;
     } catch (e) {

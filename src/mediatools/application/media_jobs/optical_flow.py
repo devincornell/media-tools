@@ -94,7 +94,7 @@ class OpticalFlowHandler(_Base):
         computed = 0
         if missing:
             # One estimation at a time per worker process: RAFT on a shared GPU would otherwise run out of memory.
-            async with self._locked(ctx, [self.deps.flow_cache_path], exclusive=True):
+            async with self._locked(ctx, [self.deps.settings.flow_cache_path], exclusive=True):
                 computed = await self._estimate(flow, missing, ctx, 0, RENDER_START if outputs else 100)
 
         result: Result = {
@@ -205,7 +205,7 @@ class OpticalFlowHandler(_Base):
 
     def _source(self, video: str) -> Path:
         try:
-            path = resolve_allowed_source(video, (*self.deps.libraries.roots, *self.deps.copy_source_roots))
+            path = resolve_allowed_source(video, (*self.deps.libraries.roots, *self.deps.settings.copy_source_roots))
         except PathOutsideRootError as e:
             raise PermanentJobError(str(e), code="invalid_source") from e
         if not path.is_file():
@@ -214,10 +214,10 @@ class OpticalFlowHandler(_Base):
 
     def _cache_dir(self, cache_dir: str | None) -> Path:
         if cache_dir is None:
-            return self.deps.flow_cache_path
+            return self.deps.settings.flow_cache_path
         try:
             path = resolve_flow_cache_dir(
-                cache_dir, self.deps.flow_cache_path, (*self.deps.libraries.roots, *self.deps.copy_source_roots)
+                cache_dir, self.deps.settings.flow_cache_path, (*self.deps.libraries.roots, *self.deps.settings.copy_source_roots)
             )
         except PathOutsideRootError as e:
             raise PermanentJobError(str(e), code="invalid_cache_dir") from e

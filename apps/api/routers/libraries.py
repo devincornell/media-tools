@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse
 
 from mediatools.contracts import (
     ErrorResponse,
@@ -14,7 +14,6 @@ from mediatools.contracts import (
 )
 
 from ..dependencies import LibraryAdminDep
-from ..settings import TEMPLATES_DIR
 
 router = APIRouter(tags=["libraries"])
 
@@ -39,5 +38,6 @@ async def remove_library(name: str, admin: LibraryAdminDep) -> LibraryRemoved:
 
 
 @router.get("/libraries", include_in_schema=False)
-async def libraries_page() -> FileResponse:
-    return FileResponse(TEMPLATES_DIR / "libraries.html", media_type="text/html")
+async def libraries_page(request: Request) -> RedirectResponse:
+    '''Libraries are managed in the admin workspace.'''
+    return RedirectResponse(f"/admin?{request.url.query}#libraries" if request.url.query else "/admin#libraries")

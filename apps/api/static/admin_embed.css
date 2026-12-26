@@ -1,0 +1,18 @@
+html.admin-embed > body > .appbar,
+html.admin-embed #backLink {
+    display: none !important;
+}
+
+html.admin-embed > body > .page {
+    width: 100%;
+    max-width: none;
+    padding: var(--s-4);
+}
+
+html.admin-embed > body > .page-head {
+    margin-top: 0;
+}
+
+html.admin-embed .jm-overlay {
+    z-index: 20;
+}

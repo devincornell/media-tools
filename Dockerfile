@@ -16,8 +16,9 @@ COPY src/ src/
 RUN uv sync --locked --no-dev --group api --extra transcribe --extra vision --no-editable
 COPY apps/ apps/
 
+# Compose runs the container as the owner of the media, so any user must be able to write to /cache.
 RUN useradd --system --user-group --no-create-home app \
-    && install -d -o app -g app /cache
+    && install -d -m 1777 /cache
 USER app
 
 ENV PATH="/app/.venv/bin:$PATH" \

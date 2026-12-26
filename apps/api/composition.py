@@ -6,22 +6,24 @@ from pymongo.asynchronous.database import AsyncDatabase
 
 from mediatools.application import (
     BrowserService,
+    DatabaseService,
     FavoriteService,
     FolderFavoriteService,
     GalleryService,
     Libraries,
     LibraryService,
+    LiveSettings,
+    SettingsService,
     TelemetryService,
 )
 from mediatools.application.folder_picker import FolderPicker
-from mediatools.application.library_setup import prepare_libraries
 from mediatools.application.media_jobs import (
     MediaJobDeps,
     MediaJobService,
     build_handlers,
 )
 from mediatools.application.studio import StudioService, build_studio_handlers
-from mediatools.application.studio.ai import StudioAIService
+from mediatools.application.studio.ai import StudioAssistant
 from mediatools.application.uploads import UploadService
 from mediatools.index_db import (
     FavoriteCollection,
@@ -29,11 +31,13 @@ from mediatools.index_db import (
     LibraryCollection,
     MediaIndexDB,
     MediaJobCollection,
+    SettingsCollection,
     TelemetryCollection,
 )
 from mediatools.jobs import JobManager, JobWorker, MongoJobLogStore, MongoJobRepository
 from mediatools.video.ffmpeg.filtergraph import FilterCatalog
 
+from .first_start import prepare_database
 from .settings import ServerConfig
 
 # All libraries of a database share one job queue.
@@ -42,6 +46,9 @@ JOB_SCOPE = "libraries"
 
 @dataclasses.dataclass(frozen=True)
 class Services:
+    settings: LiveSettings
+    settings_admin: SettingsService
+    database: DatabaseService
     libraries: Libraries
     library_admin: LibraryService
     gallery: GalleryService
@@ -53,7 +60,7 @@ class Services:
     job_manager: JobManager
     media_jobs: MediaJobService
     studio: StudioService
-    studio_ai: StudioAIService
+    studio_assistant: StudioAssistant
     telemetry: TelemetryService
     worker: JobWorker
 
@@ -74,31 +81,29 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
     await telemetry_store.create_indexes()
     library_store = LibraryCollection.from_database(database)
     await library_store.create_indexes()
-    await prepare_libraries(database, library_store, config.root_path)
-    if config.root_path is not None:
-        await repo.change_scope(str(config.root_path), JOB_SCOPE)  # jobs from before libraries existed
+    settings_store = SettingsCollection.from_database(database)
+    await prepare_database(database, config, settings_store, library_store, repo, JOB_SCOPE)
+    settings = LiveSettings(store=settings_store, environment_gemini_api_key=config.gemini_api_key)
+    await settings.refresh()
     libraries = Libraries(store=library_store)
     await libraries.refresh()
     manager = JobManager(repo, scope_id=JOB_SCOPE, log_store=log_store)
     deps = MediaJobDeps(
         libraries=libraries,
-        thumb_path=config.thumb_path,
-        copy_source_roots=config.copy_source_roots,
+        settings=settings,
         index=index,
         records=records,
         favorite_folders=favorite_folders,
-        flow_cache_path=config.flow_cache_path,
     )
     media_jobs = MediaJobService(
         libraries=libraries,
-        copy_source_roots=config.copy_source_roots,
-        flow_cache_path=config.flow_cache_path,
+        settings=settings,
         jobs=manager,
         records=records,
     )
     studio = StudioService(
         libraries=libraries,
-        source_roots=config.copy_source_roots,
+        settings=settings,
         catalog=FilterCatalog(),
         store=graphs,
         jobs=manager,
@@ -106,11 +111,16 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         media_jobs=media_jobs,
     )
     return Services(
+        settings=settings,
+        settings_admin=SettingsService(
+            settings=settings, store=settings_store, allowed_roots=config.allowed_roots, run_worker=config.run_worker,
+        ),
+        database=DatabaseService(database),
         libraries=libraries,
         library_admin=LibraryService(
             libraries=libraries,
             store=library_store,
-            allowed_roots=config.library_roots,
+            allowed_roots=config.allowed_roots,
             dirs=index.dirs,
             jobs=manager,
             records=records,
@@ -118,8 +128,7 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         ),
         gallery=GalleryService(
             libraries=libraries,
-            thumb_path=config.thumb_path,
-            max_clip_duration=config.max_clip_duration,
+            settings=settings,
             dirs=index.dirs,
             videos=index.videos,
             favorites=favorites,
@@ -128,21 +137,20 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         favorites=FavoriteService(store=favorites, videos=index.videos),
         folder_favorites=FolderFavoriteService(libraries=libraries, store=favorite_folders, dirs=index.dirs),
         browser=BrowserService(libraries=libraries, dirs=index.dirs),
-        picker=FolderPicker(
-            libraries=libraries, source_roots=config.copy_source_roots, library_roots=config.library_roots,
-        ),
+        picker=FolderPicker(libraries=libraries, settings=settings, allowed_roots=config.allowed_roots),
         uploads=UploadService(libraries=libraries),
         job_manager=manager,
         media_jobs=media_jobs,
         studio=studio,
-        studio_ai=StudioAIService.from_gemini(studio, config.gemini_api_key),
+        studio_assistant=StudioAssistant(studio, settings),
         telemetry=TelemetryService(libraries=libraries, store=telemetry_store),
         worker=JobWorker(
             repo,
             {**build_handlers(deps), **build_studio_handlers(deps)},
             scope_id=manager.scope_id,
             logs=log_store,
-            lease_seconds=config.job_lease_seconds,
-            concurrency=config.worker_concurrency,
+            lease_seconds=settings.values.job_lease_seconds,
+            concurrency=settings.values.worker_concurrency,
+            limits=settings.worker_limits,
         ),
     )

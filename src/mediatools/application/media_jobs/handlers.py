@@ -61,6 +61,7 @@ from ...video.video_file import VideoFile
 from ..errors import PathOutsideRootError
 from ..libraries import Libraries, library_folder_problem
 from ..paths import resolve_allowed_source
+from ..site_settings import LiveSettings
 from . import fileops
 from .locks import PathLocks
 from .types import (
@@ -81,9 +82,6 @@ logger = logging.getLogger(__name__)
 
 MAX_LISTED = 500
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi", ".m4v"}
-THUMB_FPS = 3
-THUMB_PERIOD_SEC = 10
-THUMB_WIDTH = 400
 
 Result = dict[str, pydantic.JsonValue]
 Req = typing.TypeVar("Req", bound=pydantic.BaseModel)
@@ -98,12 +96,10 @@ class PathFavoriteStore(typing.Protocol):
 @dataclasses.dataclass(frozen=True)
 class MediaJobDeps:
     libraries: Libraries
-    thumb_path: Path
-    copy_source_roots: tuple[Path, ...]
+    settings: LiveSettings
     index: MediaIndexDB
     records: MediaJobCollection
     favorite_folders: PathFavoriteStore
-    flow_cache_path: Path
     locks: PathLocks = dataclasses.field(default_factory=PathLocks)
 
 
@@ -164,8 +160,9 @@ class _Base:
         return model.model_validate((await self._record(job_id)).params)
 
     async def _record(self, job_id: str) -> MediaJobRecord:
-        # Libraries may have been added or removed by the web server since the last job.
+        # Libraries and settings may have been changed by the web server since the last job.
         await self.deps.libraries.refresh()
+        await self.deps.settings.refresh()
         record = await self.deps.records.get(job_id)
         if record is None:
             raise PermanentJobError(f"No media job record for {job_id}", code="missing_record")
@@ -492,27 +489,36 @@ class ThumbnailsHandler(_Base):
 
     async def _run(self, req: ThumbnailsRequest, paths: list[Path], ctx: JobContext) -> Result:
         videos = [vf for mdir in await self._scan_all(paths, ctx) for vf in mdir.all_video_files()]
-        self.deps.thumb_path.mkdir(parents=True, exist_ok=True)
+        if missing := self.deps.settings.missing_thumb_folder():
+            raise PermanentJobError(
+                f"The thumbnail folder {missing} can't be found. Make it available again or choose another one in the settings.",
+                code="thumbnails_unavailable",
+            )
+        settings = self.deps.settings.values  # one snapshot, so all thumbnails of a job are alike
+        thumb_path, workers = settings.thumb_path, req.workers or settings.thumb_workers
+        thumb_path.mkdir(parents=True, exist_ok=True)
         created, skipped = 0, 0
         errors: list[str] = []
         claimed: set[str] = set()
-        ctx.log(f"Generating thumbnails with {req.workers} parallel ffmpeg processes"
+        ctx.log(f"Generating thumbnails {settings.thumb_width} px wide, {settings.thumb_duration:g} s long, "
+                f"{settings.thumb_fps} fps with {workers} parallel ffmpeg processes"
                 + (" (regenerating existing)" if req.overwrite else ""))
 
         async def one(vf: VideoFile) -> None:
             nonlocal created, skipped
             file_hash = await asyncio.to_thread(index_hash_func, vf.path)
-            out = self.deps.thumb_path / f"{file_hash}.gif"
+            out = thumb_path / f"{file_hash}.gif"
             # Identical files share a hash (and thumbnail); only generate it once.
             if file_hash in claimed or (not req.overwrite and out.exists() and out.stat().st_size > 0):
                 skipped += 1
                 return
             claimed.add(file_hash)
-            tmp = self.deps.thumb_path / f".{file_hash}.{uuid.uuid4().hex[:8]}.tmp.gif"
+            tmp = thumb_path / f".{file_hash}.{uuid.uuid4().hex[:8]}.tmp.gif"
             try:
                 await asyncio.to_thread(
                     make_animated_thumb, vf.path, str(tmp),
-                    fps=THUMB_FPS, target_period=THUMB_PERIOD_SEC, width=THUMB_WIDTH, height=-1, overwrite=True,
+                    fps=settings.thumb_fps, target_period=settings.thumb_duration, width=settings.thumb_width,
+                    height=-1, overwrite=True,
                 )
                 os.replace(tmp, out)
                 created += 1
@@ -523,7 +529,7 @@ class ThumbnailsHandler(_Base):
             finally:
                 tmp.unlink(missing_ok=True)
 
-        await _bounded(videos, one, req.workers, ctx, lambda n: (_span(0, 100, n, len(videos)), f"Thumbnails {n}/{len(videos)}"))
+        await _bounded(videos, one, workers, ctx, lambda n: (_span(0, 100, n, len(videos)), f"Thumbnails {n}/{len(videos)}"))
         ctx.log(f"Thumbnails: {created} created, {skipped} already existed, {len(errors)} failed")
         return {
             "videos": len(videos), "created": created, "skipped_existing": skipped,
@@ -655,7 +661,7 @@ class MontageHandler(_Base):
         sources = []
         for source in req.sources:
             try:
-                sources.append(resolve_allowed_source(source, (*self.deps.libraries.roots, *self.deps.copy_source_roots)))
+                sources.append(resolve_allowed_source(source, (*self.deps.libraries.roots, *self.deps.settings.copy_source_roots)))
             except PathOutsideRootError as e:
                 raise PermanentJobError(str(e), code="invalid_source") from e
         output = self._target(req.output)
@@ -999,10 +1005,10 @@ class MoveHandler(_MoveRunner):
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, MoveRequest)
         try:
-            source = resolve_allowed_source(req.source, self.deps.copy_source_roots)
+            source = resolve_allowed_source(req.source, self.deps.settings.copy_source_roots)
         except PathOutsideRootError as e:
             raise PermanentJobError(str(e), code="invalid_source") from e
-        if fileops.is_protected_root(source, self.deps.copy_source_roots):
+        if fileops.is_protected_root(source, self.deps.settings.copy_source_roots):
             raise PermanentJobError(
                 "A copy source root itself can't be moved, because the source folder is removed afterwards.",
                 code="protected_source",

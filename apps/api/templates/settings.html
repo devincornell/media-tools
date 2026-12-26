@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin · Media Gallery</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
+    <style>
+        .hidden { display: none !important; }
+        .admin-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-5); align-items: start; }
+        .admin-sidebar { position: sticky; top: calc(var(--s-3) + 60px); padding: var(--s-2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+        .admin-sidebar section + section { margin-top: var(--s-3); padding-top: var(--s-3); border-top: 1px solid var(--border); }
+        .admin-sidebar h2 { margin: 0; padding: var(--s-2) var(--s-3); color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+        .admin-sidebar a { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); color: var(--text-2); border-radius: var(--r-sm); }
+        .admin-sidebar a i { width: 18px; text-align: center; }
+        .admin-sidebar a:hover { color: var(--text); text-decoration: none; background: var(--surface-2); }
+        .admin-sidebar a[aria-current] { color: var(--accent-text); background: var(--accent-soft); }
+        .admin-content { min-width: 0; }
+        .admin-embed-frame { display: block; width: 100%; height: calc(100dvh - 150px); min-height: 680px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg); }
+        .field { display: flex; gap: var(--s-2); }
+        .field input { flex: 1; min-width: 0; }
+        .add-grid { display: grid; grid-template-columns: 2fr 1fr; gap: var(--s-3) var(--s-4); align-items: end; }
+        .add-grid input { width: 100%; min-width: 0; }
+        .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); margin-top: var(--s-4); }
+        .setting { margin-bottom: var(--s-5); max-width: 760px; }
+        .setting input[type=number] { width: 140px; }
+        .setting textarea { width: 100%; min-height: 84px; }
+        .setting .hint { margin-top: 6px; }
+        .setting .hint button { min-height: 0; padding: 0; background: none; border: none; color: var(--accent-text); font-size: inherit; }
+        .setting .hint button:hover { text-decoration: underline; }
+        .setting .warn { margin-top: 6px; font-size: 13px; color: var(--warning); }
+        .notice { margin-bottom: var(--s-4); padding: var(--s-3) var(--s-4); font-size: 14px; color: var(--text-2); background: var(--surface-2); border-radius: var(--r-md); }
+        .msg { min-height: 1.4em; margin-bottom: var(--s-3); font-size: 14px; }
+        .msg.error { color: var(--danger); }
+        .msg.ok { color: var(--success); }
+        .msg button { margin-left: var(--s-2); }
+        .scroll { overflow-x: auto; }
+        .grid { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 14px; }
+        .grid th, .grid td { padding: var(--s-3); text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border); }
+        .grid th { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+        .grid td.num, .grid th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .grid td.actions { text-align: right; white-space: nowrap; }
+        .panel > h2 button i { color: inherit; }
+        .strong { font-weight: 600; }
+        .path { font: 12px var(--mono); color: var(--text-2); overflow-wrap: anywhere; }
+        .badge.missing { color: var(--warning); background: var(--warning-soft); }
+        .badge.unscanned { color: var(--text-2); background: var(--surface-3); }
+        .facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--s-2) var(--s-5); margin: 0; font-size: 14px; }
+        .facts dt { color: var(--text-2); }
+        .facts dd { margin: 0; overflow-wrap: anywhere; }
+        .doc { border-bottom: 1px solid var(--border); }
+        .doc summary { padding: var(--s-2) 0; font: 13px var(--mono); overflow-wrap: anywhere; cursor: pointer; }
+        .doc pre { margin: 0 0 var(--s-3); padding: var(--s-3); max-height: 480px; overflow: auto; font: 12px/1.5 var(--mono); background: var(--bg); border-radius: var(--r-sm); }
+        @media (max-width: 900px) {
+            .admin-layout { grid-template-columns: 1fr; }
+            .admin-sidebar { position: static; display: flex; gap: var(--s-3); overflow-x: auto; }
+            .admin-sidebar section + section { margin: 0; padding: 0 0 0 var(--s-3); border-top: 0; border-left: 1px solid var(--border); }
+            .admin-sidebar a { white-space: nowrap; }
+        }
+        @media (max-width: 760px) {
+            .add-grid { grid-template-columns: 1fr; }
+            .admin-sidebar { margin-inline: calc(var(--s-4) * -1); border-inline: 0; border-radius: 0; }
+            .admin-embed-frame { height: calc(100dvh - 220px); min-height: 600px; border-inline: 0; border-radius: 0; }
+        }
+    </style>
+</head>
+<body class="ui">
+    <header class="appbar">
+        <a class="brand" href="/page/" title="Media Gallery home">
+            <i class="fas fa-photo-film" aria-hidden="true"></i>
+            <span class="brand-name">Media Gallery</span>
+        </a>
+        <nav class="appnav" aria-label="Primary">
+            <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
+            <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
+            <a href="/jobs" title="View and run background jobs"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
+            <a href="/admin" aria-current="page" title="Manage the media server"><i class="fas fa-toolbox" aria-hidden="true"></i><span class="label">Admin</span></a>
+        </nav>
+    </header>
+
+<main class="page">
+    <div class="page-head">
+        <div>
+            <h1>Admin</h1>
+            <p class="page-sub">Manage media, monitor playback, configure the server, and inspect the site database.</p>
+        </div>
+    </div>
+
+    <div class="admin-layout">
+    <nav class="admin-sidebar" id="tabs" aria-label="Admin sections">
+        <section>
+            <h2>Utilities</h2>
+            <a href="#libraries"><i class="fas fa-hard-drive" aria-hidden="true"></i> Libraries</a>
+            <a href="#browse"><i class="fas fa-folder-tree" aria-hidden="true"></i> File browser</a>
+            <a href="#upload"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload</a>
+        </section>
+        <section>
+            <h2>Monitoring</h2>
+            <a href="#telemetry"><i class="fas fa-chart-line" aria-hidden="true"></i> Telemetry</a>
+        </section>
+        <section>
+            <h2>Configuration</h2>
+            <a href="#gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i> Gallery &amp; thumbnails</a>
+            <a href="#worker"><i class="fas fa-gears" aria-hidden="true"></i> Worker</a>
+            <a href="#ai"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> AI assistant</a>
+            <a href="#database"><i class="fas fa-database" aria-hidden="true"></i> Database</a>
+        </section>
+    </nav>
+    <div class="admin-content">
+    <div id="msg" class="msg" role="status"></div>
+
+    <div data-tab="libraries">
+        <form class="panel hidden" id="addForm">
+            <h2><i class="fas fa-plus" aria-hidden="true"></i> Add library</h2>
+            <div class="add-grid">
+                <label>Folder on the server
+                    <span class="field"><input type="text" id="path" placeholder="/path/to/media" spellcheck="false" required><button type="button" id="browseBtn">Browse&hellip;</button></span>
+                </label>
+                <label>Name (first part of every path in it; can't be changed later)
+                    <input type="text" id="name" maxlength="64" placeholder="from the folder name" spellcheck="false">
+                </label>
+            </div>
+            <div class="foot">
+                <label class="check"><input type="checkbox" id="thumbnails" checked> Generate thumbnails</label>
+                <button type="submit" class="primary" id="submitBtn">Add and scan</button>
+                <button type="button" id="cancelBtn">Cancel</button>
+            </div>
+        </form>
+        <section class="panel">
+            <h2><i class="fas fa-hard-drive" aria-hidden="true"></i> Libraries
+                <button type="button" class="primary small" id="addBtn" style="margin-left: auto"><i class="fas fa-plus" aria-hidden="true"></i> Add library</button></h2>
+            <p class="muted" style="margin-bottom: var(--s-3)">Folders on the server that the gallery shows. Adding or removing one only changes the index, never the files.</p>
+            <div class="scroll"><table class="grid">
+                <thead><tr><th>Library</th><th class="num">Folders</th><th class="num">Videos</th><th class="num">Images</th><th class="num">Size</th><th></th></tr></thead>
+                <tbody id="rows"></tbody>
+            </table></div>
+        </section>
+    </div>
+
+    <form data-tab="gallery" class="panel hidden" data-settings>
+        <h2><i class="fas fa-table-cells-large" aria-hidden="true"></i> Gallery</h2>
+        <div class="setting">
+            <label>Longest clip, in seconds
+                <input type="number" data-setting="max_clip_duration" min="0" step="any">
+            </label>
+            <p class="hint">Shorter videos are listed as clips. 0 lists every video as a video.</p>
+        </div>
+        <h3>Thumbnails</h3>
+        <p class="muted" style="margin-bottom: var(--s-4)">Each one is an animated GIF that plays the whole video sped up. Changes apply to new thumbnails; existing ones stay as they are until you regenerate them.</p>
+        <div class="setting">
+            <label>Thumbnail folder
+                <span class="field"><input type="text" data-setting="thumb_path" id="thumbPath" spellcheck="false"><button type="button" data-browse="thumbPath">Browse&hellip;</button></span>
+            </label>
+            <p class="hint">Shared by all libraries. Existing thumbnails stay in the old folder: move them yourself, or generate them again.</p>
+        </div>
+        <div class="setting">
+            <label>Width, in pixels
+                <input type="number" data-setting="thumb_width" min="64" max="1920" step="1">
+            </label>
+            <p class="hint">The height follows from the video. Twice the width makes files about four times as large.</p>
+        </div>
+        <div class="setting">
+            <label>Length, in seconds
+                <input type="number" data-setting="thumb_duration" min="0.5" max="60" step="any">
+            </label>
+            <p class="hint">How long a thumbnail takes to play the whole video, however long that is.</p>
+        </div>
+        <div class="setting">
+            <label>Frames per second
+                <input type="number" data-setting="thumb_fps" min="1" max="30" step="1">
+            </label>
+            <p class="hint">Higher is smoother. Files grow with the number of frames, which is this times the length.</p>
+        </div>
+        <div class="setting">
+            <label>Videos to process at once
+                <input type="number" data-setting="thumb_workers" min="1" max="16" step="1">
+            </label>
+            <p class="hint">For each thumbnails job, unless you enter another number when you start it. More is faster but uses more CPU.</p>
+        </div>
+        <div class="foot"><button type="submit" class="primary">Save</button></div>
+    </form>
+
+    <form data-tab="worker" class="panel hidden" data-settings>
+        <h2><i class="fas fa-gears" aria-hidden="true"></i> Worker</h2>
+        <div class="setting">
+            <label>Folders to move files from
+                <textarea data-setting="copy_source_roots" id="sourceRoots" spellcheck="false" placeholder="One folder per line"></textarea>
+            </label>
+            <p class="hint">Jobs can move folders out of these into a library, and use videos in them as input. One per line; leave empty to turn move jobs off.</p>
+            <p style="margin-top: var(--s-2)"><button type="button" class="small" id="addSource"><i class="fas fa-plus" aria-hidden="true"></i> Add folder&hellip;</button></p>
+        </div>
+        <div class="setting">
+            <label>Optical flow cache folder
+                <span class="field"><input type="text" data-setting="flow_cache_path" id="flowPath" spellcheck="false"><button type="button" data-browse="flowPath">Browse&hellip;</button></span>
+            </label>
+            <p class="hint">Needs about 1 MB per video frame. Existing data stays in the old folder.</p>
+        </div>
+        <div class="setting">
+            <label>Jobs to run at once
+                <input type="number" data-setting="worker_concurrency" min="1" max="64" step="1">
+            </label>
+            <p class="hint">For each worker. Running jobs are not interrupted when you lower it.</p>
+        </div>
+        <div class="setting">
+            <label>Seconds until an interrupted job is resumed
+                <input type="number" data-setting="job_lease_seconds" min="5" max="3600" step="any">
+            </label>
+            <p class="hint">A job whose worker has not responded for this long is picked up by another one.</p>
+        </div>
+        <div class="foot"><button type="submit" class="primary">Save</button></div>
+    </form>
+
+    <form data-tab="ai" class="panel hidden" id="aiForm">
+        <h2><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> AI assistant</h2>
+        <p class="muted" id="keyStatus" style="margin-bottom: var(--s-4)"></p>
+        <div class="setting">
+            <label>Gemini API key
+                <input type="password" id="apiKey" autocomplete="off" spellcheck="false" maxlength="500" required>
+            </label>
+            <p class="hint">Used by the ffstudio assistant. It is stored unencrypted in the database and never shown again.</p>
+        </div>
+        <div class="foot">
+            <button type="submit" class="primary">Save key</button>
+            <button type="button" class="btn-danger" id="removeKey">Remove stored key</button>
+        </div>
+    </form>
+
+    <div data-tab="browse" class="hidden">
+        <iframe class="admin-embed-frame" data-frame="/browse?embed=admin" title="File browser"></iframe>
+    </div>
+    <div data-tab="upload" class="hidden">
+        <iframe class="admin-embed-frame" data-frame="/upload?embed=admin" title="Upload files"></iframe>
+    </div>
+    <div data-tab="telemetry" class="hidden">
+        <iframe class="admin-embed-frame" data-frame="/telemetry?embed=admin" title="Playback telemetry"></iframe>
+    </div>
+
+    <div data-tab="database" class="hidden">
+        <section class="panel">
+            <h2><i class="fas fa-server" aria-hidden="true"></i> Server</h2>
+            <dl class="facts" id="facts"></dl>
+            <p class="hint" style="margin-top: var(--s-4)">These are fixed when the server starts, with SITE_MONGODB_URL, SITE_DATABASE_NAME, SITE_RUN_WORKER and SITE_ALLOWED_ROOTS or the matching command line options.</p>
+        </section>
+        <section class="panel">
+            <h2><i class="fas fa-database" aria-hidden="true"></i> Collections</h2>
+            <div class="scroll"><table class="grid">
+                <thead><tr><th>Collection</th><th class="num">Documents</th><th class="num">Size</th><th class="num">On disk</th><th></th></tr></thead>
+                <tbody id="collections"></tbody>
+            </table></div>
+        </section>
+        <section class="panel hidden" id="docsPanel">
+            <h2><i class="fas fa-file-lines" aria-hidden="true"></i> <span id="docsTitle"></span></h2>
+            <form class="field" id="docsForm" style="margin-bottom: var(--s-3)">
+                <input type="search" id="docsPrefix" placeholder="ID or path starts with&hellip;" aria-label="Only documents whose ID or path starts with" spellcheck="false">
+                <button type="submit">Filter</button>
+            </form>
+            <div id="docs"></div>
+            <div class="foot">
+                <button type="button" class="small" id="docsPrev">Previous</button>
+                <button type="button" class="small" id="docsNext">Next</button>
+                <span class="hint" id="docsCount"></span>
+            </div>
+            <p class="hint" style="margin-top: var(--s-3)">Read only. Long values are shortened and secrets are hidden.</p>
+        </section>
+    </div>
+    </div>
+    </div>
+</main>
+
+<script src="/static/picker.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const TABS = [...document.querySelectorAll('[data-tab]')].map(n => n.dataset.tab);
+const PAGE_SIZE = 20;
+let current = null;  // latest /api/settings response
+let tab = 'libraries';
+
+function el(tag, attrs = {}, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'class') n.className = v;
+        else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+        else n.setAttribute(k, v);
+    }
+    for (const c of kids) if (c != null) n.append(c instanceof Node ? c : String(c));
+    return n;
+}
+
+function fmtSize(bytes) {
+    if (bytes < 1000) return `${bytes} B`;
+    const units = ['KB', 'MB', 'GB', 'TB', 'PB'];
+    let v = bytes, i = -1;
+    do { v /= 1000; i++; } while (v >= 1000 && i < units.length - 1);
+    return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
+}
+
+function show(kind, ...content) {
+    $('msg').className = `msg ${kind}`;
+    $('msg').replaceChildren(...content);
+    if (content.length) $('msg').scrollIntoView({ block: 'nearest' });
+}
+
+async function api(url, method = 'GET', body = undefined) {
+    const res = await fetch(url, {
+        method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok) return data;
+    const detail = data?.detail;
+    throw new Error(typeof detail === 'string' ? detail : Array.isArray(detail) ? detail.map(d => d.msg).join('; ') : `HTTP ${res.status}`);
+}
+
+/* ---------------------------------------------------------------- Tabs */
+
+function showTab() {
+    const wanted = location.hash.slice(1);
+    if (wanted === 'job-queue') {
+        const url = new URL('/jobs', location.origin);
+        for (const [key, value] of new URLSearchParams(location.search)) url.searchParams.set(key, value);
+        location.replace(url);
+        return;
+    }
+    tab = TABS.includes(wanted) ? wanted : 'libraries';
+    for (const n of document.querySelectorAll('[data-tab]')) n.classList.toggle('hidden', n.dataset.tab !== tab);
+    for (const a of $('tabs').querySelectorAll('a')) {
+        if (a.hash === `#${tab}`) a.setAttribute('aria-current', 'true');
+        else a.removeAttribute('aria-current');
+    }
+    show('');
+    const pane = document.querySelector(`[data-tab="${tab}"]`);
+    const frame = pane?.querySelector('[data-frame]');
+    if (frame && !frame.src) {
+        const url = new URL(frame.dataset.frame, location.origin);
+        for (const [key, value] of new URLSearchParams(location.search)) {
+            if (key !== 'embed' && key !== 'add' && !url.searchParams.has(key)) url.searchParams.set(key, value);
+        }
+        frame.src = url;
+    }
+    if (tab === 'libraries') loadLibraries().catch(e => show('error', `Could not load the libraries: ${e.message}`));
+    if (tab === 'database') loadDatabase().catch(e => show('error', `Could not read the database: ${e.message}`));
+}
+
+/* ---------------------------------------------------------------- Libraries */
+
+const jobsLink = (name) => el('a', { href: `/jobs?path=${encodeURIComponent(name)}` }, 'View jobs');
+
+function row(lib) {
+    const badge = !lib.available ? el('span', { class: 'badge missing', title: 'The folder can\'t be read right now. Its index is kept.' }, 'not available')
+        : !lib.folders ? el('span', { class: 'badge unscanned' }, 'not scanned yet') : null;
+    const rescan = el('button', { type: 'button', class: 'small', onclick: () => rescanLibrary(lib) }, 'Rescan');
+    rescan.disabled = !lib.available;
+    return el('tr', {},
+        el('td', {}, el('a', { class: 'strong', href: `/page/${encodeURIComponent(lib.name)}` }, lib.name), ' ', badge,
+            el('div', { class: 'path' }, lib.path)),
+        el('td', { class: 'num' }, lib.folders.toLocaleString()),
+        el('td', { class: 'num' }, lib.videos.toLocaleString()),
+        el('td', { class: 'num' }, lib.images.toLocaleString()),
+        el('td', { class: 'num' }, fmtSize(lib.size)),
+        el('td', { class: 'actions' }, rescan, ' ',
+            el('button', { type: 'button', class: 'small btn-danger', onclick: () => removeLibrary(lib) }, 'Remove')));
+}
+
+async function loadLibraries() {
+    const data = await api('/api/libraries');
+    $('rows').replaceChildren(...(data.items.length ? data.items.map(row)
+        : [el('tr', {}, el('td', { colspan: '6', class: 'muted' }, 'No libraries yet.'))]));
+}
+
+function openAdd() {
+    $('addForm').reset();
+    $('addForm').classList.remove('hidden');
+    $('path').focus();
+}
+
+async function addLibrary(event) {
+    event.preventDefault();
+    $('submitBtn').disabled = true;
+    try {
+        const { library } = await api('/api/libraries', 'POST', {
+            path: $('path').value.trim(), name: $('name').value.trim() || null, thumbnails: $('thumbnails').checked,
+        });
+        $('addForm').classList.add('hidden');
+        show('ok', `Added "${library.name}". It fills up as the scan runs. `, jobsLink(library.name));
+        await loadLibraries();
+    } catch (e) {
+        show('error', e.message);
+    } finally {
+        $('submitBtn').disabled = false;
+    }
+}
+
+async function rescanLibrary(lib) {
+    try {
+        await api('/api/jobs/reindex', 'POST', { path: lib.name });
+        show('ok', `Queued a rescan of "${lib.name}". `, jobsLink(lib.name));
+    } catch (e) {
+        show('error', e.message);
+    }
+}
+
+async function removeLibrary(lib) {
+    if (!confirm(`Remove "${lib.name}" from the index?\n\nThe files in ${lib.path} are not touched, and you can add the folder again later.`)) return;
+    try {
+        await api(`/api/libraries/${encodeURIComponent(lib.name)}`, 'DELETE');
+        show('ok', `Removed "${lib.name}" from the index. Its files are still in ${lib.path}.`);
+        await loadLibraries();
+    } catch (e) {
+        show('error', e.message);
+    }
+}
+
+/* ---------------------------------------------------------------- Settings forms */
+
+const lines = (text) => text.split('\n').map(s => s.trim()).filter(Boolean);
+const toText = (value) => Array.isArray(value) ? value.join('\n') : String(value);
+
+// What to send for an input: null (the default) when it is empty or equals the default.
+function readInput(input) {
+    const name = input.dataset.setting, fallback = current.defaults[name], text = input.value.trim();
+    if (!text || lines(text).join('\n') === toText(fallback)) return null;
+    return Array.isArray(fallback) ? lines(text) : typeof fallback === 'number' ? Number(text) : text;
+}
+
+function fillForm(form) {
+    for (const input of form.querySelectorAll('[data-setting]')) {
+        const name = input.dataset.setting, value = current.values[name], fallback = current.defaults[name];
+        input.value = toText(value);
+        if (toText(fallback)) input.placeholder = toText(fallback);
+        const box = input.closest('.setting');
+        box.querySelectorAll('.warn, .reset').forEach(n => n.remove());
+        if (toText(value) !== toText(fallback)) {
+            box.querySelector('.hint').append(el('span', { class: 'reset' }, ' ', el('button', {
+                type: 'button', onclick: () => { input.value = toText(fallback); },
+            }, Array.isArray(fallback) ? 'Clear' : `Use the default (${toText(fallback)})`)));
+        }
+        const missing = [value].flat().filter(v => current.unavailable.includes(v));
+        if (missing.length) box.append(el('p', { class: 'warn' }, `Can't be read right now: ${missing.join(', ')}`));
+    }
+}
+
+async function saveForm(event) {
+    event.preventDefault();
+    const form = event.currentTarget, button = form.querySelector('[type=submit]');
+    button.disabled = true;
+    try {
+        const body = {};
+        for (const input of form.querySelectorAll('[data-setting]')) {
+            if (input.value !== toText(current.values[input.dataset.setting])) body[input.dataset.setting] = readInput(input);
+        }
+        if (!Object.keys(body).length) { show('ok', 'Nothing to save.'); return; }
+        current = await api('/api/settings', 'PATCH', body);
+        fillForm(form);
+        const restyled = ['thumb_width', 'thumb_duration', 'thumb_fps'].some(name => name in body);
+        show('ok', 'Saved.', ...(restyled || 'thumb_path' in body ? [el('button', {
+            type: 'button', class: 'small', onclick: () => generateThumbnails(restyled),
+        }, restyled ? 'Regenerate all thumbnails' : 'Generate missing thumbnails')] : []));
+    } catch (e) {
+        show('error', e.message);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function generateThumbnails(overwrite) {
+    try {
+        await api('/api/jobs/thumbnails', 'POST', { path: '.', overwrite });
+        show('ok', 'Queued a thumbnails job for all libraries. ', el('a', { href: '/jobs?path=.' }, 'View jobs'));
+    } catch (e) {
+        show('error', e.message);
+    }
+}
+
+function showKeyStatus() {
+    const source = current.gemini_api_key_source;
+    $('keyStatus').textContent = source === 'settings' ? 'The assistant is on, with the key stored here.'
+        : source === 'environment' ? 'The assistant is on, with the key in GEMINI_API_KEY. A key stored here is used instead.'
+        : 'The assistant is off because there is no key.';
+    $('removeKey').classList.toggle('hidden', source !== 'settings');
+}
+
+async function saveKey(key) {
+    try {
+        current = await api('/api/settings', 'PATCH', { gemini_api_key: key });
+        $('apiKey').value = '';
+        showKeyStatus();
+        show('ok', key === null ? 'Removed the stored key.' : 'Saved the key.');
+    } catch (e) {
+        show('error', e.message);
+    }
+}
+
+async function loadSettings() {
+    current = await api('/api/settings');
+    document.querySelectorAll('[data-settings]').forEach(fillForm);
+    showKeyStatus();
+}
+
+/* ---------------------------------------------------------------- Database */
+
+const docs = { collection: null, prefix: '', offset: 0 };
+
+async function loadDatabase() {
+    const [db, settings] = await Promise.all([api('/api/database'), api('/api/settings')]);
+    const roots = settings.server.allowed_roots;
+    const facts = {
+        'Database': db.name,
+        'MongoDB server': `${db.servers.join(', ')} (version ${db.version})`,
+        'Runs jobs': settings.server.run_worker ? 'Yes, in this server process' : 'No, a separate worker process has to run them',
+        'Folders it may use': roots.includes('/') ? 'Any folder that the server can read' : roots.join(', '),
+    };
+    $('facts').replaceChildren(...Object.entries(facts).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+    $('collections').replaceChildren(...db.collections.map(c => el('tr', {},
+        el('td', {}, el('span', { class: 'strong' }, c.name), el('div', { class: 'hint' }, c.description || 'Not used by this application')),
+        el('td', { class: 'num' }, c.documents.toLocaleString()),
+        el('td', { class: 'num' }, fmtSize(c.size)),
+        el('td', { class: 'num' }, fmtSize(c.disk_size)),
+        el('td', { class: 'actions' }, el('button', { type: 'button', class: 'small', onclick: () => openCollection(c.name) }, 'View')))));
+}
+
+function openCollection(name) {
+    Object.assign(docs, { collection: name, prefix: '', offset: 0 });
+    $('docsPrefix').value = '';
+    $('docsPanel').classList.remove('hidden');
+    loadDocuments().then(() => $('docsPanel').scrollIntoView({ block: 'start' }));
+}
+
+async function loadDocuments() {
+    const { collection, prefix, offset } = docs;
+    try {
+        const query = new URLSearchParams({ prefix, offset, limit: PAGE_SIZE });
+        const page = await api(`/api/database/${encodeURIComponent(collection)}?${query}`);
+        if (docs.collection !== collection || docs.prefix !== prefix || docs.offset !== offset) return;
+        $('docsTitle').textContent = collection;
+        $('docs').replaceChildren(...(page.documents.length ? page.documents.map(d => el('details', { class: 'doc' },
+            el('summary', {}, [d._id, d.path_str || d.video_path || d.name].filter(Boolean).join('  \u00b7  ')), el('pre', {}, JSON.stringify(d, null, 2)))) : [el('p', { class: 'muted' }, 'No documents.')]));
+        const end = offset + page.documents.length;
+        $('docsCount').textContent = page.documents.length ? `${(offset + 1).toLocaleString()}\u2013${end.toLocaleString()} of ${page.total.toLocaleString()}` : '';
+        $('docsPrev').disabled = offset === 0;
+        $('docsNext').disabled = end >= page.total;
+    } catch (e) {
+        show('error', e.message);
+    }
+}
+
+/* ---------------------------------------------------------------- Events */
+
+const pickFolder = (title, start, onPath) => FolderPicker.open({ scope: 'server', title, start: start || null, onChoose: (listing) => onPath(listing.path) });
+
+$('addBtn').addEventListener('click', openAdd);
+$('cancelBtn').addEventListener('click', () => $('addForm').classList.add('hidden'));
+$('addForm').addEventListener('submit', addLibrary);
+$('browseBtn').addEventListener('click', () => pickFolder('Choose a folder to add as a library', $('path').value.trim(), (p) => { $('path').value = p; }));
+document.querySelectorAll('[data-settings]').forEach(f => f.addEventListener('submit', saveForm));
+document.querySelectorAll('[data-browse]').forEach(b => b.addEventListener('click', () => {
+    const input = $(b.dataset.browse);
+    pickFolder('Choose a folder', input.value.trim(), (p) => { input.value = p; });
+}));
+$('addSource').addEventListener('click', () => pickFolder('Choose a folder to move files from', lines($('sourceRoots').value).at(-1), (p) => {
+    $('sourceRoots').value = [...new Set([...lines($('sourceRoots').value), p])].join('\n');
+}));
+$('aiForm').addEventListener('submit', (event) => { event.preventDefault(); saveKey($('apiKey').value.trim()); });
+$('removeKey').addEventListener('click', () => { if (confirm('Remove the stored Gemini API key?')) saveKey(null); });
+$('docsForm').addEventListener('submit', (event) => {
+    event.preventDefault();
+    Object.assign(docs, { prefix: $('docsPrefix').value.trim(), offset: 0 });
+    loadDocuments();
+});
+$('docsPrev').addEventListener('click', () => { docs.offset = Math.max(0, docs.offset - PAGE_SIZE); loadDocuments(); });
+$('docsNext').addEventListener('click', () => { docs.offset += PAGE_SIZE; loadDocuments(); });
+addEventListener('hashchange', showTab);
+
+showTab();
+if (new URLSearchParams(location.search).has('add')) openAdd();
+loadSettings().catch(e => show('error', `Could not load the settings: ${e.message}`));
+// Totals grow while a scan runs.
+setInterval(() => { if (!document.hidden && tab === 'libraries') loadLibraries().catch(() => {}); }, 10000);
+</script>
+</body>
+</html>

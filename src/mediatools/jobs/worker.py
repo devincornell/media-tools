@@ -10,7 +10,7 @@ import socket
 import time
 import typing
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 
 from .logs import MongoJobLogStore
 from .models import Job, utcnow
@@ -106,6 +106,8 @@ class JobWorker:
     lease_seconds: float = 60.0
     poll_interval: float = 2.0
     concurrency: int = 1
+    # Current (concurrency, lease_seconds), read before each poll so that they can change while the worker runs.
+    limits: Callable[[], Awaitable[tuple[int, float]]] | None = None
     backoff: Callable[[int], float] = default_backoff
 
     async def run(self, stop: asyncio.Event) -> None:
@@ -115,6 +117,8 @@ class JobWorker:
         stop_wait = asyncio.create_task(stop.wait())
         try:
             while not stop.is_set():
+                if self.limits is not None and (limits := await self._safe(self.limits())) is not None:
+                    self.concurrency, self.lease_seconds = limits
                 if time.monotonic() - last_recovery >= self.lease_seconds / 2:
                     await self._safe(self.repo.recover_expired())
                     last_recovery = time.monotonic()

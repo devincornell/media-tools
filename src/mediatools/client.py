@@ -16,6 +16,8 @@ from .contracts import (
     LibraryRemoved,
     LibraryView,
     PathList,
+    SettingsUpdate,
+    SettingsView,
 )
 
 __all__ = ["GalleryClient", "GalleryClientError"]
@@ -78,6 +80,17 @@ class GalleryClient:
         '''Remove a library from the index; its files are not touched.'''
         response = self._http.delete(f"/api/libraries/{quote(name, safe='')}")
         return LibraryRemoved.model_validate(self._ok(response).json())
+
+    def get_settings(self) -> SettingsView:
+        '''Get the site settings and their defaults.'''
+        return SettingsView.model_validate(self._ok(self._http.get("/api/settings")).json())
+
+    def update_settings(self, **changes: typing.Any) -> SettingsView:
+        '''Change the given site settings, e.g. `max_clip_duration=30`; None restores a default.'''
+        body = SettingsUpdate(**changes).model_dump(exclude_unset=True)
+        if key := body.get("gemini_api_key"):
+            body["gemini_api_key"] = key.get_secret_value()
+        return SettingsView.model_validate(self._ok(self._http.patch("/api/settings", json=body)).json())
 
     def close(self) -> None:
         self._http.close()

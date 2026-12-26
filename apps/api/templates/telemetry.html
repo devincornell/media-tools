@@ -9,6 +9,8 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="/static/ui.css" rel="stylesheet">
     <link href="/static/telemetry.css" rel="stylesheet">
+    <script src="/static/admin_embed.js"></script>
+    <link href="/static/admin_embed.css" rel="stylesheet">
 </head>
 <body class="ui">
     <header class="appbar">
@@ -18,12 +20,9 @@
         </a>
         <nav class="appnav" aria-label="Primary">
             <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
-            <a href="/browse" title="Browse all files"><i class="fas fa-folder-tree" aria-hidden="true"></i><span class="label">Browse</span></a>
-            <a href="/libraries" title="Add or remove libraries"><i class="fas fa-hard-drive" aria-hidden="true"></i><span class="label">Libraries</span></a>
-            <a href="/upload" title="Upload files"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i><span class="label">Upload</span></a>
-            <a href="/jobs" title="Background jobs"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
-            <a href="/telemetry" aria-current="page" title="Playback telemetry"><i class="fas fa-chart-line" aria-hidden="true"></i><span class="label">Telemetry</span></a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
+            <a href="/jobs" title="View and run background jobs"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
+            <a href="/admin#telemetry" aria-current="page" title="Manage the media server"><i class="fas fa-toolbox" aria-hidden="true"></i><span class="label">Admin</span></a>
         </nav>
     </header>
 

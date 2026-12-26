@@ -56,7 +56,7 @@ class StudioRenderHandler(_Base):
         inputs: dict[str, Path] = {}
         for node, raw in params["input_paths"].items():  # type: ignore[union-attr]
             try:
-                path = resolve_allowed_source(str(raw), (*self.deps.libraries.roots, *self.deps.copy_source_roots))
+                path = resolve_allowed_source(str(raw), (*self.deps.libraries.roots, *self.deps.settings.copy_source_roots))
             except PathOutsideRootError as e:
                 raise PermanentJobError(str(e), code="invalid_path") from e
             if not path.is_file():

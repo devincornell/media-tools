@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PickerScope = Literal["gallery", "source", "library"]
+PickerScope = Literal["gallery", "source", "server"]
 
 
 class _Contract(BaseModel):
@@ -12,7 +12,7 @@ class _Contract(BaseModel):
 
 
 class PickerRoot(_Contract):
-    scope: Annotated[PickerScope, Field(description="`gallery` for a library, `source` for move sources, `library` for folders new libraries may be added from.")]
+    scope: Annotated[PickerScope, Field(description="`gallery` for a library, `source` for move sources, `server` for any folder the server may use.")]
     path: Annotated[str, Field(description="Absolute path of the root.")]
     name: Annotated[str | None, Field(description="Library name, for scope `gallery`.")]
 

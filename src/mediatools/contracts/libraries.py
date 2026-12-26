@@ -25,13 +25,12 @@ class LibraryView(_Contract):
 
 class LibraryList(_Contract):
     items: Annotated[list[LibraryView], Field(description="Libraries sorted by name.")]
-    allowed_roots: Annotated[list[str], Field(description="Folders that new libraries must be inside of (or equal to). Empty when none can be added.")]
 
 
 class LibraryAddRequest(_Contract):
     '''Register an existing folder as a library. Nothing in the folder is changed.'''
 
-    path: Annotated[str, Field(min_length=1, max_length=4096, description="Absolute path of an existing folder inside one of the allowed roots; must not overlap another library.")]
+    path: Annotated[str, Field(min_length=1, max_length=4096, description="Absolute path of an existing folder that the server may use; must not overlap another library.")]
     name: Annotated[str | None, Field(description="Library name: letters, digits, spaces and `_ - . ( )`, at most 64 characters. Defaults to one derived from the folder name.")] = None
     scan: Annotated[bool, Field(description="Queue a rescan that indexes the library.")] = True
     thumbnails: Annotated[bool, Field(description="Also queue a thumbnails job.")] = False

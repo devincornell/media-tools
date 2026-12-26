@@ -11,15 +11,14 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      SITE_ROOT_PATH: /mnt/hdd-b/.sys
-      SITE_THUMB_PATH: /mnt/hdd-b/.dwhelper_thumbs
       SITE_MONGODB_URL: ${SITE_MONGODB_URL:?set SITE_MONGODB_URL to an external MongoDB URL}
       SITE_DATABASE_NAME: dwhost
-      SITE_COPY_SOURCE_ROOTS: '["/mnt/hdd-b/"]'
-      SITE_RUN_WORKER: "true"
-      SITE_WORKER_CONCURRENCY: ${SITE_WORKER_CONCURRENCY:-4}
-      SITE_FLOW_CACHE_PATH: /cache/optical_flow
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Only read the first time this database is started with settings stored in it; delete these afterwards.
+      # Everything else is configured on the Settings page.
+      SITE_ROOT_PATH: /mnt/hdd-b/.sys
+      SITE_THUMB_PATH: /mnt/hdd-b/.dwhelper_thumbs
+      SITE_COPY_SOURCE_ROOTS: '["/mnt/hdd-b/"]'
     volumes:
       - /mnt/hdd-b:/mnt/hdd-b
       - cache:/cache

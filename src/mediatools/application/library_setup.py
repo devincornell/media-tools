@@ -22,7 +22,7 @@ class LibrarySetupError(RuntimeError):
 
 
 async def prepare_libraries(database: AsyncDatabase, store: LibraryCollection, initial_root: Path | None) -> None:
-    '''Startup work: make `initial_root` a library the first time it is seen, and upgrade single-root databases.
+    '''Startup work: make `initial_root` a library if it never was one, and upgrade single-root databases.
 
     Each root is only ever added once, so a library removed by the user stays removed after a restart.
     '''

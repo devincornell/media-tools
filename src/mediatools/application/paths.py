@@ -20,6 +20,11 @@ def resolve_allowed_source(source: str, allowed_roots: Iterable[Path]) -> Path:
     return path
 
 
+def is_unrestricted(allowed_roots: Iterable[Path]) -> bool:
+    '''Whether `allowed_roots` covers the whole file system.'''
+    return Path("/") in allowed_roots
+
+
 def resolve_flow_cache_dir(cache_dir: str, default: Path, allowed_roots: Iterable[Path]) -> Path:
     '''Require an optical flow cache folder to be absolute and inside `default` or one of `allowed_roots`.'''
     try:

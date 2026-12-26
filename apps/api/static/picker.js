@@ -1,8 +1,8 @@
 /* Shared folder picker dialog.
  *
  *   FolderPicker.open({
- *     scope: 'gallery' | 'source' | 'library',  // which roots to browse: the libraries, the copy source
- *                                       // roots, or the folders that new libraries may be added from
+ *     scope: 'gallery' | 'source' | 'server',  // which roots to browse: the libraries, the folders to move files
+ *                                       // from, or everything the server may use
  *     title: 'Choose a folder',
  *     start: '/abs/path',               // optional starting folder
  *     startRel: 'Library/folder',       // optional gallery path to start at (scope 'gallery')
@@ -166,9 +166,9 @@
     }
 
     const NO_ROOTS = {
-        gallery: 'There are no libraries yet. Add one on the Libraries page.',
-        source: 'No folders are available here. For move sources, set SITE_COPY_SOURCE_ROOTS on the server.',
-        library: 'No folders are available here. Set SITE_LIBRARY_ROOTS on the server.',
+        gallery: 'There are no libraries yet. Add one in Admin, under Libraries.',
+        source: 'There are no folders to move files from yet. Add them in Admin, under Worker.',
+        server: 'No folders are available here.',
     };
 
     async function loadRoots() {
@@ -243,7 +243,7 @@
         const showPath = (o.display || (o.scope === 'gallery' ? 'rel' : 'path')) === 'path';
         let note = o.pickVideo ? `${showPath ? L.path : (L.rel || '.')} \u00b7 click a video to choose it`
             : `Selected: ${showPath ? L.path : (L.rel || '.')}${L.virtual ? ' (new folder)' : ''}`;
-        if (!L.writable && !o.pickVideo && o.scope !== 'library') note += o.scope === 'source'
+        if (!L.writable && !o.pickVideo && o.scope !== 'server') note += o.scope === 'source'
             ? ` \u00b7 \u26a0 the server can't delete files here (owner: ${L.owner}); the move would be refused`
             : ` \u00b7 \u26a0 read-only for the server (owner: ${L.owner})`;
         const extra = o.note?.(L);

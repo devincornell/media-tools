@@ -16,7 +16,7 @@ import pymongo
 import pytest
 
 from apps.api.composition import Services, build_services
-from apps.api.settings import ServerConfig, Settings
+from apps.api.settings import OldSettings, ServerConfig, Settings
 from mediatools.ai.transcribe import TranscriptionResult, TranscriptionSegment
 from mediatools.application import (
     DirectoryNotIndexedError,
@@ -34,6 +34,7 @@ from mediatools.contracts import (
     MoveRequest,
     OpticalFlowRequest,
     ReindexRequest,
+    SettingsUpdate,
     SubtitleCue,
     SubtitleTrack,
     ThumbnailsRequest,
@@ -101,10 +102,10 @@ def tree(tmp_path: Path, video_cache: dict[str, Path]) -> dict[str, Path]:
 
 
 def settings_for(tree: dict[str, Path], db_name: str, **extra: object) -> Settings:
-    return Settings(
-        site_root_path=tree["root"], site_thumb_path=tree["thumbs"], site_mongodb_url=MONGO_URL,
-        site_database_name=db_name, **{"site_copy_source_roots": [tree["incoming"]], **extra},
-    )
+    folders = {
+        "site_root_path": tree["root"], "site_thumb_path": tree["thumbs"], "site_copy_source_roots": [tree["incoming"]],
+    }
+    return Settings(site_mongodb_url=MONGO_URL, site_database_name=db_name, **{**folders, **extra})
 
 
 def run_services(
@@ -279,6 +280,29 @@ def test_thumbnails_created_then_skipped(tree: dict[str, Path]):
         assert not list(tree["thumbs"].glob(".*tmp*"))
         status, out = await submit_and_run(s, ThumbnailsRequest(path="media/trip"))
         assert out["result"]["created"] == 0 and out["result"]["skipped_existing"] == 2
+
+    run_services(tree, body)
+
+
+def test_thumbnails_follow_the_settings(tree: dict[str, Path]):
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        async def run(**request: object) -> str:
+            status, out = await submit_and_run(s, ThumbnailsRequest(path="media/trip", **request))  # type: ignore[arg-type]
+            assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+            return "\n".join(ln.message for ln in await s.job_manager.logs(out["view"].job.id, limit=1000))
+
+        gif = tree["thumbs"] / f"{index_hash_func(tree['root'] / 'trip' / 'x.mp4')}.gif"
+        await s.settings_admin.update(SettingsUpdate(thumb_width=120, thumb_duration=2.5, thumb_fps=8, thumb_workers=3))
+        assert "with 3 parallel" in await run()
+        made = probe_dict(gif)
+        assert made["streams"][0]["width"] == 120 and float(made["format"]["duration"]) == pytest.approx(2.5, abs=0.3)
+        assert gif.read_bytes().count(b"\x21\xf9\x04") == pytest.approx(20, abs=2)  # one control block per frame
+
+        await s.settings_admin.update(SettingsUpdate(thumb_width=None))
+        await run()
+        assert probe_dict(gif)["streams"][0]["width"] == 120  # existing ones are only replaced on request
+        assert "with 1 parallel" in await run(overwrite=True, workers=1)
+        assert probe_dict(gif)["streams"][0]["width"] == 400
 
     run_services(tree, body)
 
@@ -1183,7 +1207,7 @@ def test_library_can_be_added_removed_and_added_back(tree: dict[str, Path], film
         await s.worker.run_once()
         assert await s.folder_favorites.list_all() == ["films/old"]  # favorites come back with the library
 
-    run_services(tree, body, site_library_roots=[films.parent])
+    run_services(tree, body, site_allowed_roots=[films.parent])
 
 
 def test_jobs_work_across_libraries(tree: dict[str, Path], films: Path):
@@ -1210,7 +1234,7 @@ def test_jobs_work_across_libraries(tree: dict[str, Path], films: Path):
             with pytest.raises(InvalidJobRequestError, match="folder of library"):
                 await s.media_jobs.submit(request)
 
-    run_services(tree, body, site_library_roots=[films.parent])
+    run_services(tree, body, site_allowed_roots=[films.parent])
 
 
 def test_unavailable_library_keeps_its_index(tree: dict[str, Path], films: Path):
@@ -1229,7 +1253,7 @@ def test_unavailable_library_keeps_its_index(tree: dict[str, Path], films: Path)
             await s.media_jobs.submit(MoveItemRequest(path="media/a", dest="films/new"))
         assert not films.exists()
 
-    run_services(tree, body, site_library_roots=[films.parent])
+    run_services(tree, body, site_allowed_roots=[films.parent])
 
 
 def test_move_source_holding_a_library_is_refused(tree: dict[str, Path]):
@@ -1250,6 +1274,7 @@ def test_move_source_holding_a_library_is_refused(tree: dict[str, Path]):
 def test_initial_root_is_added_once(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         config = ServerConfig.from_settings(settings_for(tree, db))
+        assert [r.name for r in s.libraries.items] == ["media"]
         await s.library_admin.remove("media")
         restarted = await build_services(config, client[db])
         assert restarted.libraries.items == ()  # removing it survives a restart
@@ -1290,7 +1315,7 @@ def test_single_root_database_is_upgraded_once(tree: dict[str, Path]):
 
             config = ServerConfig.from_settings(settings_for(tree, name))
             with pytest.raises(LibrarySetupError, match="SITE_ROOT_PATH"):
-                await build_services(dataclasses.replace(config, root_path=None), db)
+                await build_services(dataclasses.replace(config, old_settings=OldSettings()), db)
 
             await build_services(config, db)
             services = await build_services(config, db)  # a second start changes nothing more
@@ -1320,10 +1345,10 @@ def test_library_http_api(tree: dict[str, Path], films: Path):
     from mediatools.client import GalleryClient, GalleryClientError
 
     db_name = f"test_media_api_{uuid.uuid4().hex[:8]}"
-    app = create_app(settings_for(tree, db_name, site_run_worker=False, site_library_roots=[films]))
+    app = create_app(settings_for(tree, db_name, site_run_worker=False, site_allowed_roots=[films, tree["root"]]))
     try:
         with TestClient(app) as client:
-            assert "text/html" in client.get("/libraries").headers["content-type"]
+            assert "text/html" in client.get("/libraries?add=1").headers["content-type"]
             sdk = GalleryClient(http_client=client)
             assert [lib.name for lib in sdk.list_libraries()] == ["media"]
             for bad, status in [
@@ -1337,6 +1362,119 @@ def test_library_http_api(tree: dict[str, Path], films: Path):
             assert client.get("/video/Old%20films/old/f.mp4").status_code == 404 and (films / "old" / "f.mp4").is_file()
             with pytest.raises(GalleryClientError, match="no library named"):
                 sdk.remove_library("Old films")
+    finally:
+        with pymongo.MongoClient(MONGO_URL) as mongo:
+            mongo.drop_database(db_name)
+
+
+# ---------------------------------------------------------------------------
+# Settings stored in the database
+# ---------------------------------------------------------------------------
+
+def test_old_settings_are_imported_on_the_first_start_only(tree: dict[str, Path], films: Path):
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        assert s.settings.thumb_path == tree["thumbs"].resolve() and s.settings.max_clip_duration == 7
+        assert s.settings.copy_source_roots == (tree["incoming"].resolve(),)
+        await s.settings_admin.update(SettingsUpdate(max_clip_duration=9))
+
+        config = ServerConfig.from_settings(settings_for(
+            tree, db, site_root_path=films, site_thumb_path=tree["root"] / "missing", site_max_clip_duration=1,
+        ))
+        restarted = await build_services(config, client[db])  # not even validated any more
+        assert restarted.settings.max_clip_duration == 9 and restarted.settings.thumb_path == tree["thumbs"].resolve()
+        assert [r.name for r in restarted.libraries.items] == ["media"]
+
+    run_services(tree, body, site_max_clip_duration=7)
+
+
+def test_failed_first_start_can_be_repeated(tree: dict[str, Path]):
+    async def main() -> None:
+        name = f"test_media_jobs_{uuid.uuid4().hex[:8]}"
+        client: pymongo.AsyncMongoClient = pymongo.AsyncMongoClient(MONGO_URL)
+        try:
+            bad = ServerConfig.from_settings(settings_for(tree, name, site_thumb_path=tree["root"] / "missing"))
+            with pytest.raises(FileNotFoundError, match="SITE_THUMB_PATH"):
+                await build_services(bad, client[name])
+            services = await build_services(ServerConfig.from_settings(settings_for(tree, name)), client[name])
+            assert services.settings.thumb_path == tree["thumbs"].resolve() and len(services.libraries.items) == 1
+        finally:
+            await client.drop_database(name)
+            await client.aclose()
+
+    asyncio.run(main())
+
+
+def test_changed_settings_apply_without_a_restart(tree: dict[str, Path], tmp_path: Path):
+    async def body(web: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        # A separate worker process, started before the settings change.
+        worker = await build_services(ServerConfig.from_settings(settings_for(tree, db)), client[db])
+        thumbs = tmp_path / "other_thumbs"
+        await web.settings_admin.update(SettingsUpdate(thumb_path=str(thumbs), copy_source_roots=None))
+        job = await web.media_jobs.submit(ThumbnailsRequest(path="media/trip"))
+        await worker.worker.run_once()
+        assert (await web.media_jobs.get(job.id)).job.status == "succeeded"
+        assert len(list(thumbs.glob("*.gif"))) == 2 and not list(tree["thumbs"].glob("*.gif"))
+        file_hash = index_hash_func(tree["root"] / "trip" / "x.mp4")
+        assert web.gallery.thumbnail_file(file_hash).parent == thumbs
+        with pytest.raises(InvalidJobRequestError, match="no folders to move from"):
+            await web.media_jobs.submit(MoveRequest(source=str(tree["batch"]), dest="media/x"))
+
+        await web.settings_admin.update(SettingsUpdate(worker_concurrency=3, job_lease_seconds=20))
+        stop = asyncio.Event()
+        running = asyncio.create_task(worker.worker.run(stop))
+        await asyncio.sleep(0.5)
+        stop.set()
+        await running
+        assert (worker.worker.concurrency, worker.worker.lease_seconds) == (3, 20)
+
+        # A missing folder may be an unplugged drive, so it isn't created again.
+        shutil.rmtree(thumbs)
+        status, out = await submit_and_run(web, ThumbnailsRequest(path="media/trip"))
+        assert status is JobStatus.FAILED and out["view"].job.error_code == "thumbnails_unavailable" and not thumbs.exists()
+
+    run_services(tree, body)
+
+
+def test_settings_and_database_http_api(tree: dict[str, Path]):
+    from fastapi.testclient import TestClient
+
+    from apps.api.main import create_app
+    from mediatools.client import GalleryClient
+
+    db_name = f"test_media_api_{uuid.uuid4().hex[:8]}"
+    app = create_app(settings_for(tree, db_name, site_run_worker=False))
+    try:
+        with TestClient(app) as client:
+            assert "text/html" in client.get("/settings").headers["content-type"]
+            admin = client.get("/admin").text
+            assert 'class="admin-sidebar"' in admin
+            for section in ("browse", "upload", "telemetry"):
+                assert f'data-tab="{section}"' in admin
+                assert 'embed=admin' in admin
+            assert 'data-tab="job-queue"' not in admin
+            assert 'data-frame="/jobs?embed=admin"' not in admin
+            assert 'href="/jobs"' in admin
+            old_libraries = client.get("/libraries?add=1", follow_redirects=False)
+            assert old_libraries.headers["location"] == "/admin?add=1#libraries"
+            sdk = GalleryClient(http_client=client)
+            assert sdk.update_settings(max_clip_duration=12, gemini_api_key="top-secret").values.max_clip_duration == 12
+            assert sdk.get_settings().gemini_api_key_source == "settings"
+            assert client.get("/api/studio/ai/status").json()["enabled"] is True
+            for bad in ({"max_clip_duration": -1}, {"worker_concurrency": 0}, {"thumb_width": 0}, {"thumb_fps": 2.5}, {"unknown": 1}, {"thumb_path": "/nope/nope"}):
+                assert client.patch("/api/settings", json=bad).status_code == 422, bad
+            assert client.patch("/api/settings", json={"copy_source_roots": []}).status_code == 200
+            assert client.get("/api/job-config").json()["copy_source_roots"] == []
+
+            overview = client.get("/api/database").json()
+            assert overview["name"] == db_name and overview["servers"] == [MONGO_URL.removeprefix("mongodb://")]
+            counts = {c["name"]: c["documents"] for c in overview["collections"]}
+            assert counts["libraries"] == counts["site_settings"] == 1
+            page = client.get("/api/database/site_settings").json()
+            assert page["documents"][0]["gemini_api_key"] == "(hidden)" and "top-secret" not in str(page)
+            assert client.get("/api/database/libraries", params={"prefix": "me"}).json()["total"] == 1
+            assert client.get("/api/database/libraries", params={"prefix": str(tree["root"])}).json()["total"] == 1
+            assert client.get("/api/database/libraries", params={"prefix": ".*"}).json()["total"] == 0
+            assert client.get("/api/database/nope").status_code == 404
     finally:
         with pymongo.MongoClient(MONGO_URL) as mongo:
             mongo.drop_database(db_name)

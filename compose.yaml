@@ -1,5 +1,6 @@
-# Reads SITE_* values from .env in this directory for interpolation only; the rest of .env is not passed in.
-# Media is mounted at the same absolute path as on the host because the index stores absolute paths.
+# Reads the values below from .env in this directory for interpolation only; the rest of .env is not passed in.
+# SITE_MEDIA_DIR is mounted at the same absolute path as on the host because the index stores absolute paths. The
+# container can only see mounted folders, so mount every folder that should become a library or is used in a setting.
 # Mounts are writable because jobs write thumbnails and can move/delete media; the container runs as
 # UID/GID (default 1000) so files it creates belong to you.
 services:
@@ -11,18 +12,14 @@ services:
     ports:
       - "${SITE_PORT:-8000}:8000"
     environment:
-      SITE_ROOT_PATH: ${SITE_ROOT_PATH:?set SITE_ROOT_PATH}
-      SITE_THUMB_PATH: /thumbs
       SITE_MONGODB_URL: ${SITE_MONGODB_URL:?set SITE_MONGODB_URL}
       SITE_DATABASE_NAME: ${SITE_DATABASE_NAME:?set SITE_DATABASE_NAME}
-      SITE_MAX_CLIP_DURATION: ${SITE_MAX_CLIP_DURATION:-0}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      # Enable move jobs: list the directories and mount each one below at the same path.
-      # SITE_COPY_SOURCE_ROOTS: '["/mnt/hdd-a/gopro/jdownloader"]'
-      # Folders that libraries may be added from on /libraries. Mount each one below at the same path.
-      SITE_LIBRARY_ROOTS: ${SITE_LIBRARY_ROOTS:-[]}
     volumes:
-      - ${SITE_ROOT_PATH}:${SITE_ROOT_PATH}
-      - ${SITE_THUMB_PATH:?set SITE_THUMB_PATH}:/thumbs
-      # - /mnt/hdd-a/gopro/jdownloader:/mnt/hdd-a/gopro/jdownloader
+      - ${SITE_MEDIA_DIR:?set SITE_MEDIA_DIR to a folder with your media}:${SITE_MEDIA_DIR}
+      # - /mnt/more/media:/mnt/more/media
+      - cache:/cache  # default place for thumbnails and optical flow
     restart: unless-stopped
+
+volumes:
+  cache:

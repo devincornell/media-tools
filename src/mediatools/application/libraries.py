@@ -33,7 +33,7 @@ from .errors import (
     LibraryUnavailableError,
     PathOutsideRootError,
 )
-from .paths import resolve_allowed_source
+from .paths import is_unrestricted, resolve_allowed_source
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +143,7 @@ def library_folder_problem(libraries: Libraries, source: Path, action: str) -> s
         return None
     return (
         f"The folder of library {library.name!r} ({library.path}) can't be {action}. "
-        "To take the library out of the gallery and keep its files, remove it on the Libraries page."
+        "To take the library out of the gallery and keep its files, remove it in Admin."
     )
 
 
@@ -213,7 +213,7 @@ class LibraryService:
     async def list(self) -> LibraryList:
         await self.libraries.refresh()
         items = [await self._view(r) for r in sorted(self.libraries.items, key=lambda r: r.name.casefold())]
-        return LibraryList(items=items, allowed_roots=[str(p) for p in self.allowed_roots])
+        return LibraryList(items=items)
 
     async def add(self, request: LibraryAddRequest) -> LibraryAdded:
         async with self._lock:
@@ -266,15 +266,15 @@ class LibraryService:
         return LibraryRemoved(name=name, path=record.path_str, folders_removed=removed)
 
     def _check_folder(self, raw: str) -> Path:
-        if not self.allowed_roots:
-            raise InvalidLibraryError("Libraries can't be added: set SITE_LIBRARY_ROOTS on the server.")
         try:
             path = resolve_allowed_source(raw, self.allowed_roots)
         except PathOutsideRootError as e:
+            if is_unrestricted(self.allowed_roots):
+                raise InvalidLibraryError(f"Enter an absolute path: {raw}") from e
             allowed = ", ".join(str(p) for p in self.allowed_roots)
             raise InvalidLibraryError(
-                f"{raw} is not an absolute path inside a folder that libraries may be added from ({allowed}). "
-                "More can be allowed with SITE_LIBRARY_ROOTS on the server."
+                f"{raw} is not an absolute path inside a folder this server may use ({allowed}). "
+                "The limit is set with SITE_ALLOWED_ROOTS when the server starts."
             ) from e
         if not path.is_dir():
             raise InvalidLibraryError(f"Folder not found: {raw}")

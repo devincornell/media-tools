@@ -9,8 +9,6 @@ from contextlib import asynccontextmanager
 import pymongo
 from fastapi import FastAPI
 
-from mediatools.contracts import JobConfigView
-
 from .composition import build_services
 from .rendering import PageRenderer
 from .settings import ServerConfig, Settings
@@ -22,7 +20,7 @@ WORKER_SHUTDOWN_TIMEOUT = 15.0
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    settings: Settings = app.state.settings or Settings()  # type: ignore[call-arg]
+    settings: Settings = app.state.startup_settings or Settings()  # type: ignore[call-arg]
     config = ServerConfig.from_settings(settings)
 
     mongo_client: pymongo.AsyncMongoClient = pymongo.AsyncMongoClient(config.mongodb_url)
@@ -31,6 +29,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         services = await build_services(config, mongo_client[config.database_name])
         app.state.libraries = services.libraries
+        app.state.settings = services.settings
+        app.state.settings_admin = services.settings_admin
+        app.state.database = services.database
         app.state.library_admin = services.library_admin
         app.state.gallery = services.gallery
         app.state.favorites = services.favorites
@@ -41,13 +42,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.job_manager = services.job_manager
         app.state.media_jobs = services.media_jobs
         app.state.studio = services.studio
-        app.state.studio_ai = services.studio_ai
+        app.state.studio_assistant = services.studio_assistant
         app.state.telemetry = services.telemetry
-        app.state.job_config = JobConfigView(
-            copy_source_roots=[str(p) for p in config.copy_source_roots],
-            worker_enabled=config.run_worker,
-            flow_cache_path=str(config.flow_cache_path),
-        )
         app.state.renderer = PageRenderer()
         if config.run_worker:
             worker_task = asyncio.create_task(services.worker.run(stop))

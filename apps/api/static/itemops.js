@@ -4,7 +4,7 @@
  */
 (function () {
     const parentOf = (path) => path.split('/').slice(0, -1).join('/');
-    // The first path component is the library, which is managed on /libraries rather than moved or deleted.
+    // The first path component is the library, which is managed in Admin rather than moved or deleted.
     const isLibrary = (path) => !path.includes('/');
     const baseName = (path) => path.split('/').pop();
     const validName = (name) => name !== '' && name !== '.' && name !== '..' && !/[\/\0]/.test(name);

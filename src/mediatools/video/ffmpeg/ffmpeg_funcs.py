@@ -131,7 +131,7 @@ def make_animated_thumb(
     input_fname: str|Path,
     output_fname: str, 
     fps: int,
-    target_period: int,
+    target_period: float,
     height: int = -1, 
     width: int = -1, 
     overwrite: bool = False, 

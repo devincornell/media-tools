@@ -4,11 +4,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from mediatools.application import (
+    CollectionNotFoundError,
     DirectoryNotIndexedError,
     GraphConflictError,
     GraphNotFoundError,
     InvalidJobRequestError,
     InvalidLibraryError,
+    InvalidSettingError,
     LibraryConflictError,
     LibraryNotFoundError,
     MediaFileNotFoundError,
@@ -66,6 +68,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(JobNotFoundError, _not_found)
     app.add_exception_handler(InvalidJobRequestError, _invalid_request)
     app.add_exception_handler(InvalidLibraryError, _invalid_request)
+    app.add_exception_handler(InvalidSettingError, _invalid_request)
+    app.add_exception_handler(CollectionNotFoundError, _not_found)
     app.add_exception_handler(LibraryConflictError, _conflict)
     app.add_exception_handler(LibraryNotFoundError, _not_found)
     app.add_exception_handler(UploadError, _upload_error)

@@ -19,10 +19,10 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from apps.api.dependencies import get_studio, get_studio_ai, refresh_libraries
+from apps.api.dependencies import get_studio, get_studio_ai, refresh_shared_state
 from apps.api.main import create_app
 from apps.api.settings import ServerConfig, Settings
-from mediatools.application import Libraries
+from mediatools.application import Libraries, LiveSettings
 from mediatools.application.media_jobs import STUDIO_RENDER, MediaJobService
 from mediatools.application.studio import EXAMPLES, StudioService
 from mediatools.application.studio.ai import StudioAIService
@@ -469,15 +469,15 @@ def studio_root(tmp_path: Path, sample_videos: Path) -> Path:
 @pytest.fixture
 def studio(studio_root: Path, catalog: FilterCatalog) -> StudioService:
     jobs, records, libraries = FakeJobs(), FakeRecords(), Libraries.of(media=studio_root)
-    media_jobs = MediaJobService(libraries=libraries, copy_source_roots=(), flow_cache_path=studio_root / "flow_cache", jobs=jobs, records=records)  # type: ignore[arg-type]
-    return StudioService(libraries=libraries, source_roots=(), catalog=catalog, store=FakeGraphs(),
+    media_jobs = MediaJobService(libraries=libraries, settings=LiveSettings(), jobs=jobs, records=records)  # type: ignore[arg-type]
+    return StudioService(libraries=libraries, settings=LiveSettings(), catalog=catalog, store=FakeGraphs(),
                          jobs=jobs, records=records, media_jobs=media_jobs)  # type: ignore[arg-type]
 
 
 @pytest.fixture
 def client(studio: StudioService) -> TestClient:
     app = create_app()
-    app.dependency_overrides[refresh_libraries] = lambda: None
+    app.dependency_overrides[refresh_shared_state] = lambda: None
     app.dependency_overrides[get_studio] = lambda: studio
     return TestClient(app)
 
@@ -915,7 +915,7 @@ def test_ai_description_is_plain_text_and_cached_by_revision(studio: StudioServi
 
 def test_ai_endpoints_report_unavailable_without_key(studio: StudioService):
     app = create_app()
-    app.dependency_overrides[refresh_libraries] = lambda: None
+    app.dependency_overrides[refresh_shared_state] = lambda: None
     app.dependency_overrides[get_studio_ai] = lambda: StudioAIService(studio)
     ai_client = TestClient(app)
     assert ai_client.get("/api/studio/ai/status").json() == {"enabled": False, "model": None}
@@ -924,7 +924,7 @@ def test_ai_endpoints_report_unavailable_without_key(studio: StudioService):
         "name": "Half",
         "graph": SIMPLE,
     })
-    assert response.status_code == 503 and "GEMINI_API_KEY" in response.json()["detail"]
+    assert response.status_code == 503 and "Gemini API key" in response.json()["detail"]
 
 
 def test_gemini_key_settings_are_secret_and_blank_is_disabled(

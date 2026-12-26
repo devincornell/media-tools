@@ -1,4 +1,4 @@
-'''Run media jobs without the web server: `python -m apps.worker` (uses the same SITE_* settings).'''
+'''Run media jobs without the web server: `python -m apps.worker` (uses the same database, and so the same settings).'''
 from __future__ import annotations
 
 import asyncio

@@ -18,7 +18,7 @@ from apps.api.dependencies import (
     get_gallery,
     get_picker,
     get_renderer,
-    refresh_libraries,
+    refresh_shared_state,
 )
 from apps.api.main import create_app
 from apps.api.rendering import PageRenderer
@@ -29,6 +29,7 @@ from mediatools.application import (
     FolderFavoriteService,
     GalleryService,
     Libraries,
+    LiveSettings,
     MediaFileNotFoundError,
     PathOutsideRootError,
 )
@@ -39,6 +40,7 @@ from mediatools.file_stat_result import FileStatResult
 from mediatools.index_db import (
     DirectorySizeRow,
     MediaDirIndexDoc,
+    SiteSettings,
     VideoFileNotFoundError,
     VideoIndexDoc,
     index_hash_func,
@@ -180,8 +182,7 @@ def gallery(media_root: Path, favorites: FakeFavorites, folder_favorites: FakeFa
     ]
     return GalleryService(
         libraries=Libraries.of(media=root),
-        thumb_path=root.parent / "thumbs",
-        max_clip_duration=10.0,
+        settings=LiveSettings(SiteSettings(thumb_path=root.parent / "thumbs", max_clip_duration=10.0)),
         dirs=FakeDirs([root_doc, trip_doc]),
         videos=FakeVideos(video_docs),
         favorites=favorites,
@@ -199,14 +200,14 @@ def client(
     gallery: GalleryService, browser: BrowserService, favorites: FakeFavorites, folder_favorites: FakeFavorites,
 ) -> TestClient:
     app = create_app()
-    app.dependency_overrides[refresh_libraries] = lambda: None
+    app.dependency_overrides[refresh_shared_state] = lambda: None
     app.dependency_overrides[get_gallery] = lambda: gallery
     app.dependency_overrides[get_favorites] = lambda: FavoriteService(favorites, gallery.videos)
     app.dependency_overrides[get_folder_favorites] = lambda: FolderFavoriteService(
         gallery.libraries, folder_favorites, gallery.dirs,
     )
     app.dependency_overrides[get_browser] = lambda: browser
-    app.dependency_overrides[get_picker] = lambda: FolderPicker(gallery.libraries, ())
+    app.dependency_overrides[get_picker] = lambda: FolderPicker(gallery.libraries, gallery.settings)
     app.dependency_overrides[get_renderer] = lambda: PageRenderer()
     return TestClient(app)  # not entered as a context manager, so lifespan (MongoDB) is skipped
 
@@ -318,6 +319,11 @@ def test_html_pages_render(client: TestClient, url: str):
     r = client.get(url)
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
+
+
+@pytest.mark.parametrize("url", ["/admin", "/browse", "/jobs", "/studio", "/telemetry", "/upload"])
+def test_primary_navigation_includes_jobs(client: TestClient, url: str):
+    assert 'href="/jobs"' in client.get(url).text
 
 
 def test_gallery_page_contains_media(client: TestClient):
@@ -526,6 +532,16 @@ def test_thumb(client: TestClient):
     assert client.get("/thumb/hash_short.gif").status_code == 404
 
 
+def test_regenerated_thumb_replaces_the_one_in_the_browser_cache(client: TestClient, gallery: GalleryService):
+    first = client.get("/thumb/hash_long.gif")
+    assert first.headers["cache-control"] == "no-cache"
+    cached = {"If-None-Match": first.headers["etag"]}
+    unchanged = client.get("/thumb/hash_long.gif", headers=cached)
+    assert (unchanged.status_code, unchanged.content) == (304, b"")
+    gallery.thumbnail_file("hash_long").write_bytes(b"GIF89a, regenerated")
+    assert client.get("/thumb/hash_long.gif", headers=cached).content == b"GIF89a, regenerated"
+
+
 def test_plaintext_listings(client: TestClient):
     assert set(client.get("/list_directories").text.splitlines()) == {"media", "media/trip"}
     assert "media/trip/beach.mp4" in client.get("/list_videos").text.splitlines()
@@ -552,7 +568,7 @@ def test_favorite_videos_sort_first_and_survive_a_move(tmp_path: Path, favorites
             VideoIndexDoc(path_str=str(root / n), file_hash=f"h_{n[0]}", probe=_probe(root / n, 1.0), stat=stat(root / n))
             for n in names
         ])
-        return GalleryService(libraries=Libraries.of(lib=root), thumb_path=tmp_path, max_clip_duration=10.0,
+        return GalleryService(libraries=Libraries.of(lib=root), settings=LiveSettings(SiteSettings(thumb_path=tmp_path, max_clip_duration=10.0)),
                               dirs=FakeDirs([doc]), videos=videos, favorites=favorites, favorite_folders=FakeFavorites())
 
     old = service(tmp_path / "old")
@@ -619,12 +635,13 @@ def test_stream_sources_are_recursive_with_durations(client: TestClient, gallery
 
 def test_gallery_page_has_card_menus_and_jobs_viewer(client: TestClient):
     html = client.get("/page/media").text
+    assert 'href="/jobs"' in html
     assert 'id="clipStream"' in html and "openClipStream(" in html
     assert html.count('class="card-menu-btn"') == 3  # two videos and the `trip` folder
     assert 'data-path="media/long_video.mp4"' in html and 'id="jobsPanel"' in html
     assert "Rescan + metadata" in html
     assert "? { path, extract_subtitles: true }" in html
-    assert "> Upload here" in html and '/upload?dest=media' in html
+    assert "> Upload here" in html and "/admin?dest=media#upload" in html
     assert 'id="playbackModeBtn"' in html and 'id="nextOrderBtn"' in html
     assert 'id="playbackModeBtn"' in html and html.count('class="nav-btn playback-mode-btn"') == 1
     assert html.count('class="nav-btn next-order-btn"') == 1
@@ -644,10 +661,17 @@ def test_gallery_page_has_card_menus_and_jobs_viewer(client: TestClient):
     assert "data-details=" in html and "absolute_path" in html
 
     jobs = client.get("/jobs").text
+    assert '<a href="/jobs" aria-current="page"' in jobs
     assert "selectStudioGraph" in jobs
     assert "query.get('graph')" in jobs
     assert "ST.inputs[first.node] = [videoRel]" in jobs
     assert "kind === 'studio'" in jobs
+
+    admin = client.get("/admin").text
+    assert 'href="/jobs"' in admin
+    assert 'data-tab="job-queue"' not in admin
+    assert 'data-frame="/jobs?embed=admin"' not in admin
+    assert 'data-tab="telemetry"' in admin
 
 
 def test_favorite_folders_sort_first(tmp_path: Path):
@@ -658,7 +682,7 @@ def test_favorite_folders_sort_first(tmp_path: Path):
     docs += [MediaDirIndexDoc(path_str=str(root / n), subpaths={}, video_files={}, image_files={}, other_files={})
              for n in names]
     dirs, store = FakeDirs(docs), FakeFavorites()
-    svc = GalleryService(libraries=Libraries.of(lib=root), thumb_path=tmp_path, max_clip_duration=10.0, dirs=dirs,
+    svc = GalleryService(libraries=Libraries.of(lib=root), settings=LiveSettings(SiteSettings(thumb_path=tmp_path, max_clip_duration=10.0)), dirs=dirs,
                          videos=FakeVideos([]), favorites=FakeFavorites(), favorite_folders=store)
     assert [s.page_path_rel for s in asyncio.run(svc.directory_page("lib")).subpages] == ["lib/a", "lib/b", "lib/c"]
 

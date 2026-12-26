@@ -26,6 +26,7 @@ from ...jobs import Job, JobManager, JobStatus, new_job_id
 from ..errors import InvalidJobRequestError, PathOutsideRootError
 from ..libraries import Libraries, library_folder_problem
 from ..paths import resolve_allowed_source, resolve_flow_cache_dir
+from ..site_settings import LiveSettings
 from . import fileops
 from .types import (
     CLEANUP,
@@ -97,8 +98,7 @@ class MediaJobService:
     '''Validates and submits media jobs, and presents them together with their parameters and results.'''
 
     libraries: Libraries
-    copy_source_roots: tuple[Path, ...]
-    flow_cache_path: Path
+    settings: LiveSettings
     jobs: JobManager
     records: MediaJobCollection
     max_attempts: int = 3
@@ -183,7 +183,7 @@ class MediaJobService:
 
     def _validate_optical_flow(self, request: OpticalFlowRequest) -> Path | None:
         try:
-            video = resolve_allowed_source(request.video, (*self.libraries.roots, *self.copy_source_roots))
+            video = resolve_allowed_source(request.video, (*self.libraries.roots, *self.settings.copy_source_roots))
         except PathOutsideRootError as e:
             raise InvalidJobRequestError(str(e)) from e
         if not video.is_file():
@@ -191,7 +191,7 @@ class MediaJobService:
         if request.cache_dir is not None:
             try:
                 cache_dir = resolve_flow_cache_dir(
-                    request.cache_dir, self.flow_cache_path, (*self.libraries.roots, *self.copy_source_roots)
+                    request.cache_dir, self.settings.flow_cache_path, (*self.libraries.roots, *self.settings.copy_source_roots)
                 )
             except PathOutsideRootError as e:
                 raise InvalidJobRequestError(str(e)) from e
@@ -215,7 +215,7 @@ class MediaJobService:
     def _validate_montage(self, request: MontageRequest) -> Path:
         for source in request.sources:
             try:
-                path = resolve_allowed_source(source, (*self.libraries.roots, *self.copy_source_roots))
+                path = resolve_allowed_source(source, (*self.libraries.roots, *self.settings.copy_source_roots))
             except PathOutsideRootError as e:
                 raise InvalidJobRequestError(str(e)) from e
             if not path.is_dir():
@@ -245,15 +245,15 @@ class MediaJobService:
         return output
 
     def _validate_move(self, request: MoveRequest) -> Path:
-        if not self.copy_source_roots:
-            raise InvalidJobRequestError("Move jobs are disabled: no copy source roots are configured.")
+        if not self.settings.copy_source_roots:
+            raise InvalidJobRequestError("Move jobs are disabled: no folders to move from are set in the settings.")
         try:
-            source = resolve_allowed_source(request.source, self.copy_source_roots)
+            source = resolve_allowed_source(request.source, self.settings.copy_source_roots)
         except PathOutsideRootError as e:
             raise InvalidJobRequestError(str(e)) from e
         if not source.is_dir():
             raise InvalidJobRequestError(f"Source directory not found: {request.source}")
-        if fileops.is_protected_root(source, self.copy_source_roots):
+        if fileops.is_protected_root(source, self.settings.copy_source_roots):
             raise InvalidJobRequestError(
                 "Choose a folder inside the copy source root, not the root itself: the source folder is removed after the move."
             )

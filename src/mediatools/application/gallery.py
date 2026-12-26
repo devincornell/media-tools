@@ -33,6 +33,7 @@ from .errors import (
     MediaFileNotFoundError,
 )
 from .libraries import Libraries
+from .site_settings import LiveSettings
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +62,7 @@ class GalleryService:
     '''Read-only browsing use cases over the indexed libraries.'''
 
     libraries: Libraries
-    thumb_path: Path
-    max_clip_duration: float
+    settings: LiveSettings
     dirs: DirectoryIndexReader
     videos: VideoIndexReader
     favorites: FavoriteReader
@@ -152,13 +152,13 @@ class GalleryService:
     def thumbnail_file(self, file_hash: str) -> Path:
         if not _THUMB_ID.fullmatch(file_hash):
             raise MediaFileNotFoundError(f"Thumbnail not found: {file_hash}")
-        path = self.thumb_path / f"{file_hash.removesuffix('.gif')}.gif"
+        path = self.settings.thumb_path / f"{file_hash.removesuffix('.gif')}.gif"
         if not path.is_file():
             raise MediaFileNotFoundError(f"Thumbnail not found: {file_hash}")
         return path
 
     def _has_thumb(self, file_hash: str) -> bool:
-        return (self.thumb_path / f"{file_hash}.gif").exists()
+        return (self.settings.thumb_path / f"{file_hash}.gif").exists()
 
     async def _build_page(self, dir_doc: MediaDirIndexDoc, subdirs: list[MediaDirIndexDoc]) -> DirectoryPage:
         favorites = await self.favorites.among([ivf.file_hash for ivf in dir_doc.video_files.values()])
@@ -270,7 +270,7 @@ class GalleryService:
             modified=vid_doc.stat.modified_at_str(),
             aspect=aspect,
             hash=vid_doc.file_hash,
-            is_clip=vid_doc.probe.duration < self.max_clip_duration,
+            is_clip=vid_doc.probe.duration < self.settings.max_clip_duration,
             created_ts=created_ts.timestamp() if created_ts is not None else None,
             created=created_ts.strftime("%Y-%m-%d %H:%M:%S") if created_ts is not None else None,
             is_favorite=is_favorite,

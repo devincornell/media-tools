@@ -108,7 +108,7 @@ class ThumbnailsRequest(_Contract):
 
     path: Annotated[str, Field(description=_PATH_DESC)] = "."
     overwrite: Annotated[bool, Field(description="Regenerate thumbnails that already exist.")] = False
-    workers: Annotated[int, Field(ge=1, le=16, description="Concurrent ffmpeg processes.")] = 2
+    workers: Annotated[int | None, Field(ge=1, le=16, description="Concurrent ffmpeg processes; null uses the `thumb_workers` setting.")] = None
 
 
 class CleanupRequest(_Contract):
@@ -373,6 +373,6 @@ class MediaJobPage(_Contract):
 class JobConfigView(_Contract):
     '''Server capabilities the jobs UI needs.'''
 
-    copy_source_roots: Annotated[list[str], Field(description="Directories that move jobs may read from. Empty disables move jobs.")]
+    copy_source_roots: Annotated[list[str], Field(description="Directories that move jobs may read from (a site setting). Empty disables move jobs.")]
     worker_enabled: Annotated[bool, Field(description="Whether this server process runs a job worker.")]
     flow_cache_path: Annotated[str, Field(description="Default folder optical flow jobs cache flow in.")]

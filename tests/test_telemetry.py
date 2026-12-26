@@ -11,7 +11,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
 
-from apps.api.dependencies import get_telemetry, refresh_libraries
+from apps.api.dependencies import get_telemetry, refresh_shared_state
 from apps.api.main import create_app
 from mediatools.application import Libraries, PathOutsideRootError, TelemetryService
 from mediatools.contracts import (
@@ -129,7 +129,7 @@ def service(tmp_path: Path, store: FakeTelemetryStore) -> TelemetryService:
 @pytest.fixture
 def client(service: TelemetryService) -> TestClient:
     app = create_app()
-    app.dependency_overrides[refresh_libraries] = lambda: None
+    app.dependency_overrides[refresh_shared_state] = lambda: None
     app.dependency_overrides[get_telemetry] = lambda: service
     return TestClient(app)
 

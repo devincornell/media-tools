@@ -1,11 +1,14 @@
 from .browser import BrowserService, FolderIndexReader
+from .database_view import DatabaseService
 from .errors import (
+    CollectionNotFoundError,
     DirectoryNotIndexedError,
     GalleryError,
     GraphConflictError,
     GraphNotFoundError,
     InvalidJobRequestError,
     InvalidLibraryError,
+    InvalidSettingError,
     InvalidUploadError,
     LibraryConflictError,
     LibraryNotFoundError,
@@ -27,10 +30,13 @@ from .gallery import (
     VideoIndexReader,
 )
 from .libraries import Libraries, LibraryService
+from .site_settings import LiveSettings, SettingsService
 from .telemetry import TelemetryService, TelemetryStore
 
 __all__ = [
     "BrowserService",
+    "CollectionNotFoundError",
+    "DatabaseService",
     "DirectoryIndexReader",
     "DirectoryNotIndexedError",
     "FavoriteReader",
@@ -44,13 +50,16 @@ __all__ = [
     "GraphNotFoundError",
     "InvalidJobRequestError",
     "InvalidLibraryError",
+    "InvalidSettingError",
     "InvalidUploadError",
     "Libraries",
     "LibraryConflictError",
     "LibraryNotFoundError",
     "LibraryService",
+    "LiveSettings",
     "MediaFileNotFoundError",
     "PathOutsideRootError",
+    "SettingsService",
     "StudioAIError",
     "StudioAIUnavailableError",
     "TelemetryService",

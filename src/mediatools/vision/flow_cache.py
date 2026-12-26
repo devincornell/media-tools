@@ -11,11 +11,12 @@ from typing import Literal
 import cv2
 import numpy as np
 
+from ..user_cache import user_cache_dir
 from .optical_flow_domain import FlowField, OpticalFlowEstimator
 from .optical_flow_opencv import DisFlow, FarnebackFlow
 from .optical_flow_raft import RaftFlow
 
-DEFAULT_CACHE_DIR = Path("~/.cache/mediatools/optical_flow").expanduser()
+DEFAULT_CACHE_DIR = user_cache_dir() / "optical_flow"
 
 Algorithm = Literal["raft", "dis", "farneback"]
 _CACHE_FORMAT = 1

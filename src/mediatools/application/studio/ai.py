@@ -34,6 +34,7 @@ from ...video.ffmpeg.filtergraph.catalog import UnknownFilterError
 from ...video.ffmpeg.filtergraph.model import Node
 from ...video.ffmpeg.filtergraph.syntax import parse_named_option_blob
 from ..errors import StudioAIError, StudioAIUnavailableError
+from ..site_settings import LiveSettings
 from .service import StudioService
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -236,7 +237,7 @@ class StudioAIService:
     def _require_agent(self) -> Agent[_StudioSession, str]:
         if self._agent is None:
             raise StudioAIUnavailableError(
-                "Set GEMINI_API_KEY and restart the API server to use the ffstudio assistant."
+                "Add a Gemini API key in the settings to use the ffstudio assistant."
             )
         return self._agent
 
@@ -257,7 +258,7 @@ class StudioAIService:
     def _require_description_agent(self) -> Agent[None, str]:
         if self._description_agent is None:
             raise StudioAIUnavailableError(
-                "Set GEMINI_API_KEY and restart the API server to generate graph descriptions."
+                "Add a Gemini API key in the settings to generate graph descriptions."
             )
         return self._description_agent
 
@@ -497,3 +498,20 @@ class StudioAIService:
                 "options": {key: replace(value) for key, value in node.options.items()},
             }
         )
+
+
+class StudioAssistant:
+    """The assistant for the Gemini API key currently in the settings."""
+
+    def __init__(self, studio: StudioService, settings: LiveSettings) -> None:
+        self._studio = studio
+        self._settings = settings
+        self._api_key = settings.gemini_api_key
+        self._service = StudioAIService.from_gemini(studio, self._api_key)
+
+    def current(self) -> StudioAIService:
+        """The service to use for one request, rebuilt after the key has changed."""
+        if self._settings.gemini_api_key != self._api_key:
+            self._api_key = self._settings.gemini_api_key
+            self._service = StudioAIService.from_gemini(self._studio, self._api_key)
+        return self._service

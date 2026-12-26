@@ -43,6 +43,15 @@ from .libraries import (
     LibraryRemoved,
     LibraryView,
 )
+from .settings import (
+    CollectionView,
+    DatabaseView,
+    DocumentPage,
+    ServerInfo,
+    SettingsUpdate,
+    SettingsValues,
+    SettingsView,
+)
 from .telemetry import (
     PathTelemetrySummary,
     TelemetryAccepted,
@@ -57,10 +66,13 @@ from .telemetry import (
 
 __all__ = [
     "CleanupRequest",
+    "CollectionView",
     "CompilationRequest",
     "ConvertMp4Request",
+    "DatabaseView",
     "DeleteItemRequest",
     "DirectoryPage",
+    "DocumentPage",
     "ErrorResponse",
     "FavoriteState",
     "FileEntry",
@@ -90,6 +102,10 @@ __all__ = [
     "PathList",
     "PathTelemetrySummary",
     "ReindexRequest",
+    "ServerInfo",
+    "SettingsUpdate",
+    "SettingsValues",
+    "SettingsView",
     "StreamSource",
     "StreamSources",
     "SubdirectorySummary",

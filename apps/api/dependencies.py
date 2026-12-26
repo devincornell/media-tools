@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 
 from fastapi import Depends, Request
 
 from mediatools.application import (
     BrowserService,
+    DatabaseService,
     FavoriteService,
     FolderFavoriteService,
     GalleryService,
     LibraryService,
+    SettingsService,
     TelemetryService,
 )
 from mediatools.application.folder_picker import FolderPicker
@@ -23,13 +26,22 @@ from mediatools.jobs import JobManager
 from .rendering import PageRenderer
 
 
-async def refresh_libraries(request: Request) -> None:
-    '''Runs before every request, so libraries changed by another process apply immediately.'''
-    await request.app.state.libraries.refresh()
+async def refresh_shared_state(request: Request) -> None:
+    '''Runs before every request, so libraries and settings changed by another process apply immediately.'''
+    state = request.app.state
+    await asyncio.gather(state.libraries.refresh(), state.settings.refresh())
 
 
 def get_library_admin(request: Request) -> LibraryService:
     return request.app.state.library_admin
+
+
+def get_settings_admin(request: Request) -> SettingsService:
+    return request.app.state.settings_admin
+
+
+def get_database(request: Request) -> DatabaseService:
+    return request.app.state.database
 
 
 def get_gallery(request: Request) -> GalleryService:
@@ -69,7 +81,12 @@ def get_media_jobs(request: Request) -> MediaJobService:
 
 
 def get_job_config(request: Request) -> JobConfigView:
-    return request.app.state.job_config
+    state = request.app.state
+    return JobConfigView(
+        copy_source_roots=[str(p) for p in state.settings.copy_source_roots],
+        worker_enabled=state.settings_admin.run_worker,
+        flow_cache_path=str(state.settings.flow_cache_path),
+    )
 
 
 def get_studio(request: Request) -> StudioService:
@@ -77,7 +94,7 @@ def get_studio(request: Request) -> StudioService:
 
 
 def get_studio_ai(request: Request) -> StudioAIService:
-    return request.app.state.studio_ai
+    return request.app.state.studio_assistant.current()
 
 
 def get_telemetry(request: Request) -> TelemetryService:
@@ -86,6 +103,8 @@ def get_telemetry(request: Request) -> TelemetryService:
 
 GalleryDep = Annotated[GalleryService, Depends(get_gallery)]
 LibraryAdminDep = Annotated[LibraryService, Depends(get_library_admin)]
+SettingsAdminDep = Annotated[SettingsService, Depends(get_settings_admin)]
+DatabaseDep = Annotated[DatabaseService, Depends(get_database)]
 BrowserDep = Annotated[BrowserService, Depends(get_browser)]
 FavoritesDep = Annotated[FavoriteService, Depends(get_favorites)]
 FolderFavoritesDep = Annotated[FolderFavoriteService, Depends(get_folder_favorites)]

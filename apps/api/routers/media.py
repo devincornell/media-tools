@@ -4,7 +4,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
 from mediatools.application.media_jobs.transcribe import WHISPER_TRACK_TITLE
@@ -142,5 +142,10 @@ async def subtitle_endpoint(
 
 
 @router.get("/thumb/{file_hash}", response_class=FileResponse)
-async def thumb_endpoint(file_hash: str, gallery: GalleryDep) -> FileResponse:
-    return FileResponse(gallery.thumbnail_file(file_hash))
+async def thumb_endpoint(file_hash: str, gallery: GalleryDep, request: Request) -> Response:
+    path = gallery.thumbnail_file(file_hash)
+    # Browsers have to ask each time, or they would keep showing a thumbnail that has been regenerated.
+    response = FileResponse(path, stat_result=path.stat(), headers={"Cache-Control": "no-cache"})
+    if response.headers["etag"] in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers={k: response.headers[k] for k in ("etag", "cache-control")})
+    return response

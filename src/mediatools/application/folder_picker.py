@@ -15,6 +15,7 @@ from ..contracts.picker import (
 from .errors import InvalidJobRequestError, MediaFileNotFoundError, PathOutsideRootError
 from .libraries import Libraries
 from .media_jobs.fileops import user_name
+from .site_settings import LiveSettings
 
 MAX_FILE_COUNT = 10_000
 VIDEO_SUFFIXES = frozenset({".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".mts", ".m2ts", ".ts", ".wmv", ".flv", ".mpg", ".mpeg"})
@@ -22,17 +23,17 @@ VIDEO_SUFFIXES = frozenset({".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".m
 
 @dataclasses.dataclass(frozen=True)
 class FolderPicker:
-    '''Live folder listings for choosing paths, confined to the libraries, copy source roots and folders new libraries may be added from.'''
+    '''Live folder listings for choosing paths, confined to the libraries, the copy source roots and the folders the server may use.'''
 
     libraries: Libraries
-    source_roots: tuple[Path, ...]
-    library_roots: tuple[Path, ...] = ()
+    settings: LiveSettings
+    allowed_roots: tuple[Path, ...] = ()
 
     def roots(self) -> list[PickerRoot]:
         return [
             *(PickerRoot(scope="gallery", path=str(r.path), name=r.name) for r in self.libraries.items),
-            *(PickerRoot(scope="source", path=str(r), name=None) for r in self.source_roots),
-            *(PickerRoot(scope="library", path=str(r), name=None) for r in self.library_roots),
+            *(PickerRoot(scope="source", path=str(r), name=None) for r in self.settings.copy_source_roots),
+            *(PickerRoot(scope="server", path=str(r), name=None) for r in self.allowed_roots),
         ]
 
     async def list(self, scope: PickerScope, path: str | None = None, videos: bool = False) -> PickerListing:
@@ -41,8 +42,8 @@ class FolderPicker:
     def _scope_roots(self, scope: PickerScope) -> tuple[Path, ...]:
         roots, missing = {
             "gallery": (self.libraries.roots, "There are no libraries yet."),
-            "source": (self.source_roots, "Move jobs are disabled: no copy source roots are configured."),
-            "library": (self.library_roots, "Libraries can't be added: set SITE_LIBRARY_ROOTS on the server."),
+            "source": (self.settings.copy_source_roots, "Move jobs are disabled: no folders to move from are set in the settings."),
+            "server": (self.allowed_roots, "No folders are allowed on this server."),
         }[scope]
         if not roots:
             raise InvalidJobRequestError(missing)
@@ -71,7 +72,10 @@ class FolderPicker:
             raise InvalidJobRequestError(f"The server can't read {target}") from e
         for entry in entries:
             if entry.is_dir():  # follows symlinks
-                dirs.append(self._describe(entry.name, target / entry.name, entry.is_symlink()))
+                try:
+                    dirs.append(self._describe(entry.name, target / entry.name, entry.is_symlink()))
+                except OSError:
+                    continue  # vanished meanwhile, or a mount that is private to another user or broken
             elif entry.is_file():
                 num_files += 1
                 if videos and os.path.splitext(entry.name)[1].lower() in VIDEO_SUFFIXES:
@@ -102,7 +106,7 @@ class FolderPicker:
                         num_files += 1
                         if num_files >= MAX_FILE_COUNT:
                             break
-        except PermissionError:
+        except OSError:
             readable = False
         return PickerDir(
             name=name,

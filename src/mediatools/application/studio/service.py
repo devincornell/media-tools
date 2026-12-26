@@ -63,6 +63,7 @@ from ..errors import (
 from ..libraries import Libraries
 from ..media_jobs import STUDIO_RENDER, MediaJobService
 from ..paths import resolve_allowed_source
+from ..site_settings import LiveSettings
 from .examples import EXAMPLES
 
 MAX_REFS = 64
@@ -106,7 +107,7 @@ class StudioService:
     '''Filter catalog, saved-graph library, compilation and render jobs for the studio.'''
 
     libraries: Libraries
-    source_roots: tuple[Path, ...]
+    settings: LiveSettings
     catalog: FilterCatalog
     store: GraphStore
     jobs: JobManager
@@ -332,7 +333,7 @@ class StudioService:
             if not raw:
                 raise InvalidJobRequestError(f"Choose a file for input '{inp.name}'.")
             try:
-                path = (resolve_allowed_source(raw, (*self.libraries.roots, *self.source_roots)) if os.path.isabs(raw)
+                path = (resolve_allowed_source(raw, (*self.libraries.roots, *self.settings.copy_source_roots)) if os.path.isabs(raw)
                         else self.libraries.resolve(raw))
             except PathOutsideRootError as e:
                 raise InvalidJobRequestError(str(e)) from e

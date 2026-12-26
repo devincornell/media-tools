@@ -26,6 +26,14 @@ class InvalidLibraryError(GalleryError):
     '''A library can't be added with this name or folder.'''
 
 
+class InvalidSettingError(GalleryError):
+    '''A setting can't have this value.'''
+
+
+class CollectionNotFoundError(GalleryError):
+    '''No database collection with this name.'''
+
+
 class LibraryConflictError(GalleryError):
     '''The change clashes with another library or with a job that is using this one.'''
 
@@ -43,7 +51,7 @@ class GraphConflictError(GalleryError):
 
 
 class StudioAIUnavailableError(GalleryError):
-    '''The ffstudio assistant is disabled because no Gemini API key is configured.'''
+    '''The ffstudio assistant is disabled because there is no Gemini API key.'''
 
 
 class StudioAIError(GalleryError):
