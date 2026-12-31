@@ -1,6 +1,7 @@
 from .handlers import MediaJobDeps, build_handlers
 from .service import MediaJobRequest, MediaJobService, to_job_view
 from .types import (
+    APPLY_LAYOUT,
     CLEANUP,
     COMPILATION,
     CONVERT_MP4,
@@ -17,6 +18,7 @@ from .types import (
 )
 
 __all__ = [
+    "APPLY_LAYOUT",
     "CLEANUP",
     "COMPILATION",
     "CONVERT_MP4",

@@ -13,7 +13,7 @@ class _Contract(BaseModel):
 class FolderNode(_Contract):
     '''One indexed folder with recursive size totals.'''
 
-    path: Annotated[str, Field(description="Folder path, starting with the library name (`.` for the list of libraries).")]
+    path: Annotated[str, Field(description="Folder path on disk, starting with the library name (`.` for the list of libraries).")]
     name: Annotated[str, Field(description="Folder name (the root's own name for `.`).")]
     parent: Annotated[str | None, Field(description="`path` of the nearest indexed ancestor, or null for the top folder.")]
     size: Annotated[int, Field(description="Bytes of all indexed files in this folder and its subfolders.")]
@@ -37,7 +37,7 @@ class FileEntry(_Contract):
     '''One indexed file directly inside a folder.'''
 
     name: Annotated[str, Field(description="File name.")]
-    path: Annotated[str, Field(description="Path, starting with the library name; also the `/file/{path}` URL suffix.")]
+    path: Annotated[str, Field(description="Path on disk, starting with the library name; also the `/disk/{path}` URL suffix.")]
     kind: Annotated[Literal["video", "image", "other"], Field(description="How the indexer classified the file.")]
     size: Annotated[int, Field(description="Size in bytes when indexed.")]
     modified: Annotated[datetime.datetime, Field(description="Modification time when indexed (UTC).")]
@@ -46,5 +46,5 @@ class FileEntry(_Contract):
 class FolderFiles(_Contract):
     '''Files directly inside one folder (subfolders come from FolderTree).'''
 
-    path: Annotated[str, Field(description="Folder path, starting with the library name.")]
+    path: Annotated[str, Field(description="Folder path on disk, starting with the library name.")]
     files: Annotated[list[FileEntry], Field(description="Files sorted by name.")]

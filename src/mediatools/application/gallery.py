@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import dataclasses
 import datetime
 import logging
+import os
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
 from ..contracts import (
     CombinedTranscripts,
     DirectoryPage,
+    GalleryFolderListing,
+    GallerySubfolder,
     ImageSummary,
     StreamSource,
     StreamSources,
@@ -20,13 +24,11 @@ from ..contracts import (
     VideoSummary,
 )
 from ..index_db import (
-    MediaDirIndexDoc,
-    MediaDirIndexNotFoundError,
+    GalleryEntry,
     VideoFileNotFoundError,
     VideoIndexDoc,
     index_hash_func,
 )
-from ..index_db.mediadir_index_collection import IndexImageFile, IndexVideoFile
 from ..util import fname_to_id, fname_to_title, format_memory
 from ..video.ffmpeg import NoResolutionError, NoVideoStreamError
 from ..video.subtitles import preferred_track
@@ -34,6 +36,7 @@ from .errors import (
     DirectoryNotIndexedError,
     MediaFileNotFoundError,
 )
+from .gallery_tree import GalleryTree
 from .libraries import Libraries
 from .site_settings import LiveSettings
 
@@ -45,30 +48,13 @@ STREAMABLE_SUFFIXES = frozenset({".mp4", ".m4v", ".mov", ".webm"})
 _TRANSCRIPT_BATCH = 100
 
 
-class VideoLocator(Protocol):
-    async def videos_in(self, folders: Collection[Path]) -> list[IndexVideoFile]: ...
-    async def find_by_path_prefix(self, prefix: Path) -> list[MediaDirIndexDoc]: ...
+def _file_of(entry: GalleryEntry) -> Path:
+    assert entry.file is not None
+    return Path(entry.file)
 
 
-async def videos_at(
-    libraries: Libraries, dirs: VideoLocator, paths: Iterable[str],
-) -> list[tuple[str, list[IndexVideoFile]]]:
-    '''The indexed videos at each gallery path: the video itself, or every video beneath a folder, sorted by path.'''
-    targets = [(rel, libraries.resolve(rel)) for rel in paths]
-    by_path = {f.path: f for f in await dirs.videos_in({path.parent for _, path in targets})}
-    found: list[tuple[str, list[IndexVideoFile]]] = []
-    for rel, path in targets:
-        if path in by_path:
-            found.append((rel, [by_path[path]]))
-            continue
-        beneath = [f for doc in await dirs.find_by_path_prefix(path) for f in doc.video_files.values()]
-        found.append((rel, sorted(beneath, key=lambda f: libraries.rel(f.path).lower())))
-    return found
-
-
-class DirectoryIndexReader(VideoLocator, Protocol):
-    async def find_by_path(self, path: Path) -> MediaDirIndexDoc | None: ...
-    async def find_direct_subdirs(self, path: Path) -> list[MediaDirIndexDoc]: ...
+def _hash_of(entry: GalleryEntry) -> str:
+    return entry.hash or ""
 
 
 class VideoIndexReader(Protocol):
@@ -87,7 +73,7 @@ class GalleryService:
 
     libraries: Libraries
     settings: LiveSettings
-    dirs: DirectoryIndexReader
+    tree: GalleryTree
     videos: VideoIndexReader
     favorites: FavoriteReader
     favorite_folders: FavoriteReader
@@ -95,76 +81,94 @@ class GalleryService:
     async def directory_page(self, rel_path: str = ".") -> DirectoryPage:
         if self.libraries.is_top(rel_path):
             return await self._top_page()
-        path = self.libraries.resolve(rel_path)
-        dir_doc = await self._dir_doc(path, rel_path)
-        subdirs = await self.dirs.find_direct_subdirs(path)
-        return await self._build_page(dir_doc, subdirs)
+        folder = await self._folder(rel_path)
+        beneath = await self.tree.beneath(folder.path)
+        return await self._build_page(folder, beneath)
 
-    async def _dir_doc(self, path: Path, rel_path: str) -> MediaDirIndexDoc:
-        try:
-            doc = await self.dirs.find_by_path(path)
-        except MediaDirIndexNotFoundError:
-            doc = None
-        if doc is not None:
-            return doc
-        if self.libraries.is_root(path):  # added, but not scanned yet
-            return MediaDirIndexDoc(path_str=str(path), subpaths={}, video_files={}, image_files={}, other_files={})
-        raise DirectoryNotIndexedError(f"Page not found: {rel_path}")
+    async def _folder(self, rel_path: str) -> GalleryEntry:
+        folder = await self.tree.folder(rel_path)
+        if folder is None:
+            raise DirectoryNotIndexedError(f"Page not found: {rel_path}")
+        return folder
 
     async def _top_page(self) -> DirectoryPage:
-        subpages = await self._subpages([await self._dir_doc(r.path, r.name) for r in self.libraries.items])
+        subpages = await self._subpages({r.name: await self.tree.beneath(r.name) for r in self.libraries.items})
         return DirectoryPage(
-            page_path_rel=".", directory_paths=[str(r.path) for r in self.libraries.items],
+            page_path_rel=".", directory_paths=[str(r.path) for r in self.libraries.items], disk_folder=".",
             idx=fname_to_id("Libraries"), name="Libraries", files_size_str=format_memory(0),
             vids=[], clips=[], images=[], subpages=subpages,
             num_vids=0, num_imgs=0, num_subpages=len(subpages),
         )
 
-    async def _docs_under(self, rel_path: str) -> list[MediaDirIndexDoc]:
-        '''Indexed folders at or beneath a gallery path; every library's at the top level.'''
-        roots = self.libraries.roots if self.libraries.is_top(rel_path) else (self.libraries.resolve(rel_path),)
-        return [doc for root in roots for doc in await self.dirs.find_by_path_prefix(root)]
+    async def subfolders(self, rel_path: str) -> GalleryFolderListing:
+        folder = await self._folder(rel_path)
+        beneath = await self.tree.beneath(folder.path)
+        start = len(folder.path) + 1
+        files = collections.Counter(e.path[start:].partition("/")[0] for e in beneath if not e.is_folder and e.parent != folder.path)
+        parents = {e.parent for e in beneath if e.is_folder}
+        return GalleryFolderListing(
+            path=folder.path,
+            parent=folder.parent or None,
+            files=sum(not e.is_folder and e.parent == folder.path for e in beneath),
+            folders=[
+                GallerySubfolder(name=e.name, path=e.path, files=files[e.name], has_subfolders=e.path in parents)
+                for e in sorted(beneath, key=lambda e: e.name.lower()) if e.is_folder and e.parent == folder.path
+            ],
+        )
 
     async def list_directories(self) -> list[str]:
-        return [self.libraries.rel(doc.path) for doc in await self._docs_under(".")]
+        return [r.name for r in self.libraries.items] + [e.path for e in await self.tree.beneath(".", ["folder"])]
 
     async def list_videos(self) -> list[str]:
-        return [self.libraries.rel(ivf.path) for doc in await self._docs_under(".") for ivf in doc.video_files.values()]
+        return [e.path for e in await self.tree.beneath(".", ["video"])]
 
     async def stream_sources(self, rel_path: str = ".") -> StreamSources:
         '''Browser-playable videos under a folder (recursively) with their durations, for random-clip streams.'''
-        if self.libraries.is_top(rel_path):
-            folder = "."
-        else:
-            path = self.libraries.resolve(rel_path)
-            await self._dir_doc(path, rel_path)
-            folder = self.libraries.rel(path)
+        folder = "." if self.libraries.is_top(rel_path) else (await self._folder(rel_path)).path
         files = [
-            ivf
-            for doc in await self._docs_under(rel_path)
-            for ivf in doc.video_files.values()
-            if ivf.path.suffix.lower() in STREAMABLE_SUFFIXES
+            e for e in await self.tree.beneath(folder, ["video"])
+            if _file_of(e).suffix.lower() in STREAMABLE_SUFFIXES
         ]
-        durations = await self.videos.durations({ivf.file_hash for ivf in files})
+        durations = await self.videos.durations({_hash_of(e) for e in files})
         items = sorted(
             (
-                StreamSource(path=self.libraries.rel(ivf.path), duration=durations[ivf.file_hash])
-                for ivf in files
-                if durations.get(ivf.file_hash, 0) > 0
+                StreamSource(path=e.path, duration=durations[_hash_of(e)])
+                for e in files
+                if durations.get(_hash_of(e), 0) > 0
             ),
             key=lambda s: s.path,
         )
         return StreamSources(folder=folder, items=items, total_duration=sum(s.duration for s in items))
 
-    def media_file(self, rel_path: str) -> Path:
-        path = self.libraries.resolve(rel_path)
-        if not path.is_file():
+    async def media_file(self, rel_path: str) -> Path:
+        '''The file on disk behind a gallery path.'''
+        entry = await self.tree.file(rel_path)
+        if entry is None or not _file_of(entry).is_file():
             raise MediaFileNotFoundError(f"File not found: {rel_path}")
+        return _file_of(entry)
+
+    def file_on_disk(self, disk_path: str) -> Path:
+        '''A file by its place in a library's folder, whether or not the gallery shows it.'''
+        path = self.libraries.resolve(disk_path)
+        if not path.is_file():
+            raise MediaFileNotFoundError(f"File not found: {disk_path}")
         return path
+
+    async def gallery_folder_for(self, disk_path: str) -> str:
+        '''The gallery folder that shows a file on disk, or the new files of a folder on disk.'''
+        if self.libraries.is_top(disk_path):
+            return "."
+        path = self.libraries.resolve(disk_path)
+        if (shown := await self.tree.path_of_file(path)) is not None:
+            return shown.rpartition("/")[0]
+        folder = await self.tree.folder_path_of_dir(path) or await self.tree.folder_path_of_dir(path.parent)
+        if folder is None:
+            raise MediaFileNotFoundError(f"{disk_path} is not shown in the gallery.")
+        return folder
 
     async def indexed_subtitle_tracks(self, rel_path: str) -> list[SubtitleTrack] | None:
         """Return the stored embedded and Whisper tracks, or None when the video's subtitles were never indexed."""
-        video = self.media_file(rel_path)
+        video = await self.media_file(rel_path)
         file_hash = await asyncio.to_thread(index_hash_func, video)
         try:
             document = await self.videos.find_by_hash(file_hash)
@@ -175,21 +179,21 @@ class GalleryService:
 
     async def combined_transcripts(self, paths: Iterable[str]) -> CombinedTranscripts:
         '''The stored transcripts of the given videos, and of all videos beneath the given folders, as one text.'''
-        files: dict[str, IndexVideoFile] = {}
+        files: dict[str, GalleryEntry] = {}
         missing: list[str] = []
-        for rel, found in await videos_at(self.libraries, self.dirs, paths):
+        for rel, found in await self.tree.videos_at(paths):
             if not found:
                 missing.append(rel)
             for file in found:
-                files.setdefault(self.libraries.rel(file.path), file)
+                files.setdefault(file.path, file)
         # In batches, since the documents with all their timed cues are far larger than the text.
         items = list(files.items())
         sections: list[str] = []
         for start in range(0, len(items), _TRANSCRIPT_BATCH):
             batch = items[start:start + _TRANSCRIPT_BATCH]
-            docs = await self.videos.find_many({file.file_hash for _, file in batch}, with_cues=True)
+            docs = await self.videos.find_many({_hash_of(file) for _, file in batch}, with_cues=True)
             for rel, file in batch:
-                doc = docs.get(file.file_hash)
+                doc = docs.get(_hash_of(file))
                 track = preferred_track([t for t in doc.transcript_tracks if t.cues]) if doc is not None else None
                 if track is None:
                     missing.append(rel)
@@ -208,21 +212,22 @@ class GalleryService:
             raise MediaFileNotFoundError(f"Thumbnail not found: {file_hash}")
         return path
 
-    async def video_summaries(self, files: Collection[IndexVideoFile]) -> dict[str, VideoSummary]:
+    async def video_summaries(self, files: Sequence[GalleryEntry]) -> dict[str, VideoSummary]:
         '''Summaries by hash of the given files, from any folders. Files without usable probe data are left out.'''
-        hashes = [f.file_hash for f in files]
+        hashes = [_hash_of(f) for f in files]
         favorites = await self.favorites.among(hashes)
         docs = await self.videos.find_many(hashes)
 
         def build() -> dict[str, VideoSummary]:
             result: dict[str, VideoSummary] = {}
-            for ivf in files:
-                if (doc := docs.get(ivf.file_hash)) is None:
+            for entry in files:
+                file_hash = _hash_of(entry)
+                if (doc := docs.get(file_hash)) is None:
                     continue
                 try:
-                    result[ivf.file_hash] = self._video_summary(ivf, doc, ivf.file_hash in favorites)
+                    result[file_hash] = self._video_summary(entry, doc, file_hash in favorites)
                 except Exception:
-                    logger.warning("Skipping video %s", ivf.path_str, exc_info=True)
+                    logger.warning("Skipping video %s", entry.file, exc_info=True)
             return result
 
         return await asyncio.to_thread(build)
@@ -230,59 +235,77 @@ class GalleryService:
     def has_thumb(self, file_hash: str) -> bool:
         return (self.settings.thumb_path / f"{file_hash}.gif").exists()
 
-    async def _build_page(self, dir_doc: MediaDirIndexDoc, subdirs: list[MediaDirIndexDoc]) -> DirectoryPage:
-        favorites = await self.favorites.among([ivf.file_hash for ivf in dir_doc.video_files.values()])
-        video_items: list[VideoSummary] = []
-        for ivf in sorted(dir_doc.video_files.values(), key=lambda v: v.name.lower()):
-            try:
-                vid_doc = await self.videos.find_by_hash(ivf.file_hash)
-                video_items.append(self._video_summary(ivf, vid_doc, ivf.file_hash in favorites))
-            except Exception:
-                logger.warning("Skipping video %s", ivf.path_str, exc_info=True)
-
-        images = [
-            self._image_summary(iif)
-            for iif in sorted(dir_doc.image_files.values(), key=lambda i: i.name.lower())
+    async def _build_page(self, folder: GalleryEntry, beneath: list[GalleryEntry]) -> DirectoryPage:
+        direct = sorted((e for e in beneath if e.parent == folder.path), key=lambda e: e.name.lower())
+        videos = [e for e in direct if e.kind == "video"]
+        images = [e for e in direct if e.kind == "image"]
+        summaries = await self.video_summaries(videos)
+        favorites = {h for h, v in summaries.items() if v.is_favorite}
+        # Copies of one video share its probe data, but not its place.
+        video_items = [
+            summaries[h] if summaries[h].vid_path_rel == e.path else self._relocated(summaries[h], e, h in favorites)
+            for e in videos if (h := _hash_of(e)) in summaries
         ]
         # Stable sort: favorites first, name order within each group.
         video_items.sort(key=lambda v: not v.is_favorite)
-        subpages = await self._subpages(subdirs)
-        total_size = sum(f.stat.size for f in dir_doc.video_files.values()) + sum(
-            f.stat.size for f in dir_doc.image_files.values()
-        )
 
-        rel = self.libraries.rel(dir_doc.path)
+        folders: dict[str, list[GalleryEntry]] = {e.path: [] for e in direct if e.is_folder}
+        start = len(folder.path) + 1
+        for entry in beneath:
+            top = f"{folder.path}/{entry.path[start:].partition('/')[0]}"
+            if entry.path != top and top in folders:
+                folders[top].append(entry)
+        subpages = await self._subpages(folders)
         return DirectoryPage(
-            page_path_rel=rel,
-            directory_paths=[str(dir_doc.path)],
-            idx=fname_to_id(rel.rsplit("/", 1)[-1]),
-            name=self._title(rel),
-            files_size_str=format_memory(total_size),
+            page_path_rel=folder.path,
+            directory_paths=folder.dirs,
+            disk_folder=self.libraries.rel(Path(folder.dirs[0])),
+            idx=fname_to_id(folder.name),
+            name=self._title(folder.path),
+            files_size_str=format_memory(sum(e.size for e in (*videos, *images))),
             vids=[v for v in video_items if not v.is_clip],
             clips=[v for v in video_items if v.is_clip],
-            images=images,
+            images=[self._image_summary(e) for e in images],
             subpages=subpages,
-            num_vids=len(dir_doc.video_files),
-            num_imgs=len(dir_doc.image_files),
-            num_subpages=len(subdirs),
+            num_vids=len(videos),
+            num_imgs=len(images),
+            num_subpages=len(folders),
         )
 
-    async def _subpages(self, subdirs: list[MediaDirIndexDoc]) -> list[SubdirectorySummary]:
-        rels = [self.libraries.rel(sd.path) for sd in subdirs]
-        favorites = await self.favorite_folders.among(rels)
+    async def _subpages(self, folders: dict[str, list[GalleryEntry]]) -> list[SubdirectorySummary]:
+        '''Summaries of folders, given with everything beneath them.'''
+        favorites = await self.favorite_folders.among(list(folders))
+        thumbs = await asyncio.to_thread(self._existing_thumbs)
         subpages = [
-            await self._subdir_summary(sd, rel, rel in favorites)
-            for rel, sd in sorted(zip(rels, subdirs), key=lambda item: item[0].lower())
+            self._subdir_summary(path, folders[path], path in favorites, thumbs)
+            for path in sorted(folders, key=str.lower)
         ]
         subpages.sort(key=lambda s: not s.is_favorite)
         return subpages
+
+    def _existing_thumbs(self) -> set[str]:
+        # One listing instead of a lookup for each of possibly many thousand videos.
+        try:
+            return {n.removesuffix(".gif") for n in os.listdir(self.settings.thumb_path) if n.endswith(".gif")}
+        except OSError:
+            return set()
+
+    def _relocated(self, summary: VideoSummary, entry: GalleryEntry, is_favorite: bool) -> VideoSummary:
+        path = _file_of(entry)
+        stem = Path(entry.name).stem
+        return summary.model_copy(update={
+            "vid_path_rel": entry.path, "file_name": entry.name, "absolute_path": str(path),
+            "disk_path": self.libraries.rel(path), "idx": fname_to_id(stem), "vid_title": fname_to_title(stem),
+            "is_favorite": is_favorite,
+        })
 
     def _title(self, rel: str) -> str:
         '''A library keeps the name it was given; folder names are made readable.'''
         return fname_to_title(rel.rsplit("/", 1)[1]) if "/" in rel else rel
 
-    def _video_summary(self, ivf: IndexVideoFile, vid_doc: VideoIndexDoc, is_favorite: bool) -> VideoSummary:
-        vid_path = ivf.path
+    def _video_summary(self, entry: GalleryEntry, vid_doc: VideoIndexDoc, is_favorite: bool) -> VideoSummary:
+        path = _file_of(entry)
+        stem = Path(entry.name).stem
         tags = vid_doc.probe.tags or {}
         created_ts: datetime.datetime | None = None
         if "creation_time" in tags:
@@ -318,12 +341,13 @@ class GalleryService:
         audio = vid_doc.probe.audio_streams[0] if vid_doc.probe.audio_streams else None
 
         return VideoSummary(
-            vid_path_rel=self.libraries.rel(vid_path),
-            file_name=vid_path.name,
-            absolute_path=str(vid_path),
+            vid_path_rel=entry.path,
+            file_name=entry.name,
+            absolute_path=str(path),
+            disk_path=self.libraries.rel(path),
             thumb_exists=self.has_thumb(vid_doc.file_hash),
-            idx=fname_to_id(vid_path.stem),
-            vid_title=fname_to_title(vid_path.stem),
+            idx=fname_to_id(stem),
+            vid_title=fname_to_title(stem),
             vid_size=vid_doc.stat.size,
             vid_size_str=format_memory(vid_doc.stat.size),
             duration=vid_doc.probe.duration,
@@ -355,30 +379,27 @@ class GalleryService:
             ),
         )
 
-    def _image_summary(self, iif: IndexImageFile) -> ImageSummary:
-        width, height = iif.res
+    @staticmethod
+    def _image_summary(entry: GalleryEntry) -> ImageSummary:
+        width, height = entry.res or (0, 0)
         return ImageSummary(
-            img_path_rel=self.libraries.rel(iif.path),
-            title=fname_to_title(iif.path.stem),
+            img_path_rel=entry.path,
+            title=fname_to_title(Path(entry.name).stem),
             aspect=width / height if height else 1.0,
         )
 
-    async def _subdir_summary(self, sd: MediaDirIndexDoc, rel: str, is_favorite: bool) -> SubdirectorySummary:
-        all_docs = await self.dirs.find_by_path_prefix(sd.path)
-        thumbs = [
-            ivf.file_hash
-            for doc in all_docs
-            for ivf in doc.video_files.values()
-            if self.has_thumb(ivf.file_hash)
-        ]
+    def _subdir_summary(
+        self, path: str, beneath: list[GalleryEntry], is_favorite: bool, thumbs: set[str],
+    ) -> SubdirectorySummary:
+        kinds = collections.Counter(e.kind for e in beneath)
         return SubdirectorySummary(
-            page_path_rel=rel,
-            idx=fname_to_id(rel.rsplit("/", 1)[-1]),
-            name=self._title(rel),
-            num_vids=sum(len(doc.video_files) for doc in all_docs),
-            num_imgs=sum(len(doc.image_files) for doc in all_docs),
-            num_other=sum(len(doc.other_files) for doc in all_docs),
-            num_subpages=len(sd.subpaths),
-            subfolder_thumbs_all=thumbs,
+            page_path_rel=path,
+            idx=fname_to_id(path.rsplit("/", 1)[-1]),
+            name=self._title(path),
+            num_vids=kinds["video"],
+            num_imgs=kinds["image"],
+            num_other=kinds["other"],
+            num_subpages=sum(e.is_folder and e.parent == path for e in beneath),
+            subfolder_thumbs_all=[_hash_of(e) for e in beneath if e.kind == "video" and e.hash in thumbs],
             is_favorite=is_favorite,
         )

@@ -424,7 +424,7 @@ def test_move_creates_new_folder_linked_into_parent(tree: dict[str, Path]):
         assert not tree["batch"].exists()
         root_page = await s.gallery.directory_page("media")
         assert "media/imported" in [sp.page_path_rel for sp in root_page.subpages]
-        root_doc = await s.gallery.dirs.find_by_path(tree["root"])
+        root_doc = await s.browser.dirs.find_by_path(tree["root"])
         assert root_doc is not None and "imported" in root_doc.subpaths
 
     run_services(tree, body)
@@ -1553,9 +1553,10 @@ def test_library_http_api(tree: dict[str, Path], films: Path):
             ]:
                 assert client.post("/api/libraries", json=bad).status_code == status, bad
             assert sdk.add_library(str(films), "Old films", scan=False).job_ids == []
-            assert client.get("/video/Old%20films/old/f.mp4").status_code == 200
+            assert client.get("/disk/Old%20films/old/f.mp4").status_code == 200
+            assert client.get("/video/Old%20films/old/f.mp4").status_code == 404  # in the gallery once it was scanned
             assert sdk.remove_library("Old films").path == str(films)
-            assert client.get("/video/Old%20films/old/f.mp4").status_code == 404 and (films / "old" / "f.mp4").is_file()
+            assert client.get("/disk/Old%20films/old/f.mp4").status_code == 404 and (films / "old" / "f.mp4").is_file()
             with pytest.raises(GalleryClientError, match="no library named"):
                 sdk.remove_library("Old films")
     finally:

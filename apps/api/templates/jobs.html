@@ -87,7 +87,7 @@
                         <option value="">All</option>
                         <option value="reindex">Rescan</option><option value="thumbnails">Thumbnails</option>
                         <option value="cleanup">Cleanup</option><option value="convert_mp4">Convert</option>
-                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="montage">Montage</option><option value="compilation">Compilation</option><option value="optical_flow">Particle simulation</option><option value="transcribe">Transcribe</option><option value="studio">ffstudio render</option>
+                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="apply_layout">Apply to disk</option><option value="montage">Montage</option><option value="compilation">Compilation</option><option value="optical_flow">Particle simulation</option><option value="transcribe">Transcribe</option><option value="studio">ffstudio render</option>
                     </select>
                 </label>
             </div>
@@ -195,6 +195,9 @@ function summary(item) {
                 parts.push(`${r.moved} moved, ${r.deduplicated} already present, ${extra.join(', ')}`);
                 break;
             }
+            case 'apply_layout':
+                parts.push(`${r.moved} moved, ${r.deleted} deleted, ${r.folders_removed} empty folder(s) removed, ${r.skipped_count} left as they are`);
+                break;
             case 'delete_item':
                 parts.push(`${r.deleted} file(s) deleted`);
                 break;
@@ -291,7 +294,9 @@ function render(page) {
     for (const item of page.items) {
         const job = item.job;
         const actions = el('td', {});
-        actions.append(el('button', { class: 'small', onclick: () => JobForm.runAgain(item, { onQueued }) }, 'Run again'), ' ');
+        // Applying the gallery to the disk always starts with a new review of the changes.
+        actions.append(item.kind === 'apply_layout' ? el('a', { class: 'btn btn-sm', href: '/admin#layout' }, 'Review changes')
+            : el('button', { class: 'small', onclick: () => JobForm.runAgain(item, { onQueued }) }, 'Run again'), ' ');
         actions.append(el('button', { class: 'small', onclick: () => {
             if (expanded.has(job.id)) { expanded.delete(job.id); } else { expanded.add(job.id); fetchLogs(job.id); }
             render(page);
@@ -344,17 +349,17 @@ function onQueued(ids) {
 
 function init() {
     const query = new URLSearchParams(location.search);
-    const path = query.get('path');
+    const path = query.get('path'), disk = query.get('disk') || path;
     if (path) $('backLink').href = `/page/${path === '.' ? '' : path.split('/').map(encodeURIComponent).join('/')}`;
     $('filterStatus').addEventListener('change', refresh);
     $('filterKind').addEventListener('change', refresh);
-    $('newJobBtn').addEventListener('click', () => JobForm.open({ path, onQueued }));
+    $('newJobBtn').addEventListener('click', () => JobForm.open({ path: disk, onQueued }));
     refresh();
     // Links can open the dialog filled in, e.g. /jobs?kind=optical_flow&video_rel=Library/folder/clip.mp4
     const kind = query.get('kind'), videoRel = query.get('video_rel'), video = query.get('video');
     if (kind || videoRel || video) {
         JobForm.open({
-            kind: kind || 'optical_flow', path, videoRel, video,
+            kind: kind || 'optical_flow', path: disk, videoRel, video,
             graphId: query.get('graph'), embed: query.get('embed') === '1', onQueued,
         });
     }

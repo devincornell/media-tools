@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Browse</title>
+    <title>Files on disk</title>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="/static/ui.css" rel="stylesheet">
@@ -120,14 +120,14 @@
         </nav>
     </header>
     <div class="browse-head">
-        <h1 id="title"><i class="fas fa-folder-tree" aria-hidden="true"></i> Browse</h1>
-        <p>Every indexed folder with its size and share of all libraries. Use the arrow keys to move; Enter expands a folder or opens a file. Ctrl/Cmd-click or Shift-click selects several; F2 renames and Delete deletes.</p>
+        <h1 id="title"><i class="fas fa-folder-tree" aria-hidden="true"></i> Files on disk</h1>
+        <p><strong>These are the real files.</strong> Moving, renaming or deleting here changes them on disk; to only rearrange what you see, use the <a href="/page/" target="_top">gallery</a>. Use the arrow keys to move; Enter expands a folder or opens a file. Ctrl/Cmd-click or Shift-click selects several; F2 renames and Delete deletes.</p>
     </div>
     <div class="toolbar" id="toolbar">
         <span id="selCount">Nothing selected</span>
-        <button type="button" id="moveBtn" disabled><i class="fas fa-share" aria-hidden="true"></i> Move to...</button>
+        <button type="button" id="moveBtn" title="Move the files on disk" disabled><i class="fas fa-share" aria-hidden="true"></i> Move to...</button>
         <button type="button" id="compileBtn" disabled title="Join two or more selected videos into one"><i class="fas fa-film" aria-hidden="true"></i> Compile clips...</button>
-        <button type="button" id="renameBtn" disabled><i class="fas fa-pen" aria-hidden="true"></i> Rename...</button>
+        <button type="button" id="renameBtn" title="Rename on disk" disabled><i class="fas fa-pen" aria-hidden="true"></i> Rename...</button>
         <button type="button" id="deleteBtn" class="btn-danger" disabled><i class="fas fa-trash" aria-hidden="true"></i> Delete...</button>
     </div>
     <div class="scroller" id="scroller" tabindex="0">
@@ -275,13 +275,13 @@ function nameCell(row) {
         : item.kind === 'image' ? 'fa-file-image image' : 'fa-file other';
     const [fa, cls] = iconCls.split(' ');
     const open = type === 'folder'
-        ? el('a', { class: 'open-link', href: `/page/${urlPath(item.path === '.' ? '' : item.path)}`, title: 'Open in gallery', onclick: (e) => e.stopPropagation() }, el('i', { class: 'fas fa-up-right-from-square' }))
+        ? el('a', { class: 'open-link', href: `/gallery-for/${urlPath(item.path)}`, title: 'Open in gallery', onclick: (e) => e.stopPropagation() }, el('i', { class: 'fas fa-up-right-from-square' }))
         : el('a', { class: 'open-link', href: fileUrl(item), target: '_blank', title: 'Open file', onclick: (e) => e.stopPropagation() }, el('i', { class: 'fas fa-up-right-from-square' }));
     return el('td', { style: `padding-left:${pad}px` },
         el('div', { class: 'name' }, twisty, el('i', { class: `fas ${fa} icon ${cls}` }), el('span', { class: 'label', title: item.name }, item.name), open));
 }
 
-function fileUrl(f) { return `/${f.kind === 'video' ? 'video' : 'file'}/${urlPath(f.path)}`; }
+function fileUrl(f) { return `/disk/${urlPath(f.path)}`; }
 
 function pctCell(item) {
     const fill = el('div'); fill.style.width = `${Math.min(100, item.percent)}%`;
@@ -499,7 +499,7 @@ function deleteSelected() {
     const folders = rows.filter(r => r.type === 'folder').length;
     const what = rows.length === 1 ? `${rows[0].type === 'folder' ? 'the folder ' : ''}"${ItemOps.baseName(rows[0].item.path)}"` : ItemOps.plural(rows.length, 'item');
     const detail = folders && rows.length > 1 ? ` (${ItemOps.plural(folders, 'folder')} with everything in them)` : rows[0].type === 'folder' && rows.length === 1 ? ' and everything in it' : '';
-    if (!confirm(`Permanently delete ${what}${detail}? This can't be undone.`)) return;
+    if (!confirm(`Permanently delete ${what}${detail} from disk? This can't be undone.`)) return;
     submitJobs(rows.map(row => ({ row, endpoint: 'delete-item', body: { path: row.item.path } })));
 }
 

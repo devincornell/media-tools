@@ -9,6 +9,7 @@ MONTAGE = "media.montage.v1"
 COMPILATION = "media.compilation.v1"
 OPTICAL_FLOW = "media.optical_flow.v1"
 TRANSCRIBE = "media.transcribe.v1"
+APPLY_LAYOUT = "media.apply_layout.v1"
 STUDIO_RENDER = "studio.render.v1"
 
 KIND_BY_TYPE = {
@@ -23,6 +24,7 @@ KIND_BY_TYPE = {
     COMPILATION: "compilation",
     OPTICAL_FLOW: "optical_flow",
     TRANSCRIBE: "transcribe",
+    APPLY_LAYOUT: "apply_layout",
     STUDIO_RENDER: "studio",
 }
 TYPE_BY_KIND = {kind: job_type for job_type, kind in KIND_BY_TYPE.items()}

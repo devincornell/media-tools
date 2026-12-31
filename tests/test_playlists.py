@@ -18,6 +18,7 @@ from apps.api.dependencies import get_playlists, refresh_shared_state
 from apps.api.main import create_app
 from mediatools.application import (
     GalleryService,
+    GalleryTree,
     Libraries,
     LiveSettings,
     MediaFileNotFoundError,
@@ -37,6 +38,7 @@ from mediatools.contracts import (
 from mediatools.file_stat_result import FileStatResult
 from mediatools.index_db import (
     FavoriteCollection,
+    GalleryTreeCollection,
     MediaDirIndexDoc,
     MediaIndexDB,
     PlaylistCollection,
@@ -47,6 +49,8 @@ from mediatools.index_db import (
 )
 from mediatools.index_db.mediadir_index_collection import IndexVideoFile
 from mediatools.video.ffmpeg import ProbeInfo
+from tests.tree_store import MemoryTree
+from tests.tree_store import NoFavorites as NoFolderFavorites
 
 MONGO_URL = os.environ.get("TEST_MONGODB_URL")
 
@@ -95,12 +99,6 @@ class FakeIndex:
             IndexVideoFile(path_str=str(self.root / folder / n), stat=self.stat, file_hash=h)
             for n, h in self.folders.get(folder, {}).items()
         ]
-
-    async def videos_in(self, folders):
-        return [f for folder in self.folders if self.root / folder in folders for f in self._files(folder)]
-
-    async def find_videos_by_hash(self, file_hashes):
-        return [f for folder in self.folders for f in self._files(folder) if f.file_hash in file_hashes]
 
     async def find_by_path_prefix(self, prefix: Path) -> list[MediaDirIndexDoc]:
         return [
@@ -153,19 +151,27 @@ def service(tmp_path: Path, index: FakeIndex, store: FakeStore) -> PlaylistServi
     thumbs.mkdir()
     (thumbs / "hc.gif").write_bytes(b"GIF89a")
     libraries = Libraries.of(media=index.root)
+    tree = GalleryTree(libraries=libraries, store=MemoryTree(), dirs=index, favorites=NoFolderFavorites())
     gallery = GalleryService(
-        libraries=libraries, settings=LiveSettings(SiteSettings(thumb_path=thumbs)), dirs=index, videos=index,  # type: ignore[arg-type]
+        libraries=libraries, settings=LiveSettings(SiteSettings(thumb_path=thumbs)), tree=tree, videos=index,  # type: ignore[arg-type]
         favorites=NoFavorites(), favorite_folders=NoFavorites(),
     )
-    return PlaylistService(libraries=libraries, store=store, dirs=index, videos=index, gallery=gallery)
+    asyncio.run(tree.ensure())
+    return PlaylistService(store=store, tree=tree, videos=index, gallery=gallery)
 
 
 def create(service: PlaylistService, *paths: str, name: str = "Mix") -> str:
     return asyncio.run(service.create(PlaylistCreateRequest(name=name, paths=list(paths)))).id
 
 
+def rescan(service: PlaylistService) -> None:
+    for root in service.tree.libraries.roots:
+        asyncio.run(service.tree.sync(root))
+
+
 def shown(service: PlaylistService, playlist_id: str) -> list[tuple[str, str | None]]:
-    '''(hash, current path or None if unavailable) of each item.'''
+    '''(hash, current path or None if unavailable) of each item, after a scan.'''
+    rescan(service)
     view = asyncio.run(service.get(playlist_id))
     return [(i.hash, i.video.vid_path_rel if i.video else None) for i in view.items]
 
@@ -248,6 +254,7 @@ def test_playlist_api(service: PlaylistService, index: FakeIndex):
     app.dependency_overrides[get_playlists] = lambda: service
     client = TestClient(app)
     index.folders["."]["a #1.mp4"] = "h1"
+    rescan(service)
 
     sdk = GalleryClient(http_client=client)
     pid = sdk.create_playlist("  Röad trip ", ["media/a #1.mp4"]).id
@@ -258,6 +265,7 @@ def test_playlist_api(service: PlaylistService, index: FakeIndex):
     assert [i.hash for i in sdk.get_playlist(pid).items] == ["hd", "h1", "hc"]
     assert client.post(f"{url}/items/remove", json={"hashes": ["hc", "h-unknown"]}).json()["num_videos"] == 2
     del index.folders["trip"]
+    rescan(service)
 
     export = client.get(f"{url}/export.m3u8")
     assert export.text == "#EXTM3U\n#PLAYLIST:Röad trip\n#EXTINF:60,A #1\nhttp://testserver/video/media/a%20%231.mp4\n"
@@ -298,19 +306,24 @@ def test_playlists_in_mongodb(tmp_path: Path, stat: FileStatResult):
 
             libraries = Libraries.of(media=root)
             favorites = FavoriteCollection.from_database(db)
+            tree_store = GalleryTreeCollection.from_database(db)
+            await tree_store.create_indexes()
+            tree = GalleryTree(libraries=libraries, store=tree_store, dirs=index.dirs, favorites=NoFolderFavorites())
+            await tree.ensure()
             gallery = GalleryService(
-                libraries=libraries, settings=LiveSettings(SiteSettings(thumb_path=tmp_path)), dirs=index.dirs,
+                libraries=libraries, settings=LiveSettings(SiteSettings(thumb_path=tmp_path)), tree=tree,
                 videos=index.videos, favorites=favorites, favorite_folders=favorites,
             )
             combined = await gallery.combined_transcripts(["media"])
             assert combined.text == "=== media/a.mp4 ===\n\nhi\nhi\nhi\n"
             assert combined.without_transcript == ["media/b.mp4"]
-            service = PlaylistService(libraries=libraries, store=store, dirs=index.dirs, videos=index.videos, gallery=gallery)
+            service = PlaylistService(store=store, tree=tree, videos=index.videos, gallery=gallery)
             pid = (await service.create(PlaylistCreateRequest(name="Mix", paths=["media"]))).id
             with pytest.raises(PlaylistConflictError):
                 await service.create(PlaylistCreateRequest(name="mix"))
             await put(root, {"b.mp4": "hb"})
             await put(root / "trip", {"moved.mp4": "ha"})
+            await tree.sync(root)
 
             videos = [i.video for i in (await service.get(pid)).items]
             assert [(v.vid_path_rel, v.duration, v.has_subtitles) for v in videos if v] == [

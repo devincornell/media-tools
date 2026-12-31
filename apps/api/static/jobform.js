@@ -3,7 +3,9 @@
  *   JobForm.open({
  *       kind: 'optical_flow',              // preselected task (default: a rescan)
  *       title: 'Particle simulation',      // names the one task this dialog is for, which hides the task selector
- *       videoRel: 'Library/a/clip.mp4',    // gallery path to fill in for optical_flow, transcribe and studio
+ *       videoRel: 'Library/a/clip.mp4',    // path on disk to fill in for optical_flow, transcribe and studio
+ *       outputDir: 'Library/b',            // folder on disk for new files (default: next to the video)
+ *       subject: 'Library/c/clip.mp4',     // shown under the title instead of the path on disk
  *       video: '/abs/clip.mp4',            // the same as an absolute path (optical_flow and transcribe)
  *       embed: true,                       // transcribe: also write the transcript into the file
  *       graphId: '...',                    // studio: saved graph to run
@@ -404,7 +406,7 @@ function destFor(rel) {
 function suggestFlowOutputs(videoPath, rel) {
     const name = baseName(videoPath);
     const stem = name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
-    const dir = rel != null ? rel.split('/').slice(0, -1).join('/') : fallbackDir('particle_simulation');
+    const dir = options.outputDir && options.outputDir !== '.' ? options.outputDir : rel != null ? rel.split('/').slice(0, -1).join('/') : fallbackDir('particle_simulation');
     const out = (suffix) => [dir, `${stem}_${suffix}.mp4`].filter(Boolean).join('/');
     $('fOverlay').value = out('overlay');
     $('fParticles').value = out('particles');
@@ -546,16 +548,22 @@ function updateForm() {
     if (kind === 'studio') loadGraphList().catch(() => {});
 }
 
+// The folder of a repeated job can be a gallery folder. One that is typed or chosen here is a folder on disk.
+let galleryFolder = null;
+const inGallery = (path) => galleryFolder !== null && path === galleryFolder;
+
 function buildRequest(kind) {
     const workers = Number($('workers').value);
     switch (kind) {
         case 'reindex': return {
             path: $('path').value || '.',
+            in_gallery: inGallery($('path').value),
             overwrite_subtitles: $('overwriteSubtitles').checked,
             subtitle_workers: Number($('subtitleWorkers').value),
         };
         case 'thumbnails': return {
             path: $('path').value || '.',
+            in_gallery: inGallery($('path').value),
             overwrite: $('kind').querySelector(':checked')?.dataset.rerunOnly != null ? $('thumbOnlyOverwrite').checked : $('overwrite').checked,
             workers: $('kind').querySelector(':checked')?.dataset.rerunOnly != null ? Number($('thumbOnlyWorkers').value) || null : Number($('thumbWorkers').value) || null,
         };
@@ -623,6 +631,7 @@ function buildRequest(kind) {
             return {
                 video: $('tMode').value === 'video' ? $('tVideo').value.trim() : null,
                 directory: $('tMode').value === 'directory' ? $('tDirectory').value.trim() : null,
+                in_gallery: $('tMode').value === 'directory' && inGallery($('tDirectory').value.trim()),
                 recursive: $('tRecursive').checked,
                 model: $('tModel').value,
                 language: $('tLanguage').value.trim() || null,
@@ -848,7 +857,8 @@ function updateStudio() {
     const first = primary ? ST.inputs[primary.node][0] : null;
     for (const o of c.outputs) {
         const r = ST.outputs[o.node];
-        if (!r.dirTouched) { r.dir = first && !first.startsWith('/') ? dirOf(first) : fallbackDir('studio'); $(`sDir-${o.node}`).value = r.dir; }
+        if (!r.dirTouched) { r.dir = options.outputDir && options.outputDir !== '.' ? options.outputDir
+            : first && !first.startsWith('/') ? dirOf(first) : fallbackDir('studio'); $(`sDir-${o.node}`).value = r.dir; }
     }
     const { items, error } = studioItems();
     $('sSummary').className = error ? 'danger' : 'muted';
@@ -871,6 +881,7 @@ function datetimeField(value) {
 
 function prefillMediaJob(item) {
     const p = item.params;
+    galleryFolder = p.in_gallery ? p.path ?? p.directory : null;
     switch (item.kind) {
         case 'reindex':
             setField('path', p.path);
@@ -1041,6 +1052,7 @@ function build() {
 
 function reset() {
     $('jobForm').reset();
+    galleryFolder = null;
     clipForm.reset();
     overlay.querySelectorAll('[data-rerun-only]').forEach(option => { option.hidden = true; });
     ++ST.seq;
@@ -1076,7 +1088,7 @@ async function show(kind, opts, prefill) {
     if (option) { option.hidden = false; option.selected = true; }
     overlay.querySelector('[data-task]').classList.toggle('jf-hidden', Boolean(opts.title));
     $('title').textContent = opts.title || 'New job';
-    $('subject').textContent = opts.title ? (opts.videoRel || opts.video || '') : '';
+    $('subject').textContent = opts.title ? (opts.subject || opts.videoRel || opts.video || '') : '';
     setMessage('');
     updateForm();
     overlay.classList.remove('jf-hidden');

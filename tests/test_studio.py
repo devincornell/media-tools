@@ -54,6 +54,7 @@ from mediatools.video.ffmpeg.filtergraph.syntax import (
     parse_args,
     parse_named_option_blob,
 )
+from tests.tree_store import filled_tree
 
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
 needs_ffmpeg = pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg not installed")
@@ -469,7 +470,8 @@ def studio_root(tmp_path: Path, sample_videos: Path) -> Path:
 @pytest.fixture
 def studio(studio_root: Path, catalog: FilterCatalog) -> StudioService:
     jobs, records, libraries = FakeJobs(), FakeRecords(), Libraries.of(media=studio_root)
-    media_jobs = MediaJobService(libraries=libraries, settings=LiveSettings(), jobs=jobs, records=records)  # type: ignore[arg-type]
+    media_jobs = MediaJobService(libraries=libraries, settings=LiveSettings(), jobs=jobs, records=records,  # type: ignore[arg-type]
+                                 tree=filled_tree(libraries, []))  # type: ignore[arg-type]
     return StudioService(libraries=libraries, settings=LiveSettings(), catalog=catalog, store=FakeGraphs(),
                          jobs=jobs, records=records, media_jobs=media_jobs)  # type: ignore[arg-type]
 

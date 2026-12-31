@@ -152,29 +152,6 @@ class MediaDirIndexCollection:
         cursor = self._collection.find({"path_str": path_prefix_regex(prefix)})
         return [MediaDirIndexDoc.model_validate(doc) async for doc in cursor]
 
-    async def videos_in(self, folders: typing.Collection[pathlib.Path]) -> list[IndexVideoFile]:
-        '''The indexed videos directly inside any of `folders`.'''
-        if not folders:
-            return []
-        cursor = self._collection.find({"path_str": {"$in": [str(f) for f in folders]}}, {"video_files": 1, "_id": 0})
-        return [
-            IndexVideoFile.model_validate(v) async for doc in cursor for v in doc.get("video_files", {}).values()
-        ]
-
-    async def find_videos_by_hash(self, file_hashes: typing.Collection[str]) -> list[IndexVideoFile]:
-        '''Every indexed file with one of `file_hashes`. Reads the whole collection, so prefer `videos_in`.'''
-        if not file_hashes:
-            return []
-        wanted = {"files.v.file_hash": {"$in": list(file_hashes)}}
-        cursor = await self._collection.aggregate([
-            {"$project": {"_id": 0, "files": {"$objectToArray": {"$ifNull": ["$video_files", {}]}}}},
-            {"$match": wanted},
-            {"$unwind": "$files"},
-            {"$match": wanted},
-            {"$replaceRoot": {"newRoot": "$files.v"}},
-        ])
-        return [IndexVideoFile.model_validate(doc) async for doc in cursor]
-
     async def find_direct_subdirs(self, path: str | pathlib.Path) -> list[MediaDirIndexDoc]:
         '''Find documents that are direct subdirectories of the given path (one level deep only).'''
         prefix_str = str(path).rstrip('/')

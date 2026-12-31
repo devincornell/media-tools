@@ -16,7 +16,9 @@ from mediatools.application import (
     SettingsService,
     TelemetryService,
 )
+from mediatools.application.disk_layout import DiskLayoutService
 from mediatools.application.folder_picker import FolderPicker
+from mediatools.application.gallery_tree import GalleryTree
 from mediatools.application.media_jobs import MediaJobService
 from mediatools.application.studio import StudioService
 from mediatools.application.studio.ai import StudioAIService
@@ -47,6 +49,14 @@ def get_database(request: Request) -> DatabaseService:
 
 def get_gallery(request: Request) -> GalleryService:
     return request.app.state.gallery
+
+
+def get_gallery_tree(request: Request) -> GalleryTree:
+    return request.app.state.gallery_tree
+
+
+def get_disk_layout(request: Request) -> DiskLayoutService:
+    return request.app.state.disk_layout
 
 
 def get_browser(request: Request) -> BrowserService:
@@ -110,6 +120,8 @@ GalleryDep = Annotated[GalleryService, Depends(get_gallery)]
 LibraryAdminDep = Annotated[LibraryService, Depends(get_library_admin)]
 SettingsAdminDep = Annotated[SettingsService, Depends(get_settings_admin)]
 DatabaseDep = Annotated[DatabaseService, Depends(get_database)]
+GalleryTreeDep = Annotated[GalleryTree, Depends(get_gallery_tree)]
+DiskLayoutDep = Annotated[DiskLayoutService, Depends(get_disk_layout)]
 BrowserDep = Annotated[BrowserService, Depends(get_browser)]
 FavoritesDep = Annotated[FavoriteService, Depends(get_favorites)]
 FolderFavoritesDep = Annotated[FolderFavoriteService, Depends(get_folder_favorites)]

@@ -351,13 +351,13 @@
     $('exportLink').href = `/api/playlists${base}/export.m3u8`;
 
     $('compileBtn').addEventListener('click', async () => {
-        const clips = available().map(({ hash, path, video }) => ({
-            path, hash, title: video.file_name, duration: video.duration, resolution: video.res_str, created: video.created,
+        const clips = available().map(({ hash, video }) => ({
+            path: video.disk_path, hash, title: video.file_name, duration: video.duration, resolution: video.res_str, created: video.created,
         }));
-        const folder = ItemOps.parentOf(clips[0].path);
-        // Only to suggest a free file name; the job checks again.
-        const page = await fetch(mediaUrl('/api/directory', folder)).then(r => (r.ok ? r.json() : null), () => null);
+        // Only to find where the first video's folder stores new files, and to suggest a free file name; the job checks again.
+        const page = await fetch(mediaUrl('/api/directory', ItemOps.parentOf(available()[0].path))).then(r => (r.ok ? r.json() : null), () => null);
         const taken = new Set(page ? [...page.vids, ...page.clips].map(v => v.file_name) : []);
+        const folder = page?.disk_folder ?? ItemOps.parentOf(clips[0].path);
         ClipForm.openDialog({ clips, folder, taken, onQueued: (jobId) => JobsPanel.watch([jobId]) });
     });
 

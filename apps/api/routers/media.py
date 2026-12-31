@@ -40,17 +40,32 @@ VIDEO_MEDIA_TYPES = {
 
 @router.get("/file/{file_path:path}", response_class=FileResponse)
 async def file_endpoint(file_path: str, gallery: GalleryDep) -> FileResponse:
-    return FileResponse(gallery.media_file(file_path))
+    # Another file can get this path at any moment, so browsers have to ask each time.
+    return FileResponse(await gallery.media_file(file_path), headers={"Cache-Control": "no-cache"})
 
 
 @router.get("/video/{video_path:path}", response_class=FileResponse)
-async def video_endpoint(video_path: str, gallery: GalleryDep) -> FileResponse:
+async def video_endpoint(video_path: str, gallery: GalleryDep, v: str | None = None) -> FileResponse:
+    '''Stream a gallery video. Browsers keep it for a year if `v` identifies its content, such as with its hash.'''
+    path = await gallery.media_file(video_path)
+    return _video_response(path, "public, max-age=31536000" if v else "no-cache")
+
+
+@router.get("/disk/{disk_path:path}", response_class=FileResponse)
+async def disk_file_endpoint(disk_path: str, gallery: GalleryDep) -> FileResponse:
+    '''A file by its place on disk (`<library>/<path>`), as used by jobs and the file browser.'''
+    path = gallery.file_on_disk(disk_path)
+    if path.suffix.lower() in VIDEO_MEDIA_TYPES:
+        return _video_response(path, "no-cache")
+    return FileResponse(path, headers={"Cache-Control": "no-cache"})
+
+
+def _video_response(path: Path, cache_control: str) -> FileResponse:
     # FileResponse handles Range requests (206 / 416) itself.
-    path = gallery.media_file(video_path)
     return FileResponse(
         path,
         media_type=VIDEO_MEDIA_TYPES.get(path.suffix.lower(), "video/mp4"),
-        headers={"Cache-Control": "public, max-age=31536000"},
+        headers={"Cache-Control": cache_control},
     )
 
 
@@ -95,7 +110,7 @@ async def subtitle_tracks_endpoint(
     response: Response,
 ) -> SubtitleTrackPage:
     """List a video's stored transcripts, or its embedded text subtitle tracks if it was not indexed yet."""
-    video = gallery.media_file(video_path)
+    video = await gallery.media_file(video_path)
     response.headers["Cache-Control"] = "no-store"
     tracks, _ = await _available_subtitle_tracks(video_path, video, gallery)
     return SubtitleTrackPage(items=tracks)
@@ -108,7 +123,7 @@ async def subtitle_endpoint(
     stream: int | None = None,
 ) -> Response:
     """Return a stored transcript, or an embedded text subtitle track, as browser-compatible WebVTT."""
-    video = gallery.media_file(video_path)
+    video = await gallery.media_file(video_path)
     tracks, stored_in_database = await _available_subtitle_tracks(
         video_path, video, gallery
     )

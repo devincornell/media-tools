@@ -316,7 +316,7 @@
 <body>
     <!-- Fixed navigation back to the standard page view -->
     <div class="reel-nav-controls">
-        <a class="reel-nav-btn" href="/page/{{ page_path_rel }}" title="Back to gallery">
+        <a class="reel-nav-btn" href="/page/{{ page_path_rel | urlencode }}" title="Back to gallery">
             <i class="fas fa-th"></i> Gallery
         </a>
     </div>
@@ -329,7 +329,7 @@
                      data-index="{{ loop.index0 }}"
                      data-path="{{ vid.vid_path_rel }}"
                      data-title="{{ vid.vid_title }}"
-                     data-src="/video/{{ vid.vid_path_rel }}">
+                     data-src="/video/{{ vid.vid_path_rel | urlencode }}?v={{ vid.hash | urlencode }}">
                     <video class="reel-video" loop playsinline preload="none"></video>
 
                     <div class="reel-play-indicator">

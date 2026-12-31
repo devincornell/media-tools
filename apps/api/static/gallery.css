@@ -311,7 +311,10 @@ body.hide-card-overlays .thumbnail-overlay-bottom { display: none !important; }
 }
 .card-menu-btn:hover { background: var(--accent); border-color: transparent; }
 
-.thumbnail.busy-card { opacity: 0.4; pointer-events: none; }
+.gallery-toast { position: fixed; left: 50%; bottom: 5rem; z-index: 1200; display: flex; align-items: center; gap: var(--s-4); max-width: min(90vw, 44rem); padding: var(--s-3) var(--s-4); transform: translateX(-50%); color: var(--text); font-size: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); overflow-wrap: anywhere; }
+.gallery-toast[hidden] { display: none; }
+.gallery-toast.error { border-color: var(--danger); }
+.gallery-toast a, .gallery-toast button { flex: none; padding: 0; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: none; background: none; border: 0; cursor: pointer; }
 
 /* List view */
 .gallery.list-view { grid-template-columns: 1fr; gap: var(--s-1); }

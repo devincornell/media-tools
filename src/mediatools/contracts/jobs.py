@@ -82,13 +82,15 @@ class JobAccepted(_Contract):
 
 # --------------------------------------------------------------------------- media job requests
 
-_PATH_DESC = "Directory, starting with the library name (`.` for every library)."
+_PATH_DESC = "Folder on disk, starting with the library name (`.` for every library)."
+_IN_GALLERY = "Take the folder as a gallery path and work on what the gallery shows in it, wherever that is on disk."
 
 
 class ReindexRequest(_Contract):
     '''Rescan a directory tree into the media index, including the text subtitles embedded in its videos.'''
 
     path: Annotated[str, Field(description=_PATH_DESC)] = "."
+    in_gallery: Annotated[bool, Field(description=_IN_GALLERY)] = False
     extract_subtitles: Annotated[
         bool,
         Field(
@@ -109,6 +111,7 @@ class ThumbnailsRequest(_Contract):
     '''Generate animated GIF thumbnails for every video under a directory.'''
 
     path: Annotated[str, Field(description=_PATH_DESC)] = "."
+    in_gallery: Annotated[bool, Field(description=_IN_GALLERY)] = False
     overwrite: Annotated[bool, Field(description="Regenerate thumbnails that already exist.")] = False
     workers: Annotated[int | None, Field(ge=1, le=16, description="Concurrent ffmpeg processes; null uses the `thumb_workers` setting.")] = None
 
@@ -144,7 +147,7 @@ class MoveRequest(_Contract):
 
 
 class MoveItemRequest(_Contract):
-    '''Move one file or folder of the gallery into another gallery folder, then rescan both locations.'''
+    '''Move or rename one file or folder on disk within the libraries, then rescan both locations.'''
 
     path: Annotated[str, Field(description="File or folder to move, starting with the library name.")]
     dest: Annotated[str, Field(description="Destination folder, starting with the library name; missing folders are created.")]
@@ -167,9 +170,26 @@ class MoveItemRequest(_Contract):
 
 
 class DeleteItemRequest(_Contract):
-    '''Permanently delete one file or folder (and everything in it) from the gallery, then rescan its parent.'''
+    '''Permanently delete one file or folder (and everything in it) from disk, then rescan its parent.'''
 
     path: Annotated[str, Field(description="File or folder to delete, starting with the library name.")]
+
+
+class ApplyLayoutRequest(_Contract):
+    '''Move the files on disk to where they are in the gallery, and optionally delete the removed ones.'''
+
+    library: Annotated[str | None, Field(description="Only what the gallery shows in this library, and removed files on its disk folder. Null for all.")] = None
+    fingerprint: Annotated[str, Field(description="`fingerprint` of the plan that was reviewed. Refused if the plan is different by now.")]
+    delete_removed: Annotated[bool, Field(description="Also delete the files of items that were removed from the gallery. This can't be undone.")] = False
+    confirm_deletions: Annotated[int | None, Field(ge=1, description="With `delete_removed`: the number of files that will be deleted, as confirmation.")] = None
+
+    @model_validator(mode="after")
+    def _confirmed(self) -> ApplyLayoutRequest:
+        if self.delete_removed and self.confirm_deletions is None:
+            raise ValueError("Set confirm_deletions to the number of files that will be deleted.")
+        if self.confirm_deletions is not None and not self.delete_removed:
+            raise ValueError("confirm_deletions is only used with delete_removed.")
+        return self
 
 
 class MontageRequest(_Contract):
@@ -301,8 +321,9 @@ class TranscribeRequest(_Contract):
     ] = None
     directory: Annotated[
         str | None,
-        Field(description="Absolute gallery directory whose videos should be transcribed. Mutually exclusive with `video`."),
+        Field(description="Folder whose videos should be transcribed: an absolute path in a library, or a gallery path with `in_gallery`. Mutually exclusive with `video`."),
     ] = None
+    in_gallery: Annotated[bool, Field(description=_IN_GALLERY)] = False
     recursive: Annotated[
         bool,
         Field(description="Include videos in subdirectories when `directory` is used."),
@@ -341,17 +362,14 @@ class TranscribeRequest(_Contract):
             raise ValueError("video must be an absolute path inside a library.")
         return video
 
-    @field_validator("directory")
-    @classmethod
-    def _absolute_directory(cls, directory: str | None) -> str | None:
-        if directory is not None and not os.path.isabs(directory):
-            raise ValueError("directory must be an absolute path inside a library.")
-        return directory
-
     @model_validator(mode="after")
     def _one_source(self) -> TranscribeRequest:
         if (self.video is None) == (self.directory is None):
             raise ValueError("Give exactly one of video or directory.")
+        if self.in_gallery and self.directory is None:
+            raise ValueError("in_gallery is only used with directory.")
+        if self.directory is not None and not self.in_gallery and not os.path.isabs(self.directory):
+            raise ValueError("directory must be an absolute path inside a library.")
         if self.video is not None:
             allowed = (".mp4", ".mov", ".mkv") if self.embed else VIDEO_FILE_EXTENSIONS
             if os.path.splitext(self.video)[1].lower() not in allowed:
@@ -375,8 +393,8 @@ class MediaJobView(_Contract):
     '''A job together with its media-specific parameters and results.'''
 
     job: Annotated[JobView, Field(description="Generic lifecycle state.")]
-    kind: Annotated[str, Field(description="Short task name: reindex, thumbnails, cleanup, convert_mp4, move, move_item, delete_item, montage, compilation, optical_flow, transcribe, studio.")]
-    target: Annotated[str | None, Field(description="Target directory, starting with the library name.")]
+    kind: Annotated[str, Field(description="Short task name: reindex, thumbnails, cleanup, convert_mp4, move, move_item, delete_item, montage, compilation, optical_flow, transcribe, apply_layout, studio.")]
+    target: Annotated[str | None, Field(description="Target folder on disk (in the gallery if the parameters say `in_gallery`), starting with the library name.")]
     params: Annotated[dict[str, JsonValue], Field(description="Parameters the job was submitted with.")]
     result: Annotated[dict[str, JsonValue] | None, Field(description="Handler-written result summary, once available.")]
     attempts: Annotated[list[JobAttemptView], Field(description="Execution attempts, oldest first.")]

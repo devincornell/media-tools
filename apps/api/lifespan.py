@@ -34,6 +34,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.database = services.database
         app.state.library_admin = services.library_admin
         app.state.gallery = services.gallery
+        app.state.gallery_tree = services.gallery_tree
+        app.state.disk_layout = services.disk_layout
         app.state.favorites = services.favorites
         app.state.folder_favorites = services.folder_favorites
         app.state.playlists = services.playlists

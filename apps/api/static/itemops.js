@@ -1,6 +1,6 @@
-/* Shared helpers for renaming, moving and deleting gallery items (used by the gallery and browse pages).
+/* Shared helpers for renaming, moving and deleting items in the gallery and on disk (the browse page).
  *
- * A rename is a `move-item` job to the item's own folder under a new name. Paths are gallery paths: `<library>/<folder>/<file>`.
+ * On disk, a rename is a `move-item` job to the item's own folder under a new name. Paths are `<library>/<folder>/<file>`.
  */
 (function () {
     const parentOf = (path) => path.split('/').slice(0, -1).join('/');

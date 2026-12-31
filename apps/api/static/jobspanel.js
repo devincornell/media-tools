@@ -1,7 +1,8 @@
 /* A button and pop-up listing the background jobs, so that work can be started and followed without leaving the page.
  *
  *   JobsPanel.mount({
- *       path: 'Library/a',          // folder the "All jobs" link is for
+ *       path: 'Library/a',          // gallery folder the "All jobs" link leads back to
+ *       diskPath: 'Library/b',      // folder on disk that new jobs start with there
  *       onItems: (items) => {},     // every refresh: the latest items of GET /api/media-jobs
  *       onFinished: (item) => {},   // once for each watched job that ends, however it ends
  *       showsAfterReload: (item) => true,   // whether a finished job made something this page lists
@@ -14,7 +15,7 @@ window.JobsPanel = (function () {
     const KIND_LABEL = {
         reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert', move: 'Move + rescan',
         move_item: 'Move', delete_item: 'Delete', montage: 'Montage', compilation: 'Compilation',
-        optical_flow: 'Particle simulation', transcribe: 'Transcribe', studio: 'ffstudio render',
+        optical_flow: 'Particle simulation', transcribe: 'Transcribe', apply_layout: 'Apply to disk', studio: 'ffstudio render',
     };
     const ACTIVE = new Set(['queued', 'running']);
     const watched = new Set();
@@ -46,6 +47,7 @@ window.JobsPanel = (function () {
             case 'delete_item': return p.path;
             case 'optical_flow': return p.video;
             case 'transcribe': return p.directory || p.video;
+            case 'apply_layout': return p.library || 'All libraries';
             default: return folder ?? '';
         }
     }
@@ -145,7 +147,7 @@ window.JobsPanel = (function () {
         panel.hidden = true;
         const head = el('div', 'jobs-panel-head');
         const all = el('a', null, 'All jobs');
-        all.href = opts.path ? `/jobs?path=${encodeURIComponent(opts.path)}` : '/jobs';
+        all.href = opts.path ? `/jobs?${new URLSearchParams({ path: opts.path, disk: opts.diskPath || '.' })}` : '/jobs';
         all.title = 'History, logs and details';
         const close = button('jobs-close', null, () => setOpen(false));
         close.setAttribute('aria-label', 'Close');

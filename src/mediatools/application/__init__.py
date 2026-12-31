@@ -1,11 +1,14 @@
 from .browser import BrowserService, FolderIndexReader
 from .database_view import DatabaseService
+from .disk_layout import DiskLayoutService
 from .errors import (
     CollectionNotFoundError,
     DirectoryNotIndexedError,
+    GalleryConflictError,
     GalleryError,
     GraphConflictError,
     GraphNotFoundError,
+    InvalidGalleryChangeError,
     InvalidJobRequestError,
     InvalidLibraryError,
     InvalidSettingError,
@@ -27,11 +30,11 @@ from .errors import (
 )
 from .favorites import FavoriteService, FavoriteStore, FolderFavoriteService
 from .gallery import (
-    DirectoryIndexReader,
     FavoriteReader,
     GalleryService,
     VideoIndexReader,
 )
+from .gallery_tree import GalleryTree
 from .libraries import Libraries, LibraryService
 from .playlists import PlaylistService, PlaylistStore
 from .site_settings import LiveSettings, SettingsService
@@ -41,17 +44,20 @@ __all__ = [
     "BrowserService",
     "CollectionNotFoundError",
     "DatabaseService",
-    "DirectoryIndexReader",
     "DirectoryNotIndexedError",
+    "DiskLayoutService",
     "FavoriteReader",
     "FavoriteService",
     "FavoriteStore",
     "FolderFavoriteService",
     "FolderIndexReader",
+    "GalleryConflictError",
     "GalleryError",
     "GalleryService",
+    "GalleryTree",
     "GraphConflictError",
     "GraphNotFoundError",
+    "InvalidGalleryChangeError",
     "InvalidJobRequestError",
     "InvalidLibraryError",
     "InvalidSettingError",

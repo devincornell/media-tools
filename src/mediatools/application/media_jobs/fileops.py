@@ -13,7 +13,7 @@ import stat
 import subprocess
 import typing
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 
 from ...util import get_hash_hex
@@ -152,7 +152,7 @@ def _link_no_clobber(src: Path, dst: Path) -> bool:
     return True
 
 
-def _place(src: Path, dst: Path, tmp_tag: str) -> bool:
+def place_file(src: Path, dst: Path, tmp_tag: str) -> bool:
     """Put regular file `src` at `dst` without clobbering an existing entry.
 
     Returns False, changing nothing, if `dst` appeared in the meantime.
@@ -196,7 +196,7 @@ def move_file(
         return _move_renamed(src, dst, tmp_tag, size)
 
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if _place(src, dst, tmp_tag):
+    if place_file(src, dst, tmp_tag):
         return Moved(MoveOutcome.MOVED, dst)
     return move_file(
         src, dst, tmp_tag, rename_on_conflict
@@ -213,7 +213,7 @@ def _move_renamed(src: Path, dst: Path, tmp_tag: str, size: int) -> Moved:
                 _remove(src)
                 return Moved(MoveOutcome.DEDUPLICATED, candidate)
             continue
-        if _place(src, candidate, tmp_tag):
+        if place_file(src, candidate, tmp_tag):
             return Moved(MoveOutcome.RENAMED, candidate)
     raise OSError(f"No free name found for {dst.name}")
 
@@ -299,8 +299,12 @@ def remove_source_tree(source: Path) -> list[Path]:
     return []
 
 
-def find_duplicates(paths: Iterable[Path]) -> list[tuple[Path, Path]]:
-    """Group byte-identical files; return (duplicate, kept) pairs, keeping the longest path of each group."""
+def find_duplicates(
+    paths: Iterable[Path], shown: Collection[Path] = (), removed: Collection[Path] = (),
+) -> list[tuple[Path, Path]]:
+    """Group byte-identical files; return (duplicate, kept) pairs, keeping the longest path of each group.
+
+    A file the gallery shows is kept rather than an unknown one, and that rather than one `removed` from the gallery."""
     by_hash: dict[str, list[Path]] = collections.defaultdict(list)
     by_size: dict[int, list[Path]] = collections.defaultdict(list)
     for path in paths:
@@ -312,6 +316,6 @@ def find_duplicates(paths: Iterable[Path]) -> list[tuple[Path, Path]]:
     pairs: list[tuple[Path, Path]] = []
     for group in by_hash.values():
         if len(group) > 1:
-            kept = max(group, key=lambda p: (len(str(p)), str(p)))
+            kept = max(group, key=lambda p: (p in shown, p not in removed, len(str(p)), str(p)))
             pairs.extend((p, kept) for p in group if p != kept)
     return pairs

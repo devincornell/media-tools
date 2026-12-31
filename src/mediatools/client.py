@@ -10,11 +10,15 @@ from .application.errors import DirectoryNotIndexedError, GalleryError
 from .contracts import (
     DirectoryPage,
     ErrorResponse,
+    ItemRename,
     LibraryAdded,
     LibraryAddRequest,
     LibraryList,
     LibraryRemoved,
     LibraryView,
+    MovedItem,
+    MovedItems,
+    MoveItemsRequest,
     PathList,
     PlaylistAdded,
     PlaylistAddRequest,
@@ -22,6 +26,12 @@ from .contracts import (
     PlaylistList,
     PlaylistSummary,
     PlaylistView,
+    RemovedItem,
+    RemovedItems,
+    RemoveItemsRequest,
+    RenameItemsRequest,
+    RestoredItems,
+    RestoreItemsRequest,
     SettingsUpdate,
     SettingsView,
 )
@@ -69,6 +79,26 @@ class GalleryClient:
     def list_videos(self) -> list[str]:
         '''List all indexed videos as gallery paths.'''
         return PathList.model_validate(self._ok(self._http.get("/api/videos")).json()).paths
+
+    def move_items(self, paths: typing.Sequence[str], dest: str) -> list[MovedItem]:
+        '''Move files or folders to another gallery folder. Nothing moves on disk.'''
+        request = MoveItemsRequest(paths=list(paths), dest=dest)
+        return MovedItems.model_validate(self._ok(self._http.post("/api/gallery/move", json=request.model_dump())).json()).items
+
+    def rename_item(self, path: str, name: str) -> MovedItem:
+        '''Rename a file or folder in the gallery. Its name on disk stays the same.'''
+        request = RenameItemsRequest(renames=[ItemRename(path=path, name=name)])
+        return MovedItems.model_validate(self._ok(self._http.post("/api/gallery/rename", json=request.model_dump())).json()).items[0]
+
+    def remove_items(self, paths: typing.Sequence[str]) -> list[RemovedItem]:
+        '''Take files or folders out of the gallery. Nothing is deleted on disk.'''
+        request = RemoveItemsRequest(paths=list(paths))
+        return RemovedItems.model_validate(self._ok(self._http.post("/api/gallery/remove", json=request.model_dump())).json()).items
+
+    def restore_items(self, ids: typing.Sequence[str]) -> list[str]:
+        '''Bring removed items back, and return their gallery paths.'''
+        request = RestoreItemsRequest(ids=list(ids))
+        return RestoredItems.model_validate(self._ok(self._http.post("/api/gallery/restore", json=request.model_dump())).json()).paths
 
     def list_libraries(self) -> list[LibraryView]:
         '''List the libraries with their folders and index totals.'''

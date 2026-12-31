@@ -12,9 +12,10 @@ class _Contract(BaseModel):
 class VideoSummary(_Contract):
     '''A single indexed video shown on a directory page.'''
 
-    vid_path_rel: Annotated[str, Field(description="Video path, starting with the library name; also the `/video/{path}` URL suffix.")]
-    file_name: Annotated[str, Field(description="Actual file name, including its extension.")]
+    vid_path_rel: Annotated[str, Field(description="Gallery path, starting with the library name; also the `/video/{path}` URL suffix.")]
+    file_name: Annotated[str, Field(description="Name in the gallery, including the extension.")]
     absolute_path: Annotated[str, Field(description="Absolute filesystem path of the indexed video.")]
+    disk_path: Annotated[str, Field(description="Where the file is on disk, as `<library>/<path>`; jobs take this path. Differs from the gallery path once either was changed.")]
     thumb_exists: Annotated[bool, Field(description="Whether a GIF thumbnail exists for `hash` under the thumbnail directory.")]
     idx: Annotated[str, Field(description="HTML-safe identifier derived from the file name.")]
     vid_title: Annotated[str, Field(description="Human-readable title derived from the file name.")]
@@ -93,7 +94,7 @@ class CombinedTranscripts(_Contract):
 class ImageSummary(_Contract):
     '''A single indexed image shown on a directory page.'''
 
-    img_path_rel: Annotated[str, Field(description="Image path, starting with the library name; also the `/file/{path}` URL suffix.")]
+    img_path_rel: Annotated[str, Field(description="Gallery path, starting with the library name; also the `/file/{path}` URL suffix.")]
     title: Annotated[str, Field(description="Human-readable title derived from the file name.")]
     aspect: Annotated[float, Field(description="Width divided by height; 1.0 if unknown.")]
 
@@ -101,7 +102,7 @@ class ImageSummary(_Contract):
 class SubdirectorySummary(_Contract):
     '''A direct subdirectory of the directory being displayed.'''
 
-    page_path_rel: Annotated[str, Field(description="Subdirectory path, starting with the library name; also the `/page/{path}` URL suffix.")]
+    page_path_rel: Annotated[str, Field(description="Gallery path of the folder, starting with the library name; also the `/page/{path}` URL suffix.")]
     idx: Annotated[str, Field(description="HTML-safe identifier derived from the directory name.")]
     name: Annotated[str, Field(description="Human-readable directory name.")]
     num_vids: Annotated[int, Field(description="Number of videos in this subdirectory and all descendants.")]
@@ -115,8 +116,9 @@ class SubdirectorySummary(_Contract):
 class DirectoryPage(_Contract):
     '''Everything needed to display one indexed directory.'''
 
-    page_path_rel: Annotated[str, Field(description="Directory path, starting with the library name (`.` for the list of libraries).")]
-    directory_paths: Annotated[list[str], Field(description="Absolute filesystem directories represented by this page; one for a folder and all libraries at the top level.")]
+    page_path_rel: Annotated[str, Field(description="Gallery path of the folder, starting with the library name (`.` for the list of libraries).")]
+    directory_paths: Annotated[list[str], Field(description="Absolute folders on disk whose new files appear in this folder (all libraries at the top level). The first one receives files made for it, and may not exist yet.")]
+    disk_folder: Annotated[str, Field(description="The first of `directory_paths` as `<library>/<path>`, for jobs and uploads; `.` at the top level.")]
     idx: Annotated[str, Field(description="HTML-safe identifier derived from the directory name.")]
     name: Annotated[str, Field(description="Human-readable directory name.")]
     files_size_str: Annotated[str, Field(description="Human-readable total size of videos and images directly in this directory.")]

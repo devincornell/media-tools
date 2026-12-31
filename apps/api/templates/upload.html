@@ -491,7 +491,7 @@ JobsPanel.mount();
 const initial = new URLSearchParams(location.search).get('dest');
 if (initial && initial !== '.') {
     $('dest').value = initial;
-    $('backLink').href = `/page/${initial.split('/').map(encodeURIComponent).join('/')}`;
+    $('backLink').href = `/gallery-for/${initial.split('/').map(encodeURIComponent).join('/')}`;
 } else {
     // Files always go into a library; start with the first one.
     FolderPicker.loadRoots().then(roots => {

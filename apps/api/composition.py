@@ -8,9 +8,11 @@ from pymongo.asynchronous.database import AsyncDatabase
 from mediatools.application import (
     BrowserService,
     DatabaseService,
+    DiskLayoutService,
     FavoriteService,
     FolderFavoriteService,
     GalleryService,
+    GalleryTree,
     Libraries,
     LibraryService,
     LiveSettings,
@@ -30,6 +32,7 @@ from mediatools.application.uploads import UploadService
 from mediatools.index_db import (
     FavoriteCollection,
     FilterGraphCollection,
+    GalleryTreeCollection,
     LibraryCollection,
     MediaIndexDB,
     MediaJobCollection,
@@ -60,6 +63,8 @@ class Services:
     libraries: Libraries
     library_admin: LibraryService
     gallery: GalleryService
+    gallery_tree: GalleryTree
+    disk_layout: DiskLayoutService
     favorites: FavoriteService
     folder_favorites: FolderFavoriteService
     playlists: PlaylistService
@@ -100,6 +105,10 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
     await settings.refresh()
     libraries = Libraries(store=library_store)
     await libraries.refresh()
+    tree_store = GalleryTreeCollection.from_database(database)
+    await tree_store.create_indexes()
+    tree = GalleryTree(libraries=libraries, store=tree_store, dirs=index.dirs, favorites=favorite_folders)
+    await tree.ensure()
     manager = JobManager(repo, scope_id=JOB_SCOPE, log_store=log_store)
     deps = MediaJobDeps(
         libraries=libraries,
@@ -107,12 +116,14 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         index=index,
         records=records,
         favorite_folders=favorite_folders,
+        tree=tree,
     )
     media_jobs = MediaJobService(
         libraries=libraries,
         settings=settings,
         jobs=manager,
         records=records,
+        tree=tree,
     )
     studio = StudioService(
         libraries=libraries,
@@ -126,7 +137,7 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
     gallery = GalleryService(
         libraries=libraries,
         settings=settings,
-        dirs=index.dirs,
+        tree=tree,
         videos=index.videos,
         favorites=favorites,
         favorite_folders=favorite_folders,
@@ -143,16 +154,19 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
             store=library_store,
             allowed_roots=config.allowed_roots,
             dirs=index.dirs,
+            tree=tree,
             jobs=manager,
             records=records,
             media_jobs=media_jobs,
             after_add=lambda: prepare_library_database(database, library_store, repo, JOB_SCOPE),
         ),
         gallery=gallery,
+        gallery_tree=tree,
+        disk_layout=DiskLayoutService(libraries=libraries, tree=tree),
         favorites=FavoriteService(store=favorites, videos=index.videos),
-        folder_favorites=FolderFavoriteService(libraries=libraries, store=favorite_folders, dirs=index.dirs),
+        folder_favorites=FolderFavoriteService(libraries=libraries, store=favorite_folders, tree=tree),
         playlists=PlaylistService(
-            libraries=libraries, store=playlist_store, dirs=index.dirs, videos=index.videos, gallery=gallery,
+            store=playlist_store, tree=tree, videos=index.videos, gallery=gallery,
         ),
         browser=BrowserService(libraries=libraries, dirs=index.dirs),
         picker=FolderPicker(libraries=libraries, settings=settings, allowed_roots=config.allowed_roots),

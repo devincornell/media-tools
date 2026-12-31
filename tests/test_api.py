@@ -15,9 +15,11 @@ from fastapi.testclient import TestClient
 
 from apps.api.dependencies import (
     get_browser,
+    get_disk_layout,
     get_favorites,
     get_folder_favorites,
     get_gallery,
+    get_gallery_tree,
     get_media_jobs,
     get_picker,
     get_renderer,
@@ -29,6 +31,7 @@ from apps.api.rendering import PageRenderer
 from mediatools.application import (
     BrowserService,
     DirectoryNotIndexedError,
+    DiskLayoutService,
     FavoriteService,
     FolderFavoriteService,
     GalleryService,
@@ -61,6 +64,7 @@ from mediatools.index_db.mediadir_index_collection import (
     IndexVideoFile,
 )
 from mediatools.video.ffmpeg import ProbeInfo
+from tests.tree_store import filled_tree
 
 
 class FakeDirs:
@@ -69,12 +73,6 @@ class FakeDirs:
 
     async def find_by_path(self, path: Path) -> MediaDirIndexDoc | None:
         return self.docs.get(str(path))
-
-    async def find_direct_subdirs(self, path: Path) -> list[MediaDirIndexDoc]:
-        return [d for d in self.docs.values() if d.path.parent == Path(path)]
-
-    async def videos_in(self, folders) -> list[IndexVideoFile]:
-        return [f for d in self.docs.values() if d.path in folders for f in d.video_files.values()]
 
     async def find_by_path_prefix(self, prefix: Path) -> list[MediaDirIndexDoc]:
         return [d for p, d in self.docs.items() if path_prefix_regex(prefix).match(p)]
@@ -170,7 +168,7 @@ def folder_favorites() -> FakeFavorites:
 
 
 @pytest.fixture
-def gallery(media_root: Path, favorites: FakeFavorites, folder_favorites: FakeFavorites) -> GalleryService:
+def dirs(media_root: Path) -> FakeDirs:
     root = media_root
     stat = FileStatResult.read_from_path
     vids = {
@@ -195,14 +193,23 @@ def gallery(media_root: Path, favorites: FakeFavorites, folder_favorites: FakeFa
         image_files={},
         other_files={},
     )
+    return FakeDirs([root_doc, trip_doc])
+
+
+@pytest.fixture
+def gallery(media_root: Path, dirs: FakeDirs, favorites: FakeFavorites, folder_favorites: FakeFavorites) -> GalleryService:
+    root = media_root
+    stat = FileStatResult.read_from_path
+    vids = {"long_video.mp4": ("hash_long", 120.0), "short_clip.mp4": ("hash_short", 3.0)}
     video_docs = [
         VideoIndexDoc(path_str=str(root / name), file_hash=h, probe=_probe(root / name, dur), stat=stat(root / name))
-        for name, (h, dur) in vids.items() if name != "missing.mp4"
+        for name, (h, dur) in vids.items()
     ]
+    libraries = Libraries.of(media=root)
     return GalleryService(
-        libraries=Libraries.of(media=root),
+        libraries=libraries,
         settings=LiveSettings(SiteSettings(thumb_path=root.parent / "thumbs", max_clip_duration=10.0)),
-        dirs=FakeDirs([root_doc, trip_doc]),
+        tree=filled_tree(libraries, list(dirs.docs.values())),
         videos=FakeVideos(video_docs),
         favorites=favorites,
         favorite_folders=folder_favorites,
@@ -210,8 +217,8 @@ def gallery(media_root: Path, favorites: FakeFavorites, folder_favorites: FakeFa
 
 
 @pytest.fixture
-def browser(gallery: GalleryService) -> BrowserService:
-    return BrowserService(libraries=gallery.libraries, dirs=gallery.dirs)  # type: ignore[arg-type]
+def browser(gallery: GalleryService, dirs: FakeDirs) -> BrowserService:
+    return BrowserService(libraries=gallery.libraries, dirs=dirs)  # type: ignore[arg-type]
 
 
 @pytest.fixture
@@ -223,9 +230,11 @@ def client(
     app.dependency_overrides[get_gallery] = lambda: gallery
     app.dependency_overrides[get_favorites] = lambda: FavoriteService(favorites, gallery.videos)
     app.dependency_overrides[get_folder_favorites] = lambda: FolderFavoriteService(
-        gallery.libraries, folder_favorites, gallery.dirs,
+        gallery.libraries, folder_favorites, gallery.tree,
     )
     app.dependency_overrides[get_browser] = lambda: browser
+    app.dependency_overrides[get_gallery_tree] = lambda: gallery.tree
+    app.dependency_overrides[get_disk_layout] = lambda: DiskLayoutService(gallery.libraries, gallery.tree)
     app.dependency_overrides[get_picker] = lambda: FolderPicker(gallery.libraries, gallery.settings)
     app.dependency_overrides[get_renderer] = lambda: PageRenderer()
     return TestClient(app)  # not entered as a context manager, so lifespan (MongoDB) is skipped
@@ -319,10 +328,11 @@ def test_subdirectory_summary_counts_files_recursively(tmp_path: Path):
             stat=FileStatResult.read_from_path(grandchild / "notes.txt"),
         )},
     )
+    libraries = Libraries.of(library=root)
     service = GalleryService(
-        libraries=Libraries.of(library=root),
+        libraries=libraries,
         settings=LiveSettings(SiteSettings(thumb_path=tmp_path / "thumbs")),
-        dirs=FakeDirs([root_doc, child_doc, grandchild_doc]),
+        tree=filled_tree(libraries, [root_doc, child_doc, grandchild_doc]),
         videos=FakeVideos([]),
         favorites=FakeFavorites(),
         favorite_folders=FakeFavorites(),
@@ -340,7 +350,7 @@ def test_directory_page_not_indexed(gallery: GalleryService):
 @pytest.mark.parametrize("rel", ["../secret.txt", "media/trip/../../secret.txt", "/etc/passwd"])
 def test_paths_cannot_escape_root(gallery: GalleryService, rel: str):
     with pytest.raises(PathOutsideRootError):
-        gallery.media_file(rel)
+        asyncio.run(gallery.media_file(rel))
 
 
 @pytest.mark.parametrize("file_hash", ["..", "../x", "hash_short", "a.png"])
@@ -713,8 +723,9 @@ def test_favorite_videos_sort_first_and_survive_a_move(tmp_path: Path, favorites
             VideoIndexDoc(path_str=str(root / n), file_hash=f"h_{n[0]}", probe=_probe(root / n, 1.0), stat=stat(root / n))
             for n in names
         ])
-        return GalleryService(libraries=Libraries.of(lib=root), settings=LiveSettings(SiteSettings(thumb_path=tmp_path, max_clip_duration=10.0)),
-                              dirs=FakeDirs([doc]), videos=videos, favorites=favorites, favorite_folders=FakeFavorites())
+        libraries = Libraries.of(lib=root)
+        return GalleryService(libraries=libraries, settings=LiveSettings(SiteSettings(thumb_path=tmp_path, max_clip_duration=10.0)),
+                              tree=filled_tree(libraries, [doc]), videos=videos, favorites=favorites, favorite_folders=FakeFavorites())
 
     old = service(tmp_path / "old")
     page = asyncio.run(old.directory_page("lib"))
@@ -798,14 +809,14 @@ def test_gallery_page_has_card_menus_and_jobs_viewer(client: TestClient):
     assert "if (playbackMode !== 'next') return;" in html
     assert 'id="videoPlaylist"' not in html and "populatePlaylist(" not in html
     assert "video-card-menu" in html and "card-metadata" in html
-    assert "renderTransformLibrary" in html and "file operations" in html.lower()
+    assert "renderTransformLibrary" in html and "Remove from gallery" in html
     assert "api/studio/graphs" in html and "api/studio/examples" not in html
     # Jobs start from a dialog over the page; nothing in it sends the user to the jobs page or a Reels page.
     assert "/static/jobform.js" in html and "JobForm.open(" in html
     assert "/jobs?" not in html and 'href="/reel/' not in html
     assert "/studio?graph=" not in html
     assert "Copy relative path" not in html  # labels are generated dynamically in the JS
-    assert "Relative path" in html and "Index hash" in html
+    assert "Gallery path" in html and "File on disk" in html and "Index hash" in html
     assert "data-details=" in html and "absolute_path" in html
 
     jobs = client.get("/jobs").text
@@ -831,16 +842,19 @@ def test_reels_open_inside_gallery(client: TestClient):
 def test_favorite_folders_sort_first(tmp_path: Path):
     root = tmp_path / "lib"
     names = ["a", "b", "c"]
-    docs = [MediaDirIndexDoc(path_str=str(root), subpaths={n: str(root / n) for n in names},
-                             video_files={}, image_files={}, other_files={})]
-    docs += [MediaDirIndexDoc(path_str=str(root / n), subpaths={}, video_files={}, image_files={}, other_files={})
-             for n in names]
-    dirs, store = FakeDirs(docs), FakeFavorites()
-    svc = GalleryService(libraries=Libraries.of(lib=root), settings=LiveSettings(SiteSettings(thumb_path=tmp_path, max_clip_duration=10.0)), dirs=dirs,
-                         videos=FakeVideos([]), favorites=FakeFavorites(), favorite_folders=store)
+    (tmp_path / "file").write_text("x")
+    stat = FileStatResult.read_from_path(tmp_path / "file")
+    docs = [
+        MediaDirIndexDoc(path_str=str(root / n), subpaths={}, video_files={}, image_files={},
+                         other_files={"f.txt": IndexOtherFile(path_str=str(root / n / "f.txt"), stat=stat)})
+        for n in names
+    ]
+    libraries, store = Libraries.of(lib=root), FakeFavorites()
+    svc = GalleryService(libraries=libraries, settings=LiveSettings(SiteSettings(thumb_path=tmp_path, max_clip_duration=10.0)),
+                         tree=filled_tree(libraries, docs), videos=FakeVideos([]), favorites=FakeFavorites(), favorite_folders=store)
     assert [s.page_path_rel for s in asyncio.run(svc.directory_page("lib")).subpages] == ["lib/a", "lib/b", "lib/c"]
 
-    asyncio.run(FolderFavoriteService(svc.libraries, store, dirs).add("lib/c"))
+    asyncio.run(FolderFavoriteService(svc.libraries, store, svc.tree).add("lib/c"))
     subpages = asyncio.run(svc.directory_page("lib")).subpages
     assert [(s.page_path_rel, s.is_favorite) for s in subpages] == [("lib/c", True), ("lib/a", False), ("lib/b", False)]
 
@@ -866,6 +880,42 @@ def test_favorite_folder_rejects_unknown_and_outside_paths(client: TestClient, f
     folder_favorites.hashes.append("media/gone")  # folder no longer in the index
     assert client.delete("/api/favorites/folders/media/gone").status_code == 200
     assert folder_favorites.hashes == []
+
+
+def test_rearranging_the_gallery_over_http(client: TestClient, media_root: Path):
+    before = sorted(p.name for p in media_root.rglob("*"))
+    sdk = GalleryClient(http_client=client)
+    [moved] = sdk.move_items(["media/long_video.mp4"], "media/best")
+    assert (moved.new_path, moved.renumbered) == ("media/best/long_video.mp4", False)
+    assert sdk.rename_item("media/best/long_video.mp4", "beach day.mp4").new_path == "media/best/beach day.mp4"
+    [video] = sdk.get_directory("media/best").vids
+    assert (video.file_name, video.vid_title, video.disk_path) == ("beach day.mp4", "Beach Day", "media/long_video.mp4")
+    assert client.get("/video/media/long_video.mp4").status_code == 404
+    played = client.get("/video/media/best/beach day.mp4")
+    assert played.content == (media_root / "long_video.mp4").read_bytes()
+    # Another video can get this path, so only URLs that identify the content are kept by browsers.
+    assert played.headers["cache-control"] == "no-cache"
+    assert "max-age" in client.get("/video/media/best/beach day.mp4?v=hash_long").headers["cache-control"]
+    assert client.get("/disk/media/long_video.mp4").status_code == 200
+    to_gallery = client.get("/gallery-for/media/long_video.mp4", follow_redirects=False)
+    assert to_gallery.headers["location"] == "/page/media/best"
+
+    [removed] = sdk.remove_items(["media/best"])
+    assert (removed.path, removed.files) == ("media/best", 1)
+    assert client.get("/page/media/best").status_code == 404
+    assert [i["id"] for i in client.get("/api/gallery/removed").json()["items"]] == [removed.id]
+    assert sdk.restore_items([removed.id]) == ["media/best"]
+
+    assert client.post("/api/gallery/folders", json={"path": "media/new/deep"}).json() == {"path": "media/new/deep"}
+    listing = client.get("/api/gallery/folders", params={"path": "media"}).json()
+    assert [f["name"] for f in listing["folders"]] == ["best", "new", "trip"] and listing["parent"] is None
+    assert client.post("/api/gallery/folders", json={"path": "media/new"}).status_code == 409
+    assert client.post("/api/gallery/move", json={"paths": ["media/nope"], "dest": "media"}).status_code == 404
+    assert client.post("/api/gallery/remove", json={"paths": ["media"]}).status_code == 422
+    plan = client.get("/api/layout").json()
+    assert [(m["source"], m["target"]) for m in plan["moves"]] == [("media/long_video.mp4", "media/best/beach day.mp4")]
+    assert client.get("/layout").status_code == 200
+    assert sorted(p.name for p in media_root.rglob("*")) == before
 
 
 # ---------------------------------------------------------------------------

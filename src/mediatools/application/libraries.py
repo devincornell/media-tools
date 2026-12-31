@@ -50,10 +50,13 @@ class LibraryStore(Protocol):
 
 
 class Libraries:
-    '''The current libraries, and the mapping between gallery paths and files.
+    '''The current libraries, and the mapping between disk paths and files.
 
-    A gallery path is `<library name>/<path inside the library>`; `.` is the top level, which lists the libraries and
-    is not a real folder. Libraries never overlap, so every file has exactly one gallery path.
+    A disk path is `<library name>/<path inside the library's folder>`; `.` is the top level, which lists the libraries
+    and is not a real folder. Libraries never overlap, so every file has exactly one disk path.
+
+    Gallery paths look the same, but say where an item is in the gallery, which the user can rearrange without moving
+    files. Only `GalleryTree` knows which file is at a gallery path: never pass one to `resolve`.
     '''
 
     def __init__(self, items: Iterable[LibraryRecord] = (), store: LibraryStore | None = None):
@@ -85,8 +88,16 @@ class Libraries:
     def is_top(rel_path: str) -> bool:
         return os.path.normpath(rel_path or ".") == "."
 
+    def gallery_path(self, path: str) -> str:
+        '''A gallery path in its normal form, rejecting ones that aren't in a library. `.` is the top level.'''
+        normalized = os.path.normpath(path or ".")
+        name = normalized.partition("/")[0]
+        if normalized != "." and self._items.get(name) is None:
+            raise PathOutsideRootError(f"There is no library named {name!r} (paths start with a library name).")
+        return normalized
+
     def resolve(self, rel_path: str) -> Path:
-        '''The file or folder at a gallery path, rejecting paths outside every library (lexically, so symlinks inside
+        '''The file or folder at a disk path, rejecting paths outside every library (lexically, so symlinks inside
         a library still work).'''
         normalized = os.path.normpath(rel_path or ".")
         if os.path.isabs(normalized):
@@ -118,7 +129,7 @@ class Libraries:
         return next((r for r in self._items.values() if path.is_relative_to(r.path)), None)
 
     def rel(self, path: Path) -> str:
-        '''The gallery path of a file or folder inside a library.'''
+        '''The disk path of a file or folder inside a library.'''
         library = self.find(path)
         if library is None:
             raise PathOutsideRootError(f"Path is outside every library: {path}")
@@ -183,6 +194,12 @@ class LibraryIndex(Protocol):
     async def delete_by_path_prefix(self, prefix: Path) -> int: ...
 
 
+class GalleryArrangement(Protocol):
+    async def library_added(self, name: str) -> None: ...
+    async def check_library_removal(self, name: str) -> None: ...
+    async def library_removed(self, name: str, root: Path) -> None: ...
+
+
 class ActiveJobs(Protocol):
     async def list(
         self, *, status: JobStatus | None = None, job_type: str | None = None, limit: int = 50, offset: int = 0,
@@ -205,6 +222,7 @@ class LibraryService:
     store: LibraryStore
     allowed_roots: tuple[Path, ...]
     dirs: LibraryIndex
+    tree: GalleryArrangement
     jobs: ActiveJobs
     records: JobRecords
     media_jobs: JobSubmitter
@@ -235,6 +253,7 @@ class LibraryService:
             await self.libraries.refresh()
             if self.after_add is not None:
                 await self.after_add()
+            await self.tree.library_added(name)
         logger.info("Added library %r at %s", name, path)
         job_ids = []
         if request.scan:
@@ -247,7 +266,8 @@ class LibraryService:
         '''Drop a library and its folders from the index.
 
         Probe data, subtitles, thumbnails, favorites, playlists and telemetry are kept: they are invisible (in playlists:
-        unavailable) without the library and apply again if the folder is added back under the same name.
+        unavailable) without the library and apply again if the folder is added back under the same name. So does the
+        way its items were arranged in the gallery.
         '''
         async with self._lock:
             await self.libraries.refresh()
@@ -255,6 +275,7 @@ class LibraryService:
             if record is None:
                 raise LibraryNotFoundError(f"There is no library named {name!r}.")
             await self._require_idle(record)
+            await self.tree.check_library_removal(name)
             await self.store.delete(name)
             await self.libraries.refresh()
             try:
@@ -265,6 +286,7 @@ class LibraryService:
                 await self.libraries.refresh()
                 raise
             removed = await self.dirs.delete_by_path_prefix(record.path)
+            await self.tree.library_removed(name, record.path)
         logger.info("Removed library %r (%s) from the index", name, record.path)
         return LibraryRemoved(name=name, path=record.path_str, folders_removed=removed)
 
@@ -328,4 +350,6 @@ def _uses(job: MediaJobRecord, library: LibraryRecord) -> bool:
             return any(inside(v, relative) for v in value)
         return False
 
+    if job.params.get("in_gallery"):
+        return True  # the gallery can show files of any library in any folder
     return inside(job.target_path, True) or any(inside(v, k in JOB_PATH_FIELDS) for k, v in job.params.items())

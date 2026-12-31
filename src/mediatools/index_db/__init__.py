@@ -10,6 +10,7 @@ from .util import index_hash_func, path_prefix_regex
 from .telemetry_collection import TelemetryCollection
 from .library_collection import LibraryCollection, LibraryExistsError, LibraryRecord
 from .settings_collection import SECRET_SETTINGS, SETTINGS_COLLECTION, SettingsCollection, SiteSettings
+from .gallery_tree_collection import EntryKind, GalleryBusyError, GalleryEntry, GalleryTreeCollection
 from .library_migration import has_legacy_paths, migrate_to_libraries
 
 from .util import index_hash_func

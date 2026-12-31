@@ -14,6 +14,7 @@ from .routers import (
     listings,
     media,
     media_jobs,
+    organize,
     pages,
     playlists,
     settings,
@@ -33,6 +34,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
     app.include_router(media.router)
     app.include_router(listings.router)
     app.include_router(listings.api_router)
+    app.include_router(organize.router)
     app.include_router(favorites.router)
     app.include_router(playlists.router)
     app.include_router(jobs.router)

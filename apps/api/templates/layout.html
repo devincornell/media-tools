@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gallery and disk</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
+    <script src="/static/admin_embed.js"></script>
+    <link href="/static/admin_embed.css" rel="stylesheet">
+    <style>
+        .panel + .panel { margin-top: var(--s-4); }
+        .panel > p { margin-bottom: var(--s-3); }
+        .bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-bottom: var(--s-3); }
+        .bar .grow { flex: 1; }
+        .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--s-3); margin-bottom: var(--s-4); }
+        .facts > div { padding: var(--s-3) var(--s-4); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md); }
+        .facts b { display: block; font-size: 20px; }
+        .facts span { color: var(--text-3); font-size: 13px; }
+        .facts .bad b { color: var(--danger); }
+        .list { max-height: 24rem; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); }
+        .list table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .list td, .list th { padding: var(--s-2) var(--s-3); text-align: left; vertical-align: top; overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
+        .list td.num, .list th.num { text-align: right; white-space: nowrap; }
+        .list td.act { width: 1%; white-space: nowrap; }
+        details { margin-bottom: var(--s-3); }
+        summary { padding: var(--s-2) 0; cursor: pointer; font-weight: 600; font-size: 14px; }
+        .danger-box { margin: var(--s-4) 0; padding: var(--s-4); border: 1px solid var(--danger); border-radius: var(--r-md); }
+        .danger-box strong { color: var(--danger); }
+        .danger-box label { display: block; margin-top: var(--s-3); }
+        .danger-box input[type=text] { display: block; width: min(100%, 20rem); margin-top: var(--s-2); }
+        #msg { min-height: 1.4em; margin: var(--s-3) 0; font-size: 14px; }
+        #msg.error { color: var(--danger); }
+        #msg.ok { color: var(--success); }
+    </style>
+</head>
+<body class="ui">
+    <header class="appbar">
+        <a class="brand" href="/page/" title="Media Gallery home">
+            <i class="fas fa-photo-film" aria-hidden="true"></i>
+            <span class="brand-name">Media Gallery</span>
+        </a>
+        <nav class="appnav" aria-label="Primary">
+            <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
+            <a href="/playlists" title="Browse and play your playlists"><i class="fas fa-circle-play" aria-hidden="true"></i><span class="label">Playlists</span></a>
+            <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
+            <a class="nav-backend" href="/jobs" title="Background jobs on this server"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
+            <a href="/admin#layout" aria-current="page" title="Manage the media server"><i class="fas fa-toolbox" aria-hidden="true"></i><span class="label">Admin</span></a>
+        </nav>
+    </header>
+<main class="page">
+    <div class="page-head">
+        <div>
+            <h1>Gallery and disk</h1>
+            <p class="page-sub">Moving, renaming and removing things in the gallery never changes your files. Here you can see what is different, and make the disk match if you want that.</p>
+        </div>
+    </div>
+    <div id="msg" role="status" aria-live="polite"></div>
+
+    <section class="panel">
+        <h2 class="panel-title"><i class="fas fa-eye-slash" aria-hidden="true"></i> Removed from the gallery</h2>
+        <p class="muted">These are hidden in the gallery, but their files are still on disk.</p>
+        <div id="removed" class="list"></div>
+    </section>
+
+    <section class="panel">
+        <h2 class="panel-title"><i class="fas fa-layer-group" aria-hidden="true"></i> Apply to disk</h2>
+        <p class="muted">Moves and renames the files on disk so that the folders there look like the gallery. This is optional: the gallery works the same without it. Other programs that use these folders will notice.</p>
+        <form id="applyForm">
+            <div class="bar">
+                <label>Libraries <select id="library"><option value="">All libraries</option></select></label>
+                <span class="grow"></span>
+                <button type="button" id="check"><i class="fas fa-magnifying-glass" aria-hidden="true"></i> Review changes</button>
+            </div>
+            <div id="plan" hidden>
+                <div class="facts" id="facts"></div>
+                <div id="lists"></div>
+                <div class="danger-box" id="deleteBox">
+                    <label class="check" style="margin-top: 0"><input type="checkbox" id="deleteRemoved"> <span>Also delete the removed files from disk</span></label>
+                    <div id="deleteConfirm" hidden>
+                        <p style="margin-top: var(--s-3)"><strong id="deleteText"></strong> They do not go to a trash folder. To keep some, restore them above first.</p>
+                        <label>Type <b id="phrase"></b> to confirm
+                            <input type="text" id="confirmText" autocomplete="off" spellcheck="false">
+                        </label>
+                    </div>
+                </div>
+                <button type="submit" class="primary" id="apply"></button>
+                <p class="hint" style="margin-top: var(--s-3)">Existing files are never overwritten. You can cancel the job at any time; what was moved until then stays consistent with the gallery.</p>
+            </div>
+        </form>
+    </section>
+</main>
+
+<script src="/static/itemops.js"></script>
+<script src="/static/jobspanel.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const { plural } = ItemOps;
+let plan = null;        // the reviewed plan
+let applying = null;    // id of the running job
+let request = 0;        // increases with every review, so that slow answers can tell they are outdated
+
+function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+        if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+        else if (k === 'class') node.className = v;
+        else node.setAttribute(k, v);
+    }
+    node.append(...children.filter(c => c != null));
+    return node;
+}
+
+function fmtSize(bytes) {
+    const units = ['bytes', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    while (bytes >= 1000 && i < units.length - 1) { bytes /= 1000; i++; }
+    return `${bytes.toFixed(i && bytes < 100 ? 1 : 0)} ${units[i]}`;
+}
+
+async function api(url, body) {
+    const response = await fetch(url, body === undefined ? {} : {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(await ItemOps.apiError(response));
+    return response.json();
+}
+
+function show(kind, text) {
+    $('msg').className = kind;
+    $('msg').textContent = text;
+}
+
+// ---------------------------------------------------------------- Removed items
+async function loadRemoved() {
+    const { items } = await api('/api/gallery/removed');
+    if (!items.length) {
+        $('removed').replaceChildren(el('table', {}, el('tbody', {}, el('tr', {}, el('td', { class: 'muted' }, 'Nothing is removed.')))));
+        return;
+    }
+    const restore = (ids, what) => async (event) => {
+        event.target.disabled = true;
+        try {
+            await api('/api/gallery/restore', { ids });
+            show('ok', `Restored ${what}.`);
+            hidePlan();
+        } catch (e) {
+            show('error', e.message);
+        }
+        await loadRemoved().catch(e => show('error', e.message));
+    };
+    $('removed').replaceChildren(el('table', {},
+        el('thead', {}, el('tr', {}, el('th', {}, 'Item'), el('th', { class: 'num' }, 'Size'), el('th', {}, 'Removed'),
+            el('th', { class: 'num' }, items.length > 1
+                ? el('button', { type: 'button', class: 'small', onclick: restore(items.map(i => i.id), 'everything') }, 'Restore all') : ''))),
+        el('tbody', {}, ...items.map(item => el('tr', {},
+            el('td', {}, item.path, item.kind === 'folder' ? el('span', { class: 'muted' }, ` (folder, ${plural(item.files, 'file')})`) : null),
+            el('td', { class: 'num' }, fmtSize(item.size)),
+            el('td', {}, new Date(item.removed_at).toLocaleString()),
+            el('td', { class: 'act' }, el('button', { type: 'button', class: 'small', onclick: restore([item.id], item.path) }, 'Restore')))))));
+}
+
+// ---------------------------------------------------------------- Applying
+function hidePlan() {
+    request++;
+    plan = null;
+    $('plan').hidden = true;
+    $('deleteRemoved').checked = false;
+    $('confirmText').value = '';
+}
+
+function list(title, total, head, rows, open = false) {
+    if (!total) return null;
+    const details = el('details', {}, el('summary', {}, `${title} (${total.toLocaleString()})`),
+        el('div', { class: 'list' }, el('table', {},
+            el('thead', {}, el('tr', {}, ...head.map(h => el('th', {}, h)))), el('tbody', {}, ...rows))));
+    details.open = open;
+    if (total > rows.length) details.append(el('p', { class: 'muted' }, `The first ${rows.length} are listed.`));
+    return details;
+}
+
+async function review() {
+    const mine = ++request;
+    const deleting = $('deleteRemoved').checked;
+    const params = new URLSearchParams({ delete_removed: deleting });
+    if ($('library').value) params.set('library', $('library').value);
+    $('check').disabled = $('apply').disabled = true;
+    plan = null;
+    show('', 'Comparing the gallery with the disk…');
+    try {
+        const found = await api(`/api/layout?${params}`);
+        if (mine !== request) return;
+        plan = found;
+        show('', '');
+        renderPlan(deleting);
+    } catch (e) {
+        if (mine === request) show('error', e.message);
+    } finally {
+        if (mine === request) $('check').disabled = false;
+        updateApply();
+    }
+}
+
+function renderPlan(deleting) {
+    const fact = (value, label, bad = false) => el('div', bad ? { class: 'bad' } : {}, el('b', {}, value), el('span', {}, label));
+    $('facts').replaceChildren(...[
+        fact(plan.move_count.toLocaleString(), 'files to move or rename'),
+        plan.copy_bytes ? fact(fmtSize(plan.copy_bytes), 'to copy to another disk') : null,
+        plan.new_folders ? fact(plan.new_folders.toLocaleString(), 'folders to make') : null,
+        deleting ? fact(plan.deletion_count.toLocaleString(), `files to delete for good (${fmtSize(plan.deletion_bytes)})`, true) : null,
+        plan.problem_count ? fact(plan.problem_count.toLocaleString(), 'files that will be left as they are') : null,
+    ].filter(Boolean));
+    $('lists').replaceChildren(...[
+        deleting ? list('Files to delete for good', plan.deletion_count, ['File on disk', 'Size'],
+            plan.deletions.map(d => el('tr', {}, el('td', {}, d.path), el('td', { class: 'num' }, fmtSize(d.size)))), true) : null,
+        list('Files to move', plan.move_count, ['From', 'To'],
+            plan.moves.map(m => el('tr', {}, el('td', {}, m.source), el('td', {}, m.target)))),
+        list('Left as they are', plan.problem_count, ['Item', 'Why'],
+            plan.problems.map(p => el('tr', {}, el('td', {}, p.path), el('td', {}, p.reason))), true),
+    ].filter(Boolean));
+    $('deleteBox').hidden = !plan.deletion_count && !deleting;
+    $('deleteConfirm').hidden = !deleting || !plan.deletion_count;
+    $('deleteText').textContent = `${plural(plan.deletion_count, 'file')} (${fmtSize(plan.deletion_bytes)}) will be deleted permanently.`;
+    $('phrase').textContent = phrase();
+    $('confirmText').value = '';
+    $('plan').hidden = false;
+}
+
+const phrase = () => `delete ${plural(plan.deletion_count, 'file')}`;
+const deletes = () => $('deleteRemoved').checked && plan.deletion_count > 0;
+
+function updateApply() {
+    if (!plan) return;
+    const button = $('apply');
+    const parts = [];
+    if (plan.move_count) parts.push(`Move ${plural(plan.move_count, 'file')}`);
+    else if (plan.new_folders) parts.push(`Make ${plural(plan.new_folders, 'folder')}`);
+    if (deletes()) parts.push(`delete ${plural(plan.deletion_count, 'file')} for good`);
+    const text = parts.join(' and ');
+    button.textContent = text ? text[0].toUpperCase() + text.slice(1) : 'The disk already matches the gallery';
+    button.classList.toggle('btn-danger', deletes());
+    button.classList.toggle('primary', !deletes());
+    button.disabled = !text || applying !== null || (deletes() && $('confirmText').value.trim().toLowerCase() !== phrase());
+}
+
+async function apply(event) {
+    event.preventDefault();
+    updateApply();
+    if (!plan || $('apply').disabled) return;
+    if (!deletes() && !confirm(`${$('apply').textContent} on disk?\n\nTo go back, you would have to rearrange the gallery and apply again.`)) return;
+    $('apply').disabled = true;
+    try {
+        const { job_id: jobId } = await api('/api/jobs/apply-layout', {
+            library: plan.library, fingerprint: plan.fingerprint, delete_removed: deletes(),
+            confirm_deletions: deletes() ? plan.deletion_count : null,
+        });
+        applying = jobId;
+        hidePlan();
+        show('ok', 'Started. You can follow it under Background jobs.');
+        JobsPanel.watch([jobId]);
+        follow();
+    } catch (e) {
+        show('error', e.message);
+        updateApply();
+    }
+}
+
+async function follow() {
+    try {
+        const { job, result } = await api(`/api/media-jobs/${encodeURIComponent(applying)}`);
+        if (['queued', 'running'].includes(job.status)) { setTimeout(follow, 2000); return; }
+        applying = null;
+        if (job.status === 'succeeded') {
+            show('ok', `Done: ${plural(result.moved, 'file')} moved, ${result.deleted} deleted${result.skipped_count ? `, ${result.skipped_count} left as they are` : ''}.`);
+        } else show('error', job.status === 'canceled' ? 'Canceled. Review the changes again to do the rest.' : `The job failed: ${job.error_message}`);
+        await loadRemoved();
+    } catch {
+        if (applying) setTimeout(follow, 5000);
+    }
+}
+
+$('check').addEventListener('click', () => { $('deleteRemoved').checked = false; review(); });
+$('library').addEventListener('change', hidePlan);
+$('deleteRemoved').addEventListener('change', review);
+$('confirmText').addEventListener('input', updateApply);
+$('applyForm').addEventListener('submit', apply);
+api('/api/libraries').then(({ items }) => {
+    $('library').append(...items.map(lib => el('option', { value: lib.name }, lib.name)));
+    $('library').parentElement.hidden = items.length < 2;
+}).catch(e => show('error', e.message));
+loadRemoved().catch(e => show('error', e.message));
+JobsPanel.mount();
+</script>
+</body>
+</html>

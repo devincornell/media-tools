@@ -34,6 +34,14 @@ class CollectionNotFoundError(GalleryError):
     '''No database collection with this name.'''
 
 
+class InvalidGalleryChangeError(GalleryError):
+    '''Gallery items can't be moved, renamed or removed like this.'''
+
+
+class GalleryConflictError(GalleryError):
+    '''The gallery has something in the way, or was changed since the request was prepared.'''
+
+
 class LibraryConflictError(GalleryError):
     '''The change clashes with another library or with a job that is using this one.'''
 

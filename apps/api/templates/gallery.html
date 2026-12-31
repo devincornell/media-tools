@@ -78,9 +78,12 @@
                     <i class="fas fa-hard-drive" aria-hidden="true"></i> Manage libraries
                 </a>
                 {% else %}
-                <a class="btn" href="/admin?dest={{ page_path_rel | urlencode }}#upload" title="Upload files directly into this folder">
+                <a class="btn" href="/admin?dest={{ disk_folder | urlencode }}#upload" title="Upload files directly into this folder">
                     <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload here
                 </a>
+                <button type="button" class="btn" onclick="newFolder()" title="Make a folder here in the gallery">
+                    <i class="fas fa-folder-plus" aria-hidden="true"></i> New folder
+                </button>
                 {% endif %}
                 {% if not is_top %}
                 <button type="button" class="btn" id="copyTranscriptsBtn" onclick="copyTranscripts([galleryPath])" title="Copy the transcripts of all videos in this folder and its subfolders as one text">
@@ -124,7 +127,7 @@
                 <button type="button" class="view-btn" id="overlayToggleBtn" aria-pressed="false" onclick="toggleCardOverlays()" title="Hide file names and durations on thumbnails">
                     <i class="fas fa-eye" aria-hidden="true"></i>
                 </button>
-                <button type="button" class="view-btn" id="selectToggleBtn" aria-pressed="false" onclick="setSelectMode(!selectMode)" title="Select multiple items to add to a playlist, copy transcripts, move, compile or delete">
+                <button type="button" class="view-btn" id="selectToggleBtn" aria-pressed="false" onclick="setSelectMode(!selectMode)" title="Select multiple items to add to a playlist, copy transcripts, move, compile or remove">
                     <i class="fas fa-square-check" aria-hidden="true"></i><span class="btn-label">Select</span>
                 </button>
             </div>
@@ -151,7 +154,7 @@
                 <h2>This folder is empty</h2>
                 <p>Upload files here, or run a rescan if you expect to see media.</p>
                 <p style="margin-top: 0.75rem">
-                    <a class="btn btn-primary" href="/admin?dest={{ page_path_rel | urlencode }}#upload"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload files</a>
+                    <a class="btn btn-primary" href="/admin?dest={{ disk_folder | urlencode }}#upload"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload files</a>
                 </p>
                 {% endif %}
             </div>
@@ -166,7 +169,7 @@
                 <div class="gallery" id="foldersGallery">
                     {% for cp in subpages %}
                         <div class="thumbnail" data-type="folder" data-path="{{ cp.page_path_rel }}" data-favorite="{{ 'true' if cp.is_favorite else 'false' }}" data-name="{{cp.name|lower}}">
-                            <a href='/page/{{ cp.page_path_rel }}' style="text-decoration: none; color: inherit;">
+                            <a href='/page/{{ cp.page_path_rel | urlencode }}' style="text-decoration: none; color: inherit;">
                                 <div class="thumbnail-image-wrapper">
                                     <div class="thumbnail-info-popover">
                                         <i class="fas fa-video"></i> {{cp.num_vids}} videos total<br>
@@ -213,7 +216,8 @@
                              data-path="{{ vid.vid_path_rel }}"
                              data-favorite="{{ 'true' if vid.is_favorite else 'false' }}"
                              data-name="{{ vid.vid_title|lower }}"
-                             data-video-src="/video/{{ vid.vid_path_rel }}"
+                             data-disk-path="{{ vid.disk_path }}"
+                             data-video-src="/video/{{ vid.vid_path_rel | urlencode }}?v={{ vid.hash | urlencode }}"
                              data-video-title="{{ vid.vid_title }}"
                              data-video-info="{{ vid.duration_str }} | {{ vid.vid_size_str }} | {{ vid.res_str }}"
                              data-video-duration="{{ vid.duration }}"
@@ -278,7 +282,8 @@
                              data-path="{{ vid.vid_path_rel }}"
                              data-favorite="{{ 'true' if vid.is_favorite else 'false' }}"
                              data-name="{{ vid.vid_title|lower }}"
-                             data-video-src="/video/{{ vid.vid_path_rel }}"
+                             data-disk-path="{{ vid.disk_path }}"
+                             data-video-src="/video/{{ vid.vid_path_rel | urlencode }}?v={{ vid.hash | urlencode }}"
                              data-video-title="{{ vid.vid_title }}"
                              data-video-info="{{ vid.duration_str }} | {{ vid.vid_size_str }} | {{ vid.res_str }}"
                              data-video-duration="{{ vid.duration }}"
@@ -337,10 +342,10 @@
                 </h2>
                 <div class="gallery" id="imagesGallery">
                     {% for img in images %}
-                        <div class="thumbnail" data-type="image" data-name="{{img.title|lower if img.title else 'image'}}">
-                            <a href="/file/{{img.img_path_rel}}" onclick="openImageLightbox(event, this)">
+                        <div class="thumbnail" data-type="image" data-path="{{ img.img_path_rel }}" data-name="{{img.title|lower if img.title else 'image'}}">
+                            <a href="/file/{{ img.img_path_rel | urlencode }}" onclick="openImageLightbox(event, this)">
                                 <div class="thumbnail-image-wrapper">
-                                    <img src="/file/{{img.img_path_rel}}" loading="lazy"/>
+                                    <img src="/file/{{ img.img_path_rel | urlencode }}" loading="lazy"/>
                                     {% if img.title %}
                                     <div class="thumbnail-overlay-bottom">{{ img.title }}</div>
                                     {% endif %}
@@ -365,6 +370,7 @@
 
         <footer class="page-footer">
             <a href="/docs">API docs</a>
+            <a href="/admin#layout">Removed items &amp; apply to disk</a>
             <a href="/list_directories">Directory list</a>
             <a href="/list_videos">Video list</a>
         </footer>
@@ -531,6 +537,8 @@
         </div>
     </div>
 
+    <div class="gallery-toast" id="toast" role="status" aria-live="polite" hidden></div>
+
     <!-- Multi-select action bar -->
     <div class="select-bar jp-hidden" id="selectBar">
         <span id="selectCount">0 selected</span>
@@ -540,7 +548,7 @@
         <button type="button" id="selectMove" onclick="startBulkMove()" disabled><i class="fas fa-share"></i> Move to...</button>
         <button type="button" id="selectCompile" onclick="startCompile()" disabled><i class="fas fa-film"></i> Compile clips...</button>
         <button type="button" id="selectRename" onclick="startBulkRename()" disabled><i class="fas fa-pen"></i> Rename...</button>
-        <button type="button" id="selectDelete" class="danger" onclick="bulkDelete()" disabled><i class="fas fa-trash"></i> Delete...</button>
+        <button type="button" id="selectDelete" onclick="bulkRemove()" title="Take the selected items out of the gallery. Their files stay on disk." disabled><i class="fas fa-eye-slash"></i> Remove from gallery</button>
         <button type="button" onclick="setSelectMode(false)">Done</button>
     </div>
 
@@ -624,7 +632,8 @@
             {% endfor %}
         };
         const galleryPath = {{ page_path_rel | tojson }};
-        const galleryDirectories = {{ directory_paths | tojson }};
+        // Where jobs and uploads store files for this folder. It can be anywhere on disk.
+        const galleryDiskFolder = {{ disk_folder | default(page_path_rel) | tojson }};
 
         let currentThumbnail = null;
         const transcriptState = {
@@ -809,9 +818,8 @@
             }
         }
 
-        // ------------------------------------------------------------ Card menu, move/delete jobs, jobs viewer
-        const pendingCards = new Map();  // job id -> card the job is working on
-        let openMenu = null;
+        // ------------------------------------------------------------ Card menu, organizing, jobs viewer
+                let openMenu = null;
 
         async function apiError(response) {
             const body = await response.json().catch(() => null);
@@ -831,7 +839,8 @@
             const left = Math.max(8, Math.min(anchor.right - size.width, window.innerWidth - size.width - 8));
             const above = anchor.top - size.height - 6;
             menu.style.left = `${left}px`;
-            menu.style.top = `${above >= 8 ? above : anchor.bottom + 6}px`;
+            const top = above >= 8 ? above : anchor.bottom + 6;
+            menu.style.top = `${Math.max(8, Math.min(top, window.innerHeight - size.height - 8))}px`;
         }
 
         function openCardMenu(event, button) {
@@ -908,8 +917,8 @@
                 detailsPane.append(
                     jobEl('h3', null, 'File details'),
                     copyRow('Filename', details.file_name),
-                    copyRow('Absolute path', details.absolute_path),
-                    copyRow('Relative path', details.relative_path),
+                    copyRow('Gallery path', details.relative_path),
+                    copyRow('File on disk', details.absolute_path),
                     copyRow('Index hash', details.hash),
                 );
                 const metadata = [
@@ -951,10 +960,10 @@
             if (ItemOps.isLibrary(card.dataset.path)) {
                 actions.append(item('fas fa-hard-drive', 'Manage libraries...', '', run(() => { location.href = '/admin#libraries'; })));
             } else {
-                actions.append(actionGroup('File operations', 'fas fa-file-pen', [
+                actions.append(actionGroup('Organize', 'fas fa-folder-tree', [
                     item('fas fa-share', 'Move to...', '', run(startMove)),
                     item('fas fa-pen', 'Rename...', '', run(startRename)),
-                    item('fas fa-trash', isFolder ? 'Delete folder...' : 'Delete...', 'danger', run(startDelete)),
+                    item('fas fa-eye-slash', 'Remove from gallery', '', run(card => removeCards([card]))),
                 ], true));
             }
             if (!isFolder) {
@@ -1070,7 +1079,10 @@
 
         // Starts a job on a video from a dialog over the page, so an open player keeps its place.
         function openJobForm(card, options) {
-            JobForm.open({ ...options, videoRel: card.dataset.path, onQueued: JobsPanel.watch });
+            JobForm.open({
+                ...options, videoRel: card.dataset.diskPath, outputDir: galleryDiskFolder, subject: card.dataset.path,
+                onQueued: JobsPanel.watch,
+            });
         }
 
         async function renderTransformLibrary(host, card) {
@@ -1124,20 +1136,131 @@
             }
         }
 
-        async function startMove(card) {
-            const path = card.dataset.path;
+        // Resolves to the response, or null after telling the user why it did not work.
+        async function organize(action, body) {
+            try {
+                const response = await fetch(`/api/gallery/${action}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                if (!response.ok) throw new Error(await apiError(response));
+                return await response.json();
+            } catch (err) {
+                showToast(err.message, null, true);
+                return null;
+            }
+        }
+
+        // `action` is { label, href } or { label, onclick }.
+        function showToast(text, action = null, isError = false) {
+            const toast = document.getElementById('toast');
+            toast.replaceChildren(jobEl('span', null, text));
+            if (action) {
+                const control = jobEl(action.href ? 'a' : 'button', null, action.label);
+                if (action.href) control.href = action.href;
+                else { control.type = 'button'; control.onclick = () => { toast.hidden = true; action.onclick(); }; }
+                toast.append(control);
+            }
+            toast.classList.toggle('error', isError);
+            toast.hidden = false;
+            clearTimeout(showToast.timer);
+            showToast.timer = setTimeout(() => { toast.hidden = true; }, action ? 12000 : 6000);
+        }
+
+        const pageUrl = (path) => `/page/${encodeMediaPath(path)}`;
+
+        function chooseMoveTarget(cards) {
             FolderPicker.open({
-                scope: 'gallery',
-                title: `Move "${path.split('/').pop()}" to...`,
-                startRel: path.split('/').slice(0, -1).join('/'),
+                scope: 'tree',
+                title: `Move ${cards.length === 1 ? `"${ItemOps.baseName(cards[0].dataset.path)}"` : plural(cards.length, 'item')} to...`,
+                startRel: ItemOps.parentOf(cards[0].dataset.path),
                 allowNewFolder: true,
-                note: (listing) => `will move into ${listing.rel || '.'}`,
-                // A new folder is created by the move job itself.
-                onChoose: async (listing) => {
-                    const error = await queueCardJob(card, 'move-item', { path, dest: listing.rel || '.' });
-                    if (error) alert(`Could not start the move: ${error}`);
+                note: () => 'only moves in the gallery, not on disk',
+                onChoose: (listing) => moveCards(cards, listing.rel),
+            });
+        }
+
+        // Takes cards off the page and corrects the numbers shown above them.
+        function dropCards(cards) {
+            const sections = new Set(cards.map(card => card.closest('.gallery-section')));
+            cards.forEach(card => card.remove());
+            for (const section of sections) {
+                const title = section.querySelector('.section-title');
+                const count = section.querySelectorAll('.thumbnail').length;
+                title.querySelector('.count').textContent = count;
+                const link = document.querySelector(`.page-stats a[href="#${title.id}"]`);
+                if (link) link.lastChild.textContent = plural(count, title.id.slice(0, -1));
+                section.hidden = count === 0;
+            }
+        }
+
+        async function moveCards(cards, dest) {
+            const result = await organize('move', { paths: cards.map(card => card.dataset.path), dest });
+            if (!result) return;
+            const moved = new Set(result.items.map(item => item.old_path));
+            dropCards(cards.filter(card => moved.has(card.dataset.path)));
+            setSelectMode(false);
+            const renumbered = result.items.filter(item => item.renumbered).length;
+            showToast(!moved.size ? `Already in ${dest}.`
+                : `Moved ${plural(moved.size, 'item')} to ${dest}.${renumbered ? ` ${renumbered} got a number, since the name was taken.` : ''}`,
+                { label: 'Show', href: pageUrl(dest) });
+        }
+
+        async function removeCards(cards) {
+            const result = await organize('remove', { paths: cards.map(card => card.dataset.path) });
+            if (!result) return;
+            dropCards(cards);
+            setSelectMode(false);
+            showToast(`Removed ${plural(cards.length, 'item')} from the gallery. The files are still on disk.`, {
+                label: 'Undo',
+                onclick: async () => {
+                    if (await organize('restore', { ids: result.items.map(item => item.id) })) location.reload();
                 },
             });
+        }
+
+        async function newFolder() {
+            const name = prompt('Name of the new folder:')?.trim();
+            if (!name) return;
+            if (!ItemOps.validName(name)) { alert('Use a single folder name without "/".'); return; }
+            if (await organize('folders', { path: `${galleryPath}/${name}` })) location.reload();
+        }
+
+        // The title the server makes of a file or folder name.
+        const titleOf = (stem) => stem.replace(/[_-]/g, ' ').trim().split(/\s+/).join(' ')
+            .toLowerCase().replace(/\p{L}+/gu, word => word[0].toUpperCase() + word.slice(1)).slice(0, 150);
+
+        // Updates the card in place, so that an open player keeps playing.
+        function showNewName(card, path) {
+            const name = ItemOps.baseName(path);
+            const isFolder = card.dataset.type === 'folder';
+            const title = titleOf(isFolder || name.lastIndexOf('.') < 1 ? name : name.slice(0, name.lastIndexOf('.')));
+            card.dataset.path = path;
+            card.dataset.name = title.toLowerCase();
+            card.querySelectorAll('.thumbnail-overlay-bottom, .thumbnail-title').forEach(node => { node.textContent = title; });
+            const link = card.querySelector('a');
+            if (isFolder) link.href = pageUrl(path);
+            else if (card.dataset.type === 'image') link.href = card.querySelector('img').src = `/file/${encodeMediaPath(path)}`;
+            else {
+                card.dataset.videoSrc = `/video/${encodeMediaPath(path)}?v=${encodeURIComponent(card.dataset.hash)}`;
+                card.dataset.videoTitle = title;
+                card.dataset.details = JSON.stringify({ ...JSON.parse(card.dataset.details || '{}'), file_name: name, relative_path: path });
+            }
+            sortGallery(card.closest('.gallery'));
+        }
+
+        async function renameCards(cards) {
+            const renames = ItemOps.askRenames(cards.map(renameItem), siblingNames);
+            if (!renames) return;
+            const result = await organize('rename', { renames });
+            if (!result) {
+                if (renames.length > 1) location.reload();  // those before the problem have been renamed
+                return;
+            }
+            const byPath = new Map(cards.map(card => [card.dataset.path, card]));
+            for (const item of result.items) showNewName(byPath.get(item.old_path), item.new_path);
+            setSelectMode(false);
         }
 
         function siblingNames(parent) {
@@ -1147,35 +1270,10 @@
 
         const renameItem = (card) => ({ path: card.dataset.path, isFolder: card.dataset.type === 'folder' });
 
-        // Resolves to true once the rename is queued.
-        async function startRename(card) {
-            const renames = ItemOps.askRenames([renameItem(card)], siblingNames);
-            if (!renames) return false;
-            const error = await queueCardJob(card, 'move-item', ItemOps.renameBody(renames[0]));
-            if (error) alert(`Could not start the rename: ${error}`);
-            return !error;
-        }
-
-        async function startBulkRename() {
-            const cards = topLevelSelected().sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-            if (cards.length === 1) {
-                if (await startRename(cards[0])) setSelectMode(false);
-                return;
-            }
-            const renames = ItemOps.askRenames(cards.map(renameItem), siblingNames);
-            if (!renames) return;
-            const byPath = new Map(cards.map(card => [card.dataset.path, card]));
-            await queueBulk(renames.map(r => ({ card: byPath.get(r.path), endpoint: 'move-item', body: ItemOps.renameBody(r) })));
-        }
-
-        async function startDelete(card) {
-            const path = card.dataset.path;
-            const name = path.split('/').pop();
-            const what = card.dataset.type === 'folder' ? `the folder "${name}" and everything in it` : `"${name}"`;
-            if (!confirm(`Permanently delete ${what}? This can't be undone.`)) return;
-            const error = await queueCardJob(card, 'delete-item', { path });
-            if (error) alert(`Could not start the delete: ${error}`);
-        }
+        const startMove = (card) => chooseMoveTarget([card]);
+        const startRename = (card) => renameCards([card]);
+        const startBulkRename = () => renameCards(topLevelSelected()
+            .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)));
 
         function openRescanDialog() {
             document.getElementById('rescanMsg').textContent = '';
@@ -1203,21 +1301,21 @@
             submit.disabled = true;
             message.textContent = 'Queueing jobs…';
             try {
+                // What this folder shows can be anywhere on disk. The top level is simply every library.
+                const inGallery = galleryPath !== '.';
                 await postRescanJob('reindex', {
-                    path: galleryPath,
+                    path: galleryPath, in_gallery: inGallery,
                     overwrite_subtitles: document.getElementById('rescanOverwriteTranscripts').checked,
                     subtitle_workers: 2,
                 }, 'Rescan');
                 if (document.getElementById('rescanThumbnails').checked) {
-                    await postRescanJob('thumbnails', { path: galleryPath }, 'Thumbnails');
+                    await postRescanJob('thumbnails', { path: galleryPath, in_gallery: inGallery }, 'Thumbnails');
                 }
                 if (document.getElementById('rescanWhisper').checked) {
-                    const model = document.getElementById('rescanWhisperModel').value;
-                    for (const directory of galleryDirectories) {
-                        await postRescanJob('transcribe', {
-                            directory, recursive: true, model,
-                        }, 'Whisper transcription');
-                    }
+                    await postRescanJob('transcribe', {
+                        directory: galleryPath, in_gallery: true, recursive: true,
+                        model: document.getElementById('rescanWhisperModel').value,
+                    }, 'Whisper transcription');
                 }
                 closeRescanDialog();
             } catch (err) {
@@ -1248,25 +1346,6 @@
             if (button) button.focus();
         }
 
-        // Resolves to an error message, or null once the job is queued.
-        async function queueCardJob(card, endpoint, body) {
-            try {
-                const response = await fetch(`/api/jobs/${endpoint}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(body),
-                });
-                if (!response.ok) return await apiError(response);
-                const accepted = await response.json();
-                card.classList.add('busy-card');
-                pendingCards.set(accepted.job_id, card);
-                JobsPanel.watch([accepted.job_id]);
-                return null;
-            } catch (err) {
-                return err.message;
-            }
-        }
-
         function jobEl(tag, className, text) {
             const node = document.createElement(tag);
             if (className) node.className = className;
@@ -1274,29 +1353,14 @@
             return node;
         }
 
-        function applyFinishedMoves(items) {
-            for (const item of items) {
-                const card = pendingCards.get(item.job.id);
-                if (!card) continue;
-                if (item.job.status === 'succeeded') {
-                    card.remove();
-                } else if (item.job.status === 'failed' || item.job.status === 'canceled') {
-                    card.classList.remove('busy-card');
-                } else {
-                    continue;
-                }
-                pendingCards.delete(item.job.id);
-            }
-            updateSelectBar();
-        }
-
         // A new transcript can be read right away in the player if its video is still open.
         async function showNewTranscript(item) {
             if (item.kind !== 'transcribe' || item.job.status !== 'succeeded' || !currentThumbnail) return;
             const card = currentThumbnail;
             const details = JSON.parse(card.dataset.details || '{}');
-            const { video, directory } = item.params;
-            if (video ? video !== details.absolute_path : !details.absolute_path?.startsWith(`${directory}/`)) return;
+            const { video, directory, in_gallery: inGallery } = item.params;
+            const path = inGallery ? card.dataset.path : details.absolute_path;
+            if (video ? video !== path : directory !== '.' && !path?.startsWith(`${directory}/`)) return;
             await loadSubtitleTracks(card.dataset.path);
             if (card !== currentThumbnail || !transcriptState.tracks.length) return;
             card.dataset.details = JSON.stringify({ ...details, has_subtitles: true });
@@ -1305,12 +1369,12 @@
 
         JobsPanel.mount({
             path: galleryPath,
-            onItems: applyFinishedMoves,
+            diskPath: galleryDiskFolder,
             onFinished: showNewTranscript,
             showsAfterReload: (item) => ['compilation', 'optical_flow', 'studio'].includes(item.kind),
         });
 
-        // ------------------------------------------------------------ Multi-select move/delete
+        // ------------------------------------------------------------ Multi-select
         let selectMode = false;
         const selectedCards = new Set();
 
@@ -1339,10 +1403,10 @@
             updateSelectBar();
         }
 
-        // Clips are short videos, so both sections count. Cards hidden by the search or busy with a job do not.
+        // Clips are short videos, so both sections count. Cards hidden by the search do not.
         function selectableVideos() {
             return [...document.querySelectorAll('#videosGallery .thumbnail, #clipsGallery .thumbnail')]
-                .filter(card => !card.hidden && !card.classList.contains('busy-card'));
+                .filter(card => !card.hidden);
         }
 
         function toggleSelectAllVideos() {
@@ -1362,7 +1426,7 @@
             document.getElementById('selectAllVideos').disabled = videos.length === 0;
             document.getElementById('selectAllLabel').textContent = allSelected ? 'Deselect all videos' : 'Select all videos';
             document.body.classList.toggle('has-selection', count > 0);
-            document.getElementById('selectPlaylist').disabled = count === 0;
+            document.getElementById('selectPlaylist').disabled = count === 0 || [...selectedCards].some(card => card.dataset.type === 'image');
             document.getElementById('selectTranscripts').disabled = count === 0;
             document.getElementById('selectMove').disabled = count === 0;
             const compile = document.getElementById('selectCompile');
@@ -1380,10 +1444,10 @@
             if (!thumb) return;
             e.preventDefault();
             e.stopPropagation();
-            if (thumb.dataset.path && !ItemOps.isLibrary(thumb.dataset.path) && !thumb.classList.contains('busy-card')) toggleSelectCard(thumb);
+            if (thumb.dataset.path && !ItemOps.isLibrary(thumb.dataset.path)) toggleSelectCard(thumb);
         }, true);
 
-        // Items inside a selected folder move or delete with it, so they are dropped from the batch.
+        // Items inside a selected folder move with it, so they are dropped from the batch.
         function topLevelSelected() {
             const cards = [...selectedCards].filter(c => c.isConnected);
             return cards.filter(c => !cards.some(o => o !== c && c.dataset.path.startsWith(`${o.dataset.path}/`)));
@@ -1395,68 +1459,33 @@
 
         function startBulkMove() {
             const cards = topLevelSelected();
-            if (!cards.length) return;
-            FolderPicker.open({
-                scope: 'gallery',
-                title: `Move ${plural(cards.length, 'item')} to...`,
-                startRel: document.getElementById('clipStreamBtn').dataset.folder,
-                allowNewFolder: true,
-                note: (listing) => `will move into ${listing.rel || '.'}`,
-                onChoose: (listing) => bulkMove(cards, listing.rel || '.'),
-            });
+            if (cards.length) chooseMoveTarget(cards);
+        }
+
+        function bulkRemove() {
+            const cards = topLevelSelected();
+            if (cards.length) removeCards(cards);
         }
 
         const isVideoCard = (card) => ['video', 'clip'].includes(card.dataset.type);
 
         // The clips start in the order they were selected.
         function startCompile() {
-            const folder = document.getElementById('clipStreamBtn').dataset.folder;
             ClipForm.openDialog({
                 clips: [...selectedCards].filter(isVideoCard).map(card => {
                     const details = JSON.parse(card.dataset.details || '{}');
                     return {
-                        path: card.dataset.path, title: details.file_name, duration: Number(card.dataset.videoDuration),
+                        path: card.dataset.diskPath, title: details.file_name, duration: Number(card.dataset.videoDuration),
                         resolution: details.resolution, created: details.created, hash: card.dataset.hash,
                     };
                 }),
-                folder,
-                taken: siblingNames(folder === '.' ? '' : folder),
+                folder: galleryDiskFolder,
+                taken: siblingNames(galleryPath),
                 onQueued: (jobId) => {
                     setSelectMode(false);
                     JobsPanel.watch([jobId]);
                 },
             });
-        }
-
-        function bulkMove(cards, dest) {
-            const movable = cards.filter(card => {
-                const path = card.dataset.path;
-                const parent = path.split('/').slice(0, -1).join('/') || '.';
-                return parent !== dest && dest !== path && !dest.startsWith(`${path}/`);
-            });
-            const skipped = cards.length - movable.length;
-            const note = skipped ? `${plural(skipped, 'item')} already in ${dest} or moving into itself, skipped.` : '';
-            return queueBulk(movable.map(card => ({ card, endpoint: 'move-item', body: { path: card.dataset.path, dest } })), note);
-        }
-
-        async function bulkDelete() {
-            const cards = topLevelSelected();
-            if (!cards.length) return;
-            const folders = cards.filter(c => c.dataset.type === 'folder').length;
-            const detail = folders ? ` (${plural(folders, 'folder')} with everything in them)` : '';
-            if (!confirm(`Permanently delete ${plural(cards.length, 'item')}${detail}? This can't be undone.`)) return;
-            await queueBulk(cards.map(card => ({ card, endpoint: 'delete-item', body: { path: card.dataset.path } })));
-        }
-
-        async function queueBulk(jobs, note = '') {
-            const errors = [];
-            for (const { card, endpoint, body } of jobs) {
-                const error = await queueCardJob(card, endpoint, body);
-                if (error) errors.push(`${card.dataset.path}: ${error}`);
-            }
-            setSelectMode(false);
-            const problems = [note, ...errors].filter(Boolean);
-            if (problems.length) alert(problems.join('\n'));
         }
 
         // ------------------------------------------------------------ Random clip stream

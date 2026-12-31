@@ -94,7 +94,8 @@
         <section>
             <h2>Utilities</h2>
             <a href="#libraries"><i class="fas fa-hard-drive" aria-hidden="true"></i> Libraries</a>
-            <a href="#browse"><i class="fas fa-folder-tree" aria-hidden="true"></i> File browser</a>
+            <a href="#layout"><i class="fas fa-layer-group" aria-hidden="true"></i> Gallery &amp; disk</a>
+            <a href="#browse"><i class="fas fa-folder-tree" aria-hidden="true"></i> Files on disk</a>
             <a href="#upload"><i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload</a>
         </section>
         <section>
@@ -229,8 +230,11 @@
         </div>
     </form>
 
+    <div data-tab="layout" class="hidden">
+        <iframe class="admin-embed-frame" data-frame="/layout?embed=admin" title="Gallery and disk"></iframe>
+    </div>
     <div data-tab="browse" class="hidden">
-        <iframe class="admin-embed-frame" data-frame="/browse?embed=admin" title="File browser"></iframe>
+        <iframe class="admin-embed-frame" data-frame="/browse?embed=admin" title="Files on disk"></iframe>
     </div>
     <div data-tab="upload" class="hidden">
         <iframe class="admin-embed-frame" data-frame="/upload?embed=admin" title="Upload files"></iframe>
@@ -404,7 +408,7 @@ async function rescanLibrary(lib) {
 }
 
 async function removeLibrary(lib) {
-    if (!confirm(`Remove "${lib.name}" from the index?\n\nThe files in ${lib.path} are not touched, and you can add the folder again later.`)) return;
+    if (!confirm(`Remove "${lib.name}" from the index?\n\nThe files in ${lib.path} are not touched. If you add the folder again under the same name, your folders and removed items are as you left them.`)) return;
     try {
         await api(`/api/libraries/${encodeURIComponent(lib.name)}`, 'DELETE');
         show('ok', `Removed "${lib.name}" from the index. Its files are still in ${lib.path}.`);

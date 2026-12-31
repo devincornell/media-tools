@@ -153,23 +153,23 @@ class TranscribeHandler(_Base):
 
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, TranscribeRequest)
-        target = self._source(req)
+        targets = await self._gallery_targets(req.directory or ".") if req.in_gallery else [self._source(req)]
         if req.embed:
-            async with self._locked(ctx, [target], exclusive=True):
+            async with self._locked(ctx, targets, exclusive=True):
                 result = await self._run(job_id, req, ctx)
-                result["reindex"] = await self._reindex(target, ctx, 95, 100)
+                result["reindex"] = await self._reindex_all(targets, ctx, 95, 100)
         else:
             # Scan first: transcripts are stored on indexed videos, and embedded subtitles make Whisper unnecessary.
-            async with self._locked(ctx, [target], exclusive=True):
-                reindex = await self._reindex(target, ctx, 0, 5)
-            async with self._locked(ctx, [target], exclusive=False):
+            async with self._locked(ctx, targets, exclusive=True):
+                reindex = await self._reindex_all(targets, ctx, 0, 5)
+            async with self._locked(ctx, targets, exclusive=False):
                 result = await self._run(job_id, req, ctx)
             result["reindex"] = reindex
         await self.deps.records.set_result(job_id, result)
         return None
 
     async def _run(self, job_id: str, req: TranscribeRequest, ctx: JobContext) -> Result:
-        videos = self._videos(req)
+        videos = await self._gallery_source(req) if req.in_gallery else self._videos(req)
         if not videos:
             raise PermanentJobError(
                 "No supported videos were found in the selected source.",
@@ -441,17 +441,29 @@ class TranscribeHandler(_Base):
             )
         return source
 
+    async def _gallery_source(self, request: TranscribeRequest) -> list[Path]:
+        directory = request.directory or "."
+        if request.recursive:
+            videos = await self._gallery_videos(directory)
+        else:
+            entries = await self.deps.tree.children(self.deps.libraries.gallery_path(directory))
+            videos = [Path(e.file) for e in entries if e.kind == "video" and e.file is not None]
+        return sorted((v for v in videos if self._supported(v, request)), key=self._rel)
+
+    @staticmethod
+    def _supported(video: Path, request: TranscribeRequest) -> bool:
+        return video.suffix.lower() in (SUPPORTED_SUFFIXES if request.embed else set(VIDEO_FILE_EXTENSIONS) - {".webp"})
+
     def _videos(self, request: TranscribeRequest) -> list[Path]:
         folder = self._source(request)
         if request.video is not None:
             return [folder / Path(request.video).name]
-        suffixes = SUPPORTED_SUFFIXES if request.embed else set(VIDEO_FILE_EXTENSIONS) - {".webp"}
         candidates = folder.rglob("*") if request.recursive else folder.glob("*")
         return sorted(
             (
                 path
                 for path in candidates
-                if path.is_file() and path.suffix.lower() in suffixes
+                if path.is_file() and self._supported(path, request)
             ),
             key=self._rel,
         )

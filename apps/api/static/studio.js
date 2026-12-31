@@ -2301,9 +2301,9 @@ function renderRuns(page) {
                 refreshRuns();
             } }, 'Cancel') : null,
             el('button', { type: 'button', class: 'small btn-ghost', title: 'Open the graph this run used', onclick: () => openJobGraph(it) }, icon('fa-diagram-project')),
-            job.status === 'succeeded' ? outs.map(o => el('a', { class: 'btn btn-sm btn-ghost', href: VIDEO_EXT.test(o) ? `/video/${o.split('/').map(encodeURIComponent).join('/')}` : `/file/${o.split('/').map(encodeURIComponent).join('/')}`,
+            job.status === 'succeeded' ? outs.map(o => el('a', { class: 'btn btn-sm btn-ghost', href: `/disk/${o.split('/').map(encodeURIComponent).join('/')}`,
                 target: '_blank', rel: 'noopener', title: `Open ${o}` }, icon('fa-up-right-from-square'))) : null,
-            job.status === 'succeeded' && outs[0] ? el('a', { class: 'btn btn-sm btn-ghost', href: `/page/${dirOf(outs[0]) === '.' ? '' : dirOf(outs[0]).split('/').map(encodeURIComponent).join('/')}`, title: 'Show the folder in the gallery' }, icon('fa-images')) : null);
+            job.status === 'succeeded' && outs[0] ? el('a', { class: 'btn btn-sm btn-ghost', href: `/gallery-for/${outs[0].split('/').map(encodeURIComponent).join('/')}`, title: 'Show the folder in the gallery' }, icon('fa-images')) : null);
         rows.push(el('tr', {},
             el('td', {}, p.graph_name, p.items > 1 ? el('div', { class: 'hint' }, `${p.item} of ${p.items}`) : null),
             el('td', { class: 'paths' }, Object.values(p.inputs || {}).join(' + '), ' → ', outs.join(', ')),

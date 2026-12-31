@@ -26,6 +26,13 @@ async def gallery_page(page_path: str, gallery: GalleryDep, renderer: RendererDe
     return renderer.render_gallery(await gallery.directory_page(page_path))
 
 
+@router.get("/gallery-for/{disk_path:path}", include_in_schema=False)
+async def gallery_page_for(disk_path: str, gallery: GalleryDep) -> RedirectResponse:
+    '''The gallery page that shows a file or folder on disk, which the user may have moved elsewhere.'''
+    folder = await gallery.gallery_folder_for(disk_path)
+    return RedirectResponse(url=f"/page/{'' if folder == '.' else quote(folder, safe='/')}")
+
+
 @router.get("/reel", include_in_schema=False)
 async def reel_redirect() -> RedirectResponse:
     return RedirectResponse(url="/page/?reels=1")
@@ -41,6 +48,11 @@ async def reels_page(page_path: str, gallery: GalleryDep, renderer: RendererDep,
 @router.get("/browse", include_in_schema=False)
 async def browse_page() -> FileResponse:
     return FileResponse(TEMPLATES_DIR / "browse.html", media_type="text/html")
+
+
+@router.get("/layout", include_in_schema=False)
+async def layout_page() -> FileResponse:
+    return FileResponse(TEMPLATES_DIR / "layout.html", media_type="text/html")
 
 
 @router.get("/telemetry", include_in_schema=False)

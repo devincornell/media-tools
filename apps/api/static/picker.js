@@ -1,14 +1,16 @@
 /* Shared folder picker dialog.
  *
  *   FolderPicker.open({
- *     scope: 'gallery' | 'source' | 'server',  // which roots to browse: the libraries, the folders to move files
- *                                       // from, or everything the server may use
+ *     scope: 'gallery' | 'source' | 'server' | 'tree',  // which folders on disk to browse: the libraries, the
+ *                                       // folders to move files from, or everything the server may use.
+ *                                       // 'tree' browses the gallery's own folders instead, which have no absolute
+ *                                       // path: `path` and `rel` are both the gallery path
  *     title: 'Choose a folder',
  *     start: '/abs/path',               // optional starting folder
- *     startRel: 'Library/folder',       // optional gallery path to start at (scope 'gallery')
+ *     startRel: 'Library/folder',       // optional `<library>/<path>` to start at (scopes 'gallery' and 'tree')
  *     display: 'rel' | 'path',          // how the selection is shown (default: rel for gallery, path otherwise)
  *     note: (listing) => 'extra text',  // optional text appended to the selection line
- *     allowNewFolder: true,             // show a "New folder" button (gallery scope); nothing is created here:
+ *     allowNewFolder: true,             // show a "New folder" button (scopes 'gallery' and 'tree'); nothing is created here:
  *                                       // onChoose gets a listing with virtual: true for a folder the caller must create
  *     onChoose: (listing) => {},        // receives the /api/fs/dirs listing of the chosen folder (Enter also chooses)
  *     pickVideo: true,                  // choose a video file instead: video files are listed under the folders,
@@ -167,6 +169,7 @@
 
     const NO_ROOTS = {
         gallery: 'There are no libraries yet. Add one in Admin, under Libraries.',
+        tree: 'There are no libraries yet. Add one in Admin, under Libraries.',
         source: 'There are no folders to move files from yet. Add them in Admin, under Worker.',
         server: 'No folders are available here.',
     };
@@ -176,15 +179,34 @@
         return res.ok ? await res.json() : [];
     }
 
-    // The absolute path of a gallery path (`Library/folder`), or null if there is no such library.
+    // The absolute path of a path on disk that starts with a library (`Library/folder`), or null if there is no such library.
     function absolutePath(roots, rel) {
         const [name, ...rest] = (rel || '').replace(/^\.?\/+/, '').split('/');
         const root = roots.find(r => r.scope === 'gallery' && r.name === name);
         return root ? [root.path.replace(/\/+$/, ''), ...rest].filter((p, i) => i === 0 || p).join('/') : null;
     }
 
+    // A gallery folder in the shape of a listing of /api/fs/dirs.
+    async function treeListing(path) {
+        const res = await fetch(`/api/gallery/folders?${new URLSearchParams({ path })}`);
+        const data = await res.json().catch(() => null);
+        if (!res.ok) return { error: errorText(data, `HTTP ${res.status}`) };
+        return { listing: {
+            root: path.split('/')[0], path: data.path, rel: data.path, parent: data.parent, writable: true, num_files: data.files,
+            dirs: data.folders.map(f => ({ ...f, readable: true, writable: true, num_files: f.files, has_subdirs: f.has_subfolders })),
+        } };
+    }
+
     async function go(path) {
         const d = build();
+        if (state.opts.scope === 'tree') {
+            const { listing, error } = await treeListing(path);
+            if (error) { d.sel.textContent = error; return false; }
+            d.filter.value = '';
+            state.listing = listing;
+            render();
+            return true;
+        }
         const params = new URLSearchParams({ scope: state.opts.scope });
         if (path) params.set('path', path);
         if (state.opts.pickVideo) params.set('videos', 'true');
@@ -238,9 +260,9 @@
         d.list.replaceChildren(...(rows.length ? rows : [el('div', { class: 'fp-row fp-meta' }, empty)]));
         d.up.disabled = !L.parent;
         d.choose.classList.toggle('fp-hidden', !!o.pickVideo);
-        d.newFolder.classList.toggle('fp-hidden', !(o.allowNewFolder && o.scope === 'gallery'));
+        d.newFolder.classList.toggle('fp-hidden', !(o.allowNewFolder && ['gallery', 'tree'].includes(o.scope)));
         d.newFolder.disabled = !L.writable;
-        const showPath = (o.display || (o.scope === 'gallery' ? 'rel' : 'path')) === 'path';
+        const showPath = (o.display || (['gallery', 'tree'].includes(o.scope) ? 'rel' : 'path')) === 'path';
         let note = o.pickVideo ? `${showPath ? L.path : (L.rel || '.')} \u00b7 click a video to choose it`
             : `Selected: ${showPath ? L.path : (L.rel || '.')}${L.virtual ? ' (new folder)' : ''}`;
         if (!L.writable && !o.pickVideo && o.scope !== 'server') note += o.scope === 'source'
@@ -254,6 +276,9 @@
     async function open(opts) {
         state.opts = { scope: 'gallery', title: 'Choose a folder', ...opts };
         const allRoots = await loadRoots();
+        if (state.opts.scope === 'tree') {
+            allRoots.push(...allRoots.filter(r => r.scope === 'gallery').map(r => ({ scope: 'tree', path: r.name, name: r.name })));
+        }
         const scoped = allRoots.filter(r => r.scope === state.opts.scope);
         const roots = scoped.map(r => r.path);
         state.labels = new Map(scoped.map(r => [r.path, r.name || r.path]));
@@ -266,6 +291,7 @@
         d.modal.classList.remove('fp-hidden');
         d.filter.value = '';
         let start = state.opts.start || null;
+        if (!start && state.opts.scope === 'tree') start = state.opts.startRel || roots[0];
         if (!start && state.opts.startRel !== undefined && state.opts.scope === 'gallery') {
             start = absolutePath(allRoots, state.opts.startRel) || roots[0];
         }

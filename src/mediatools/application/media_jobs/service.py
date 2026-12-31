@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import os
 from pathlib import Path
 
 from ...contracts import (
+    ApplyLayoutRequest,
     CleanupRequest,
     CompilationRequest,
     ConvertMp4Request,
@@ -23,12 +25,20 @@ from ...contracts import (
 )
 from ...index_db import MediaJobCollection, MediaJobRecord
 from ...jobs import Job, JobManager, JobStatus, new_job_id
-from ..errors import InvalidJobRequestError, PathOutsideRootError
+from ..disk_layout import DiskLayoutService
+from ..errors import (
+    GalleryConflictError,
+    InvalidJobRequestError,
+    MediaFileNotFoundError,
+    PathOutsideRootError,
+)
+from ..gallery_tree import GalleryTree
 from ..libraries import Libraries, library_folder_problem
 from ..paths import resolve_allowed_source, resolve_flow_cache_dir
 from ..site_settings import LiveSettings
 from . import fileops
 from .types import (
+    APPLY_LAYOUT,
     CLEANUP,
     COMPILATION,
     CONVERT_MP4,
@@ -56,6 +66,7 @@ MediaJobRequest = (
     | CompilationRequest
     | OpticalFlowRequest
     | TranscribeRequest
+    | ApplyLayoutRequest
 )
 
 _TYPE_BY_REQUEST: dict[type, str] = {
@@ -70,6 +81,7 @@ _TYPE_BY_REQUEST: dict[type, str] = {
     CompilationRequest: COMPILATION,
     OpticalFlowRequest: OPTICAL_FLOW,
     TranscribeRequest: TRANSCRIBE,
+    ApplyLayoutRequest: APPLY_LAYOUT,
 }
 
 
@@ -101,17 +113,25 @@ class MediaJobService:
     settings: LiveSettings
     jobs: JobManager
     records: MediaJobCollection
+    tree: GalleryTree
     max_attempts: int = 3
 
     async def submit(self, request: MediaJobRequest) -> Job:
         job_type = _TYPE_BY_REQUEST[type(request)]
-        target = self._validate(request)
         job_id = new_job_id()
+        if isinstance(request, ApplyLayoutRequest):
+            await self._confirm_layout(request, job_id)
+            target = request.library or "."
+        elif isinstance(request, ReindexRequest | ThumbnailsRequest | TranscribeRequest) and request.in_gallery:
+            target = await self._gallery_folder(request)
+        else:
+            folder = self._validate(request)
+            target = "." if folder is None else self.libraries.rel(folder)
         # Record first: the job only becomes claimable once its parameters exist.
         await self.records.insert(MediaJobRecord(
             job_id=job_id,
             job_type=job_type,
-            target_path="." if target is None else self.libraries.rel(target),
+            target_path=target,
             params=request.model_dump(mode="json"),
         ))
         return await self.jobs.submit(job_type, job_id=job_id, max_attempts=self.max_attempts)
@@ -136,6 +156,28 @@ class MediaJobService:
             items=[self._view(j, records.get(j.id)) for j in jobs], total=total, limit=limit, offset=offset
         )
 
+    async def _confirm_layout(self, request: ApplyLayoutRequest, job_id: str) -> None:
+        '''Accept only exactly what the user has reviewed, and mark the files that the job may delete.'''
+        layout = await DiskLayoutService(self.libraries, self.tree).layout(request.library, request.delete_removed)
+        if request.fingerprint != await asyncio.to_thread(layout.fingerprint, request.library, request.delete_removed):
+            raise GalleryConflictError("The gallery or the files have changed since this was reviewed. Check the changes again.")
+        if request.delete_removed and request.confirm_deletions != len(layout.deletions):
+            raise InvalidJobRequestError(f"{len(layout.deletions)} file(s) would be deleted, not {request.confirm_deletions}.")
+        if not layout.moves and not request.delete_removed and not await asyncio.to_thread(layout.new_folders):
+            raise InvalidJobRequestError("There is nothing to do: the files on disk already match the gallery.")
+        if request.delete_removed:
+            await self.tree.approve_deletions([e.id for e in layout.deletions], job_id)
+
+    async def _gallery_folder(self, request: ReindexRequest | ThumbnailsRequest | TranscribeRequest) -> str:
+        raw = request.directory if isinstance(request, TranscribeRequest) else request.path
+        try:
+            path = self.libraries.gallery_path(raw or ".")
+            if not await self.tree.disk_folders(path):
+                raise InvalidJobRequestError(f"Nothing in {path} is on disk yet.")
+        except (PathOutsideRootError, MediaFileNotFoundError) as e:
+            raise InvalidJobRequestError(str(e)) from e
+        return path
+
     def _validate(self, request: MediaJobRequest) -> Path | None:
         '''Check paths up front so bad requests fail fast; returns the target directory, or None for every library.'''
         if isinstance(request, MoveRequest):
@@ -152,6 +194,7 @@ class MediaJobService:
             return self._validate_optical_flow(request)
         if isinstance(request, TranscribeRequest):
             return self._validate_transcribe(request)
+        assert not isinstance(request, ApplyLayoutRequest)
         if self.libraries.is_top(request.path):
             if not self.libraries.items:
                 raise InvalidJobRequestError("There are no libraries yet.")

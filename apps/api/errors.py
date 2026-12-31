@@ -6,8 +6,10 @@ from fastapi.responses import JSONResponse
 from mediatools.application import (
     CollectionNotFoundError,
     DirectoryNotIndexedError,
+    GalleryConflictError,
     GraphConflictError,
     GraphNotFoundError,
+    InvalidGalleryChangeError,
     InvalidJobRequestError,
     InvalidLibraryError,
     InvalidSettingError,
@@ -23,6 +25,7 @@ from mediatools.application import (
     UploadError,
 )
 from mediatools.contracts import ErrorResponse
+from mediatools.index_db import GalleryBusyError
 from mediatools.jobs import JobNotFoundError
 from mediatools.video.ffmpeg.filtergraph import (
     FFmpegUnavailableError,
@@ -69,6 +72,9 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(MediaFileNotFoundError, _not_found)
     app.add_exception_handler(PathOutsideRootError, _outside_root)
     app.add_exception_handler(JobNotFoundError, _not_found)
+    app.add_exception_handler(InvalidGalleryChangeError, _invalid_request)
+    app.add_exception_handler(GalleryConflictError, _conflict)
+    app.add_exception_handler(GalleryBusyError, _unavailable)
     app.add_exception_handler(InvalidJobRequestError, _invalid_request)
     app.add_exception_handler(InvalidLibraryError, _invalid_request)
     app.add_exception_handler(InvalidSettingError, _invalid_request)

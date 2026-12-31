@@ -5,8 +5,7 @@ import dataclasses
 import datetime
 import typing
 import uuid
-from collections.abc import Callable, Collection, Iterable
-from pathlib import Path
+from collections.abc import Callable, Collection, Iterable, Sequence
 from urllib.parse import quote
 
 from ..contracts import VideoSummary
@@ -24,20 +23,18 @@ from ..contracts.playlists import (
     PlaylistView,
 )
 from ..index_db import (
+    GalleryEntry,
     PlaylistItemRecord,
     PlaylistNameTakenError,
     PlaylistRecord,
 )
-from ..index_db.mediadir_index_collection import IndexVideoFile
 from .errors import (
     MediaFileNotFoundError,
-    PathOutsideRootError,
     PlaylistConflictError,
     PlaylistNotFoundError,
     PlaylistTooLongError,
 )
-from .gallery import VideoLocator, videos_at
-from .libraries import Libraries
+from .gallery_tree import GalleryTree
 
 COVER_THUMBS = 4
 _ATTEMPTS = 10
@@ -51,16 +48,12 @@ class PlaylistStore(typing.Protocol):
     async def delete(self, playlist_id: str) -> bool: ...
 
 
-class PlaylistVideoLocator(VideoLocator, typing.Protocol):
-    async def find_videos_by_hash(self, file_hashes: Collection[str]) -> list[IndexVideoFile]: ...
-
-
 class DurationReader(typing.Protocol):
     async def durations(self, file_hashes: Collection[str]) -> dict[str, float]: ...
 
 
 class VideoSummarizer(typing.Protocol):
-    async def video_summaries(self, files: Collection[IndexVideoFile]) -> dict[str, VideoSummary]: ...
+    async def video_summaries(self, files: Sequence[GalleryEntry]) -> dict[str, VideoSummary]: ...
     def has_thumb(self, file_hash: str) -> bool: ...
 
 
@@ -76,9 +69,8 @@ class PlaylistService:
     Videos that can't be found stay in the playlist as unavailable: their library may be added back later.
     '''
 
-    libraries: Libraries
     store: PlaylistStore
-    dirs: PlaylistVideoLocator
+    tree: GalleryTree
     videos: DurationReader
     gallery: VideoSummarizer
 
@@ -91,8 +83,8 @@ class PlaylistService:
         record = await self._record(playlist_id)
         files = await self._locate(record.items)
         record = await self._follow(record, files)
-        files = {f.file_hash: f for f in files.values()}
-        summaries = await self.gallery.video_summaries(files.values())
+        shown = {_hash_of(f): f for f in files.values()}
+        summaries = await self.gallery.video_summaries(list(shown.values()))
         return PlaylistView(
             id=record.id,
             name=record.name,
@@ -215,46 +207,38 @@ class PlaylistService:
 
     # ------------------------------------------------------------ Finding videos
 
-    async def _expand(self, paths: Iterable[str]) -> dict[str, IndexVideoFile]:
+    async def _expand(self, paths: Iterable[str]) -> dict[str, GalleryEntry]:
         '''The videos at the given gallery paths, by hash, with each folder replaced by the videos beneath it.'''
-        found = await videos_at(self.libraries, self.dirs, paths)
+        found = await self.tree.videos_at(paths)
         # Files that couldn't be probed are in the folder index but can't be played, and the gallery hides them too.
-        playable = await self.videos.durations({f.file_hash for _, files in found for f in files})
-        result: dict[str, IndexVideoFile] = {}
+        playable = await self.videos.durations({_hash_of(f) for _, files in found for f in files})
+        result: dict[str, GalleryEntry] = {}
         for rel, files in found:
-            usable = [f for f in files if f.file_hash in playable]
+            usable = [f for f in files if f.hash in playable]
             if not usable:
-                raise MediaFileNotFoundError(f"There are no indexed videos at {rel}. It may have been moved or deleted.")
+                raise MediaFileNotFoundError(f"There are no indexed videos at {rel}. It may have been moved or removed.")
             for f in usable:
-                result.setdefault(f.file_hash, f)
-        # Gallery paths, not absolute ones, are stored.
-        return {h: f.model_copy(update={"path_str": self.libraries.rel(f.path)}) for h, f in result.items()}
+                result.setdefault(_hash_of(f), f)
+        return result
 
-    async def _locate(self, items: Collection[PlaylistItemRecord]) -> dict[str, IndexVideoFile]:
+    async def _locate(self, items: Collection[PlaylistItemRecord]) -> dict[str, GalleryEntry]:
         '''Where each item's video is now, by the item's hash. Unavailable videos are left out.'''
-        places: dict[str, Path] = {}
-        for item in items:
-            try:
-                places[item.hash] = self.libraries.resolve(item.path)
-            except PathOutsideRootError:  # its library was removed
-                continue
-        at_path = {f.path: f for f in await self.dirs.videos_in({p.parent for p in places.values()})}
-        found = {h: at_path[p] for h, p in places.items() if p in at_path and at_path[p].file_hash == h}
+        at_path = await self.tree.videos({i.path for i in items})
+        found = {i.hash: at_path[i.path] for i in items if i.path in at_path and at_path[i.path].hash == i.hash}
         if missing := {i.hash for i in items} - found.keys():
-            for file in sorted(await self.dirs.find_videos_by_hash(missing), key=lambda f: f.path_str):
-                if self.libraries.find(file.path) is not None:
-                    found.setdefault(file.file_hash, file)
-            for file_hash in missing - found.keys():
-                if (path := places.get(file_hash)) in at_path:
-                    found[file_hash] = at_path[path]
+            for file in sorted(await self.tree.videos_by_hash(missing), key=lambda f: f.path):
+                found.setdefault(_hash_of(file), file)
+            for item in items:
+                if item.hash not in found and item.path in at_path:
+                    found[item.hash] = at_path[item.path]
         return found
 
-    async def _follow(self, record: PlaylistRecord, files: dict[str, IndexVideoFile]) -> PlaylistRecord:
+    async def _follow(self, record: PlaylistRecord, files: dict[str, GalleryEntry]) -> PlaylistRecord:
         '''Remember the current hash and path of videos that were moved or changed since the playlist was last read.'''
         items: dict[str, PlaylistItemRecord] = {}
         for item in record.items:
             if (file := files.get(item.hash)) is not None:
-                item = item.model_copy(update={"hash": file.file_hash, "path": self.libraries.rel(file.path)})
+                item = item.model_copy(update={"hash": _hash_of(file), "path": file.path})
             items.setdefault(item.hash, item)
         current = list(items.values())
         if current == record.items:
@@ -294,6 +278,10 @@ class PlaylistService:
         return [h for _, h in zip(range(COVER_THUMBS), hashes)]
 
 
+def _hash_of(entry: GalleryEntry) -> str:
+    return entry.hash or ""
+
+
 def _name_key(name: str) -> str:
     return name.casefold()
 
@@ -302,9 +290,9 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _records(files: dict[str, IndexVideoFile]) -> list[PlaylistItemRecord]:
+def _records(files: dict[str, GalleryEntry]) -> list[PlaylistItemRecord]:
     now = datetime.datetime.now(datetime.UTC)
-    return [PlaylistItemRecord(hash=h, path=f.path_str, added_at=now) for h, f in files.items()]
+    return [PlaylistItemRecord(hash=h, path=f.path, added_at=now) for h, f in files.items()]
 
 
 def _limited(name: str, items: list[PlaylistItemRecord]) -> list[PlaylistItemRecord]:

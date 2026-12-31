@@ -6,9 +6,10 @@ from collections.abc import Collection
 from typing import Protocol
 
 from ..contracts import FavoriteState, FolderFavoriteState
-from ..index_db import MediaDirIndexNotFoundError, VideoFileNotFoundError
+from ..index_db import VideoFileNotFoundError
 from .errors import DirectoryNotIndexedError, MediaFileNotFoundError
-from .gallery import DirectoryIndexReader, VideoIndexReader
+from .gallery import VideoIndexReader
+from .gallery_tree import GalleryTree
 from .libraries import Libraries
 
 _HASH = re.compile(r"[A-Za-z0-9_-]+")
@@ -53,23 +54,18 @@ class FolderFavoriteService:
 
     libraries: Libraries
     store: FavoriteStore
-    dirs: DirectoryIndexReader
+    tree: GalleryTree
 
     async def add(self, rel_path: str) -> FolderFavoriteState:
-        path = self.libraries.resolve(rel_path)
-        try:
-            doc = await self.dirs.find_by_path(path)
-        except MediaDirIndexNotFoundError:
-            doc = None
-        if doc is None and not self.libraries.is_root(path):
+        folder = None if self.libraries.is_top(rel_path) else await self.tree.folder(rel_path)
+        if folder is None:
             raise DirectoryNotIndexedError(f"Folder not found: {rel_path}")
-        key = self.libraries.rel(path)
-        await self.store.add(key)
-        return FolderFavoriteState(path=key, is_favorite=True)
+        await self.store.add(folder.path)
+        return FolderFavoriteState(path=folder.path, is_favorite=True)
 
     async def remove(self, rel_path: str) -> FolderFavoriteState:
         # No index check, so favorites of folders that were removed can still be cleared.
-        key = self.libraries.rel(self.libraries.resolve(rel_path))
+        key = self.libraries.gallery_path(rel_path)
         await self.store.remove(key)
         return FolderFavoriteState(path=key, is_favorite=False)
 

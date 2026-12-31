@@ -58,7 +58,8 @@ from ...video.ffmpeg import (
 from ...video.ffmpeg.core.probe import probe
 from ...video.subtitles import extract_subtitle_tracks
 from ...video.video_file import VideoFile
-from ..errors import PathOutsideRootError
+from ..errors import MediaFileNotFoundError, PathOutsideRootError
+from ..gallery_tree import GalleryTree
 from ..libraries import Libraries, library_folder_problem
 from ..paths import resolve_allowed_source
 from ..site_settings import LiveSettings
@@ -66,6 +67,7 @@ from . import fileops
 from .accelerator import Accelerator
 from .locks import PathLocks
 from .types import (
+    APPLY_LAYOUT,
     CLEANUP,
     COMPILATION,
     CONVERT_MP4,
@@ -101,6 +103,7 @@ class MediaJobDeps:
     index: MediaIndexDB
     records: MediaJobCollection
     favorite_folders: PathFavoriteStore
+    tree: GalleryTree
     locks: PathLocks = dataclasses.field(default_factory=PathLocks)
     accelerator: Accelerator = dataclasses.field(default_factory=Accelerator)
 
@@ -192,6 +195,21 @@ class _Base:
             raise PermanentJobError("No library is available.", code="not_found")
         return [r.path for r in found], warnings
 
+    async def _gallery_targets(self, path: str) -> list[Path]:
+        '''The folders on disk that hold what a gallery folder shows.'''
+        try:
+            folders = await self.deps.tree.disk_folders(path)
+        except (PathOutsideRootError, MediaFileNotFoundError) as e:
+            raise PermanentJobError(str(e), code="not_found") from e
+        if not folders:
+            raise PermanentJobError(f"Nothing in {path} is on disk.", code="not_found")
+        return folders
+
+    async def _gallery_videos(self, path: str) -> list[Path]:
+        '''The files of the videos a gallery folder shows, in it and beneath it.'''
+        files = [Path(e.file) for e in await self.deps.tree.beneath(path, ["video"]) if e.file is not None]
+        return await asyncio.to_thread(lambda: sorted(f for f in files if f.is_file()))
+
     def _rel(self, path: Path) -> str:
         return self.deps.libraries.rel(path)
 
@@ -277,6 +295,7 @@ class _Base:
         if removed:
             ctx.log(f"Removed {removed} directories that no longer exist")
         await self._link_into_parent(path)
+        await self.deps.tree.sync(path)
 
         all_videos = mdir.all_video_files()
         m = len(all_videos)
@@ -462,7 +481,7 @@ class _Base:
 class ReindexHandler(_Base):
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, ReindexRequest)
-        paths, warnings = self._targets(req.path, ctx)
+        paths, warnings = (await self._gallery_targets(req.path), []) if req.in_gallery else self._targets(req.path, ctx)
         async with self._locked(ctx, paths, exclusive=True):
             result = await self._reindex_all(
                 paths,
@@ -479,7 +498,7 @@ class ReindexHandler(_Base):
 class ThumbnailsHandler(_Base):
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, ThumbnailsRequest)
-        paths, warnings = self._targets(req.path, ctx)
+        paths, warnings = (await self._gallery_targets(req.path), []) if req.in_gallery else self._targets(req.path, ctx)
         async with self._locked(ctx, paths, exclusive=False):
             result = await self._run(req, paths, ctx)
         if warnings:
@@ -488,7 +507,10 @@ class ThumbnailsHandler(_Base):
         return None
 
     async def _run(self, req: ThumbnailsRequest, paths: list[Path], ctx: JobContext) -> Result:
-        videos = [vf for mdir in await self._scan_all(paths, ctx) for vf in mdir.all_video_files()]
+        if req.in_gallery:
+            videos = [VideoFile.from_path(p, check_exists=False) for p in await self._gallery_videos(req.path)]
+        else:
+            videos = [vf for mdir in await self._scan_all(paths, ctx) for vf in mdir.all_video_files()]
         if missing := self.deps.settings.missing_thumb_folder():
             raise PermanentJobError(
                 f"The thumbnail folder {missing} can't be found. Make it available again or choose another one in the settings.",
@@ -577,7 +599,9 @@ class CleanupHandler(_Base):
             all_dirs = [md for mdir in mdirs for md in mdir.all_dirs()]
             for i, md in enumerate(all_dirs, 1):
                 in_dir = [vf.path for vf in md.videos if vf.path.exists() and vf.path not in flagged]
-                found = await asyncio.to_thread(fileops.find_duplicates, in_dir)
+                # Never delete the copy the gallery shows and keep one that was removed from it.
+                shown, removed = await self.deps.tree.shown_and_removed(in_dir)
+                found = await asyncio.to_thread(fileops.find_duplicates, in_dir, shown, removed)
                 for dup, kept in found:
                     ctx.log(f"duplicate: {self._rel(dup)} (same as {kept.name})")
                 duplicates += found
@@ -884,8 +908,8 @@ class MoveIncompleteError(Exception):
 
 class _MoveRunner(_Base):
     async def _run(self, job_id: str, workers: int, source: Path, dest: Path, ctx: JobContext) -> None:
-        # Index entries live under the source's path as the gallery sees it, which may be a link or its target.
-        in_gallery = [p for p in dict.fromkeys((source, Path(os.path.realpath(source)))) if self.deps.libraries.find(p)]
+        # Index entries live under the source's path as the library has it, which may be a link or its target.
+        in_library = [p for p in dict.fromkeys((source, Path(os.path.realpath(source)))) if self.deps.libraries.find(p)]
         files: list[Path] = []
         others: list[Path] = []
         if source.is_dir():
@@ -972,10 +996,11 @@ class _MoveRunner(_Base):
         }
         await self.deps.records.set_result(job_id, result)
 
-        dest_lo = 90 if in_gallery else 82
-        if in_gallery:
-            ctx.log(f"Source is inside a library; updating the index for {self._rel(in_gallery[0])}")
-            source_results = [await self._rescan_source(p, ctx, 82, dest_lo) for p in in_gallery]
+        dest_lo = 90 if in_library else 82
+        shown = [p for d in in_library if (p := await self.deps.tree.folder_path_of_dir(d)) is not None]
+        if in_library:
+            ctx.log(f"Source is inside a library; updating the index for {self._rel(in_library[0])}")
+            source_results = [await self._rescan_source(p, ctx, 82, dest_lo) for p in in_library]
             result["source_reindex"] = source_results[0]
             await self.deps.records.set_result(job_id, result)
         rescan = await self._outermost_unindexed(dest)
@@ -984,9 +1009,13 @@ class _MoveRunner(_Base):
         await self.deps.records.set_result(job_id, result)
 
         if source_removed:
-            for path in in_gallery:
-                if moved := await self.deps.favorite_folders.move_prefix(self._rel(path), self._rel(dest)):
-                    ctx.log(f"Moved {moved} folder favorite(s) to {self._rel(dest)}")
+            now = await self.deps.tree.folder_path_of_dir(dest)
+            for path in shown:
+                # Unless the user has placed it, the gallery folder has followed the one on disk.
+                if now is None or path == now or await self.deps.tree.folder(path) is not None:
+                    continue
+                if stars := await self.deps.favorite_folders.move_prefix(path, now):
+                    ctx.log(f"Moved {stars} folder favorite(s) to {now}")
 
         if not source_removed:
             first = "; ".join(failed[:3]) or ", ".join(str(p.relative_to(source)) for p in remaining[:3])
@@ -999,6 +1028,7 @@ class _MoveRunner(_Base):
             return await self._reindex(source, ctx, lo, hi)
         removed = await self.deps.index.dirs.delete_by_path_prefix(source)
         await self._unlink_from_parent(source)
+        await self.deps.tree.sync(source)
         ctx.log(f"Source no longer exists; removed {removed} directories from the index")
         return {"directories": 0, "directories_removed": removed, "videos": 0, "videos_new": 0, "errors": [], "error_count": 0}
 
@@ -1031,7 +1061,7 @@ class MoveHandler(_MoveRunner):
 
 
 class MoveItemHandler(_MoveRunner):
-    '''Moves one gallery file or folder into another gallery folder.'''
+    '''Moves one file or folder on disk to another folder in the libraries.'''
 
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, MoveItemRequest)
@@ -1096,7 +1126,7 @@ class MoveItemHandler(_MoveRunner):
 
 
 class DeleteItemHandler(_Base):
-    '''Permanently deletes one gallery file or folder.'''
+    '''Permanently deletes one file or folder on disk.'''
 
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, DeleteItemRequest)
@@ -1115,6 +1145,7 @@ class DeleteItemHandler(_Base):
     async def _run(self, source: Path, ctx: JobContext) -> Result:
         rel = self._rel(source)
         is_folder = source.is_dir() and not source.is_symlink()
+        shown = await self.deps.tree.folder_path_of_dir(source)
         deleted = 0
         if is_folder:
             if blocked := await asyncio.to_thread(fileops.unwritable_dirs, source):
@@ -1139,15 +1170,16 @@ class DeleteItemHandler(_Base):
             await asyncio.to_thread(source.unlink)
             deleted = 1
         ctx.log(f"Deleted {rel} ({deleted} file(s))")
-        if dropped := await self.deps.favorite_folders.remove_prefix(rel):
-            ctx.log(f"Removed {dropped} folder favorite(s)")
-
         result: Result = {"path": rel, "deleted": deleted, "warnings": []}
         if is_folder:
             removed = await self.deps.index.dirs.delete_by_path_prefix(source)
             await self._unlink_from_parent(source)
+            await self.deps.tree.sync(source)
             ctx.log(f"Removed {removed} directories from the index")
             result["directories_removed"] = removed
+            if shown is not None and await self.deps.tree.folder(shown) is None:
+                if dropped := await self.deps.favorite_folders.remove_prefix(shown):
+                    ctx.log(f"Removed {dropped} folder favorite(s)")
         else:
             result["reindex"] = await self._reindex(source.parent, ctx, 80, 100)
         return result
@@ -1155,6 +1187,7 @@ class DeleteItemHandler(_Base):
 
 def build_handlers(deps: MediaJobDeps) -> dict[str, JobHandler]:
     # Imported here because that module builds on this one.
+    from .apply_layout import ApplyLayoutHandler
     from .optical_flow import OpticalFlowHandler
     from .transcribe import TranscribeHandler
 
@@ -1170,4 +1203,5 @@ def build_handlers(deps: MediaJobDeps) -> dict[str, JobHandler]:
         COMPILATION: CompilationHandler(deps),
         OPTICAL_FLOW: OpticalFlowHandler(deps),
         TRANSCRIBE: TranscribeHandler(deps),
+        APPLY_LAYOUT: ApplyLayoutHandler(deps),
     }
