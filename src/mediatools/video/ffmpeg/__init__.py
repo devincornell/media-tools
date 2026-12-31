@@ -1,3 +1,6 @@
+# Importing a submodule binds its name on this package. Load `filtergraph` before the star import, so the
+# `filtergraph()` function from `core` keeps the name; the subpackage stays importable by its full path.
+from . import filtergraph as _filtergraph_package  # noqa: F401  # isort: skip
 from .core import *
 
 from .filter_funcs import (

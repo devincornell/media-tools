@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 
 from pymongo.asynchronous.database import AsyncDatabase
 
@@ -13,6 +14,7 @@ from mediatools.application import (
     Libraries,
     LibraryService,
     LiveSettings,
+    PlaylistService,
     SettingsService,
     TelemetryService,
 )
@@ -31,17 +33,23 @@ from mediatools.index_db import (
     LibraryCollection,
     MediaIndexDB,
     MediaJobCollection,
+    PlaylistCollection,
     SettingsCollection,
     TelemetryCollection,
 )
 from mediatools.jobs import JobManager, JobWorker, MongoJobLogStore, MongoJobRepository
 from mediatools.video.ffmpeg.filtergraph import FilterCatalog
 
-from .first_start import prepare_database
+from .first_start import prepare_database, prepare_library_database
 from .settings import ServerConfig
 
 # All libraries of a database share one job queue.
 JOB_SCOPE = "libraries"
+
+
+def refuse_root_user() -> None:
+    if os.geteuid() == 0:
+        raise RuntimeError("Media Tools refuses to run as root. Start the server and worker as a non-root user.")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -54,6 +62,7 @@ class Services:
     gallery: GalleryService
     favorites: FavoriteService
     folder_favorites: FolderFavoriteService
+    playlists: PlaylistService
     browser: BrowserService
     picker: FolderPicker
     uploads: UploadService
@@ -67,6 +76,8 @@ class Services:
 
 async def build_services(config: ServerConfig, database: AsyncDatabase) -> Services:
     '''Composition root shared by the API server and the standalone worker.'''
+    refuse_root_user()
+
     index = await MediaIndexDB.from_client(database)  # type: ignore[arg-type]
     repo = MongoJobRepository.from_database(database)
     await repo.create_indexes()
@@ -75,6 +86,8 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
     records = MediaJobCollection.from_database(database)
     favorites = FavoriteCollection.from_database(database)
     favorite_folders = FavoriteCollection.from_database(database, collection_name="favorite_folders")
+    playlist_store = PlaylistCollection.from_database(database)
+    await playlist_store.create_indexes()
     graphs = FilterGraphCollection.from_database(database)
     await graphs.create_indexes()
     telemetry_store = TelemetryCollection.from_database(database)
@@ -82,7 +95,7 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
     library_store = LibraryCollection.from_database(database)
     await library_store.create_indexes()
     settings_store = SettingsCollection.from_database(database)
-    await prepare_database(database, config, settings_store, library_store, repo, JOB_SCOPE)
+    await prepare_database(database, settings_store, library_store, repo, JOB_SCOPE)
     settings = LiveSettings(store=settings_store, environment_gemini_api_key=config.gemini_api_key)
     await settings.refresh()
     libraries = Libraries(store=library_store)
@@ -110,6 +123,14 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         records=records,
         media_jobs=media_jobs,
     )
+    gallery = GalleryService(
+        libraries=libraries,
+        settings=settings,
+        dirs=index.dirs,
+        videos=index.videos,
+        favorites=favorites,
+        favorite_folders=favorite_folders,
+    )
     return Services(
         settings=settings,
         settings_admin=SettingsService(
@@ -125,17 +146,14 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
             jobs=manager,
             records=records,
             media_jobs=media_jobs,
+            after_add=lambda: prepare_library_database(database, library_store, repo, JOB_SCOPE),
         ),
-        gallery=GalleryService(
-            libraries=libraries,
-            settings=settings,
-            dirs=index.dirs,
-            videos=index.videos,
-            favorites=favorites,
-            favorite_folders=favorite_folders,
-        ),
+        gallery=gallery,
         favorites=FavoriteService(store=favorites, videos=index.videos),
         folder_favorites=FolderFavoriteService(libraries=libraries, store=favorite_folders, dirs=index.dirs),
+        playlists=PlaylistService(
+            libraries=libraries, store=playlist_store, dirs=index.dirs, videos=index.videos, gallery=gallery,
+        ),
         browser=BrowserService(libraries=libraries, dirs=index.dirs),
         picker=FolderPicker(libraries=libraries, settings=settings, allowed_roots=config.allowed_roots),
         uploads=UploadService(libraries=libraries),

@@ -152,7 +152,7 @@ h1, h2, h3, p { margin: 0; }
     border-radius: var(--r-md);
 }
 
-.appnav { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.appnav { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; }
 
 .appnav a {
     display: inline-flex;
@@ -169,11 +169,14 @@ h1, h2, h3, p { margin: 0; }
 .appnav a:hover { color: var(--text); background: var(--surface-3); text-decoration: none; }
 .appnav a[aria-current="page"] { color: var(--accent-text); background: var(--accent-soft); }
 .appnav i { width: 1.1em; text-align: center; }
+/* Jobs and Admin run the server rather than show media, so they sit apart at the end of the bar. */
+.appnav .nav-backend { margin-left: auto; }
+.appnav :is(.nav-backend, .nav-backend ~ a):not([aria-current]) { color: var(--text-3); font-weight: 400; }
+.appnav :is(.nav-backend, .nav-backend ~ a):hover { color: var(--text); }
 
 @media (max-width: 760px) {
     .appbar { gap: var(--s-3); padding: 0 var(--s-3); }
     .brand .brand-name { display: none; }
-    .appnav { flex: 1; justify-content: flex-end; }
     .appnav a { padding: 0 var(--s-3); }
     .appnav .label {
         position: absolute;
@@ -322,6 +325,106 @@ h1, h2, h3, p { margin: 0; }
 }
 .empty-state i { font-size: 32px; color: var(--text-3); margin-bottom: var(--s-2); }
 .empty-state h2 { font-size: 18px; color: var(--text); }
+
+/* ---------------------------------------------------------------- Background jobs panel (jobspanel.js) */
+
+.jobs-fab {
+    padding: 0;
+    position: fixed;
+    right: var(--s-4);
+    bottom: var(--s-4);
+    z-index: 1500;
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    font-size: 17px;
+    color: var(--text);
+    background: var(--surface-3);
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+    cursor: pointer;
+    box-shadow: var(--shadow-md);
+    transition: background 0.15s var(--ease);
+}
+.jobs-fab:hover { background: var(--surface-hover); }
+.jobs-fab.busy { color: #fff; background: var(--accent); border-color: transparent; }
+.jobs-fab.busy i { animation: spin-slow 2.4s linear infinite; }
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+
+.jobs-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 20px;
+    padding: 0 5px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 20px;
+    color: #fff;
+    background: #dc2626;
+    border-radius: var(--r-pill);
+}
+
+.jobs-panel {
+    position: fixed;
+    right: var(--s-4);
+    bottom: 76px;
+    z-index: 1500;
+    display: flex;
+    flex-direction: column;
+    width: min(420px, calc(100vw - 32px));
+    max-height: 60vh;
+    font-size: 13px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-lg);
+}
+.jobs-panel-head { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--border); }
+.jobs-panel-head strong { flex: 1; font-size: 14px; }
+.jobs-close {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    min-height: 0;
+    padding: 0;
+    color: var(--text-2);
+    background: none;
+    border: none;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+}
+.jobs-close:hover { color: var(--text); background: var(--surface-hover); }
+.jobs-list { overflow-y: auto; }
+.jobs-empty { padding: var(--s-5) var(--s-4); text-align: center; color: var(--text-2); }
+.job-row { padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--border); }
+.job-row:last-child { border-bottom: none; }
+.job-line { display: flex; align-items: center; gap: var(--s-2); }
+.job-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.job-sub { margin-top: 2px; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.job-sub.err { color: var(--danger); }
+.job-badge { padding: 1px 8px; font-size: 11px; font-weight: 600; color: var(--text-2); background: var(--surface-3); border-radius: var(--r-pill); }
+.job-badge.running { color: var(--info); background: var(--info-soft); }
+.job-badge.succeeded { color: var(--success); background: var(--success-soft); }
+.job-badge.failed { color: var(--danger); background: var(--danger-soft); }
+.job-badge.canceled { color: var(--warning); background: var(--warning-soft); }
+.job-bar { height: 4px; margin-top: var(--s-2); overflow: hidden; background: var(--surface-3); border-radius: var(--r-pill); }
+.job-bar > div { height: 100%; background: var(--info); }
+.job-action {
+    flex: none;
+    min-height: 26px;
+    padding: 0 var(--s-2);
+    font: 500 12px/1.2 var(--font);
+    color: var(--text);
+    background: var(--surface-3);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    cursor: pointer;
+}
+.job-action:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.job-row > .job-action { margin-top: var(--s-2); }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {

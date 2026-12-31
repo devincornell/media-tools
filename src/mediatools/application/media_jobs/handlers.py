@@ -63,6 +63,7 @@ from ..libraries import Libraries, library_folder_problem
 from ..paths import resolve_allowed_source
 from ..site_settings import LiveSettings
 from . import fileops
+from .accelerator import Accelerator
 from .locks import PathLocks
 from .types import (
     CLEANUP,
@@ -101,6 +102,7 @@ class MediaJobDeps:
     records: MediaJobCollection
     favorite_folders: PathFavoriteStore
     locks: PathLocks = dataclasses.field(default_factory=PathLocks)
+    accelerator: Accelerator = dataclasses.field(default_factory=Accelerator)
 
 
 def _span(lo: float, hi: float, done: int, total: int) -> float:
@@ -244,16 +246,16 @@ class _Base:
         lo: float = 0,
         hi: float = 100,
         *,
-        extract_subtitles: bool = False,
         overwrite_subtitles: bool = False,
         subtitle_workers: int = 2,
     ) -> Result:
-        '''Rescan `path` into the index: upsert every directory, drop stale ones, probe new videos.'''
+        '''Rescan `path` into the index: upsert every directory, drop stale ones, probe new videos and
+        store the text subtitles embedded in new or changed ones.'''
         mdir = await self._scan(path, ctx)
         dirs, videos_coll = self.deps.index.dirs, self.deps.index.videos
         scan_id = f"{ctx.job_id}:{ctx.job.attempt_count}"
-        directories_end = lo + (hi - lo) * (0.35 if extract_subtitles else 0.4)
-        probes_end = lo + (hi - lo) * (0.7 if extract_subtitles else 1.0)
+        directories_end = lo + (hi - lo) * 0.35
+        probes_end = lo + (hi - lo) * 0.7
 
         all_dirs = mdir.all_dirs()
         n = len(all_dirs)
@@ -308,19 +310,18 @@ class _Base:
             "errors": _capped(errors),
             "error_count": len(errors),
         }
-        if extract_subtitles:
-            subtitle_result = await self._index_subtitles(
-                all_videos,
-                video_hashes,
-                ctx,
-                probes_end,
-                hi,
-                workers=subtitle_workers,
-                overwrite=overwrite_subtitles,
-            )
-            result["subtitles"] = subtitle_result
-            result["error_count"] = len(errors) + int(subtitle_result["error_count"])
-            result["errors"] = _capped([*errors, *typing.cast(list[str], subtitle_result["errors"])])
+        subtitle_result = await self._index_subtitles(
+            all_videos,
+            video_hashes,
+            ctx,
+            probes_end,
+            hi,
+            workers=subtitle_workers,
+            overwrite=overwrite_subtitles,
+        )
+        result["subtitles"] = subtitle_result
+        result["error_count"] = len(errors) + int(subtitle_result["error_count"])
+        result["errors"] = _capped([*errors, *typing.cast(list[str], subtitle_result["errors"])])
         return result
 
     async def _index_subtitles(
@@ -466,7 +467,6 @@ class ReindexHandler(_Base):
             result = await self._reindex_all(
                 paths,
                 ctx,
-                extract_subtitles=req.extract_subtitles,
                 overwrite_subtitles=req.overwrite_subtitles,
                 subtitle_workers=req.subtitle_workers,
             )
@@ -730,7 +730,7 @@ class MontageHandler(_Base):
         ctx.log(f"Creating montage {req.output} from {len(selected)} videos (this step cannot be canceled midway)")
         await ctx.checkpoint(30, "Rendering montage", force=True)
         try:
-            await asyncio.to_thread(
+            await ctx.run_in_thread(
                 create_montage,
                 video_files=selected,
                 output_filename=str(tmp),
@@ -859,7 +859,9 @@ class CompilationHandler(_Base):
             name = self._rel(clip.path)
             await ctx.checkpoint(5 + int(80 * done / seconds), f"Encoding clip {i}/{total}: {name}", force=True)
             segment = tmp_dir / f"clip_{i:05}.mov"
-            problems = await asyncio.to_thread(encode_segment, clip, segment, plan, crf=req.crf, use_cuda=req.use_cuda)
+            problems = await ctx.run_in_thread(
+                encode_segment, clip, segment, plan, crf=req.crf, use_cuda=req.use_cuda
+            )
             if problems:
                 warnings.append(f"{name} may be damaged; ffmpeg reported: {problems.splitlines()[0][:300]}")
             segments.append(segment)

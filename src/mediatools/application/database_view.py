@@ -26,6 +26,7 @@ _DESCRIPTIONS = {
     "media_dir_index": "Every indexed folder with its files",
     "media_jobs": "Parameters and results of media jobs",
     "playback_telemetry": "Playback events",
+    "playlists": "Playlists and the videos in them",
     SETTINGS_COLLECTION: "The settings on this page",
     "studio_graphs": "Saved ffstudio graphs",
     "video_file_index": "Probe data and subtitles of every video",

@@ -14,6 +14,9 @@ from .errors import (
     LibraryNotFoundError,
     MediaFileNotFoundError,
     PathOutsideRootError,
+    PlaylistConflictError,
+    PlaylistNotFoundError,
+    PlaylistTooLongError,
     StudioAIError,
     StudioAIUnavailableError,
     UploadConflictError,
@@ -30,6 +33,7 @@ from .gallery import (
     VideoIndexReader,
 )
 from .libraries import Libraries, LibraryService
+from .playlists import PlaylistService, PlaylistStore
 from .site_settings import LiveSettings, SettingsService
 from .telemetry import TelemetryService, TelemetryStore
 
@@ -59,6 +63,11 @@ __all__ = [
     "LiveSettings",
     "MediaFileNotFoundError",
     "PathOutsideRootError",
+    "PlaylistConflictError",
+    "PlaylistNotFoundError",
+    "PlaylistService",
+    "PlaylistStore",
+    "PlaylistTooLongError",
     "SettingsService",
     "StudioAIError",
     "StudioAIUnavailableError",

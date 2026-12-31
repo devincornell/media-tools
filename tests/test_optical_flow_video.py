@@ -197,6 +197,7 @@ def test_optical_flow_job_request_has_independent_output_controls():
     assert request.particle_keep_audio is True
     assert request.particle_overlay is False
     assert request.particle_motion == "velocity"
+    assert request.cache_flow is False
 
     legacy = OpticalFlowRequest(
         video="/v.mp4",

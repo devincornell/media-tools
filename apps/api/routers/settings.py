@@ -2,18 +2,20 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from mediatools.contracts import (
     DatabaseView,
     DocumentPage,
     ErrorResponse,
+    FlowCacheClearView,
     SettingsUpdate,
     SettingsView,
 )
+from mediatools.jobs import JobStatus
 
-from ..dependencies import DatabaseDep, SettingsAdminDep
+from ..dependencies import DatabaseDep, MediaJobsDep, SettingsAdminDep
 from ..settings import TEMPLATES_DIR
 
 router = APIRouter(tags=["settings"])
@@ -28,6 +30,27 @@ async def get_settings(admin: SettingsAdminDep) -> SettingsView:
 async def update_settings(body: SettingsUpdate, admin: SettingsAdminDep) -> SettingsView:
     '''Change the settings in the body and leave the others alone. Changes apply immediately, without a restart.'''
     return await admin.update(body)
+
+
+@router.delete(
+    "/api/settings/flow-cache",
+    responses={409: {"model": ErrorResponse}},
+)
+async def clear_flow_cache(
+    admin: SettingsAdminDep,
+    media_jobs: MediaJobsDep,
+) -> FlowCacheClearView:
+    '''Clear the configured particle-simulation cache after no jobs are waiting to use it.'''
+    active = 0
+    for status in (JobStatus.QUEUED, JobStatus.RUNNING):
+        page = await media_jobs.list(status=status, kind="optical_flow", limit=1)
+        active += page.total
+    if active:
+        raise HTTPException(
+            status_code=409,
+            detail="Wait for queued and running particle-simulation jobs to finish before clearing the cache.",
+        )
+    return await admin.clear_flow_cache()
 
 
 @router.get("/api/database")

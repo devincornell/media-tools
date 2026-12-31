@@ -95,7 +95,7 @@ def crop(
                 x=topleft_point[0],
                 y=topleft_point[1],
             ),
-            overwrite=overwrite
+            y=overwrite
         ),
         **output_kwargs
     )
@@ -122,7 +122,7 @@ def make_thumb(
     
     command = ffmpeg(
         input=ffinput(input_fname, ss=time_point_sec),
-        output=ffoutput(ofp, overwrite=overwrite, v_f=f'scale={width}:{height}', vframes=1),
+        output=ffoutput(ofp, y=overwrite, v_f=f'scale={width}:{height}', vframes=1),
         **output_kwargs
     )
     return command.run()

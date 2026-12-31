@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import dataclasses
+import os
+import shlex
 import subprocess
 import typing
-import shlex
 from pathlib import Path
 
 from .errors import (
-    FFMPEGError, 
-    FFMPEGCommandTimeoutError, 
-    FFMPEGExecutionError, 
-    FFMPEGNotFoundError, 
+    FFMPEGCommandTimeoutError,
+    FFMPEGExecutionError,
+    FFMPEGNotFoundError,
     OutputFileIsEmptyError,
 )
 
@@ -1117,19 +1117,33 @@ def run_ffmpeg_subprocess(
     env: str|Path|None = None
 ) -> subprocess.CompletedProcess:
     '''Run a subprocess with the given command and parameters.'''
+    from ....jobs.resources import (
+        register_process,
+        terminate_process,
+        unregister_process,
+    )
+
+    process: subprocess.Popen[str] | None = None
     try:
-        # Execute the command
-        result = subprocess.run(
+        popen_kwargs: dict[str, typing.Any] = {}
+        if os.name == "posix":
+            popen_kwargs["start_new_session"] = True
+        elif os.name == "nt":
+            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        process = subprocess.Popen(
             cmd,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
             cwd=cwd,
             env=env,
-            check=True,
-            #stdin=subprocess.DEVNULL, # not sure if I should hard-code this, but here we are.
+            **popen_kwargs,
         )
-        
+        register_process(process)
+        stdout, stderr = process.communicate(timeout=timeout)
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, cmd, stdout, stderr)
+        return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
     except subprocess.CalledProcessError as e:
         error_msg = f"FFMPEG command failed: {' '.join(cmd)}"
         raise FFMPEGExecutionError.from_stdout_stderr(
@@ -1138,13 +1152,19 @@ def run_ffmpeg_subprocess(
             msg=f'{error_msg} - {e.stderr.strip() if e.stderr else "<no stderr output>"}'
         ) from e
         
-    except subprocess.TimeoutExpired as e:
+    except subprocess.TimeoutExpired:
+        if process is not None:
+            terminate_process(process)
         raise FFMPEGCommandTimeoutError(f"FFMPEG command timed out after {timeout} seconds: {' '.join(cmd)}")
-        
-    except FileNotFoundError as e:
+    except FileNotFoundError:
         raise FFMPEGNotFoundError("FFMPEG not found in PATH. Please ensure FFMPEG is installed and available.")
-
-    return result
+    except BaseException:
+        if process is not None:
+            terminate_process(process)
+        raise
+    finally:
+        if process is not None:
+            unregister_process(process)
 
 
 

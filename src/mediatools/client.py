@@ -16,6 +16,12 @@ from .contracts import (
     LibraryRemoved,
     LibraryView,
     PathList,
+    PlaylistAdded,
+    PlaylistAddRequest,
+    PlaylistCreateRequest,
+    PlaylistList,
+    PlaylistSummary,
+    PlaylistView,
     SettingsUpdate,
     SettingsView,
 )
@@ -80,6 +86,26 @@ class GalleryClient:
         '''Remove a library from the index; its files are not touched.'''
         response = self._http.delete(f"/api/libraries/{quote(name, safe='')}")
         return LibraryRemoved.model_validate(self._ok(response).json())
+
+    def list_playlists(self, contains: str | None = None) -> list[PlaylistSummary]:
+        '''List playlists, most recently changed first; `contains` is a video hash to look for in each.'''
+        response = self._http.get("/api/playlists", params={} if contains is None else {"contains": contains})
+        return PlaylistList.model_validate(self._ok(response).json()).items
+
+    def get_playlist(self, playlist_id: str) -> PlaylistView:
+        '''Get a playlist with its videos in playback order.'''
+        return PlaylistView.model_validate(self._ok(self._http.get(f"/api/playlists/{quote(playlist_id, safe='')}")).json())
+
+    def create_playlist(self, name: str, paths: typing.Sequence[str] = (), *, description: str = "") -> PlaylistSummary:
+        '''Create a playlist from gallery paths of videos, or of folders to add every video beneath them.'''
+        request = PlaylistCreateRequest(name=name, description=description, paths=list(paths))
+        return PlaylistSummary.model_validate(self._ok(self._http.post("/api/playlists", json=request.model_dump())).json())
+
+    def add_to_playlist(self, playlist_id: str, paths: typing.Sequence[str]) -> PlaylistAdded:
+        '''Append videos (or all videos beneath folders) that aren't in the playlist yet.'''
+        request = PlaylistAddRequest(paths=list(paths))
+        response = self._http.post(f"/api/playlists/{quote(playlist_id, safe='')}/items", json=request.model_dump())
+        return PlaylistAdded.model_validate(self._ok(response).json())
 
     def get_settings(self) -> SettingsView:
         '''Get the site settings and their defaults.'''

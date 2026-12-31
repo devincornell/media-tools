@@ -39,11 +39,11 @@ class VideoSummary(_Contract):
     created_ts: Annotated[float | None, Field(description="Creation time from container tags as a POSIX timestamp, if available.")]
     created: Annotated[str | None, Field(description="Creation time formatted as `YYYY-MM-DD HH:MM:SS`, if available.")]
     is_favorite: Annotated[bool, Field(description="Whether the video is starred.")] = False
-    has_subtitles: Annotated[bool, Field(description="Whether the indexed container reports any embedded subtitle stream.")] = False
+    has_subtitles: Annotated[bool, Field(description="Whether a transcript is available: embedded subtitles, or a Whisper transcript stored in the database.")] = False
 
 
 class SubtitleCue(_Contract):
-    '''One timed text cue from an embedded subtitle track.'''
+    '''One timed text cue from a subtitle track.'''
 
     start: Annotated[float, Field(ge=0, description="Cue start time in seconds.")]
     end: Annotated[float, Field(ge=0, description="Cue end time in seconds.")]
@@ -51,12 +51,12 @@ class SubtitleCue(_Contract):
 
 
 class SubtitleTrack(_Contract):
-    '''One text subtitle stream embedded in a video container.'''
+    '''One text subtitle track: a stream embedded in the video, or a Whisper transcript kept only in the database.'''
 
-    index: Annotated[int, Field(description="Absolute ffprobe stream index.")]
+    index: Annotated[int, Field(description="Absolute ffprobe stream index; -1 for a Whisper transcript that is stored only in the database.")]
     title: Annotated[str, Field(description="Display title for the subtitle track.")]
     language: Annotated[str, Field(description="Language tag from the stream metadata, if available.")]
-    codec: Annotated[str, Field(description="Embedded subtitle codec name.")]
+    codec: Annotated[str, Field(description="Embedded subtitle codec name; `whisper` for a transcript stored only in the database.")]
     is_default: Annotated[bool, Field(description="Whether the container marks the track as default.")]
     is_forced: Annotated[bool, Field(description="Whether the container marks the track as forced.")]
     cues: Annotated[list[SubtitleCue], Field(description="Timed text cues extracted from the subtitle track.")] = Field(
@@ -71,9 +71,23 @@ class SubtitleTrack(_Contract):
 
 
 class SubtitleTrackPage(_Contract):
-    '''Text subtitle streams available for a video.'''
+    '''Text subtitle tracks available for a video.'''
 
-    items: Annotated[list[SubtitleTrack], Field(description="Extractable embedded text subtitle tracks.")]
+    items: Annotated[list[SubtitleTrack], Field(description="Embedded text subtitle tracks and any stored Whisper transcript.")]
+
+
+class TranscriptsRequest(_Contract):
+    '''Videos whose stored transcripts to combine into one text.'''
+
+    paths: Annotated[list[str], Field(min_length=1, max_length=10_000, description="Gallery paths of videos, or of folders to include every video beneath them, in the order to combine them.")]
+
+
+class CombinedTranscripts(_Contract):
+    '''The stored transcripts of several videos as one text.'''
+
+    text: Annotated[str, Field(description="Each transcript below a `=== path ===` heading, one line per cue; empty if there are none.")]
+    num_videos: Annotated[int, Field(description="Number of videos whose transcript is in `text`.")]
+    without_transcript: Annotated[list[str], Field(description="Videos left out because no transcript is stored for them, and requested paths without any indexed video.")]
 
 
 class ImageSummary(_Contract):
@@ -90,8 +104,9 @@ class SubdirectorySummary(_Contract):
     page_path_rel: Annotated[str, Field(description="Subdirectory path, starting with the library name; also the `/page/{path}` URL suffix.")]
     idx: Annotated[str, Field(description="HTML-safe identifier derived from the directory name.")]
     name: Annotated[str, Field(description="Human-readable directory name.")]
-    num_vids: Annotated[int, Field(description="Number of videos directly in this subdirectory.")]
-    num_imgs: Annotated[int, Field(description="Number of images directly in this subdirectory.")]
+    num_vids: Annotated[int, Field(description="Number of videos in this subdirectory and all descendants.")]
+    num_imgs: Annotated[int, Field(description="Number of images in this subdirectory and all descendants.")]
+    num_other: Annotated[int, Field(description="Number of other files in this subdirectory and all descendants.")]
     num_subpages: Annotated[int, Field(description="Number of direct child directories of this subdirectory.")]
     subfolder_thumbs_all: Annotated[list[str], Field(description="Video hashes, recursively under this subdirectory, that have a thumbnail.")]
     is_favorite: Annotated[bool, Field(description="Whether the folder is starred.")] = False
@@ -101,6 +116,7 @@ class DirectoryPage(_Contract):
     '''Everything needed to display one indexed directory.'''
 
     page_path_rel: Annotated[str, Field(description="Directory path, starting with the library name (`.` for the list of libraries).")]
+    directory_paths: Annotated[list[str], Field(description="Absolute filesystem directories represented by this page; one for a folder and all libraries at the top level.")]
     idx: Annotated[str, Field(description="HTML-safe identifier derived from the directory name.")]
     name: Annotated[str, Field(description="Human-readable directory name.")]
     files_size_str: Annotated[str, Field(description="Human-readable total size of videos and images directly in this directory.")]

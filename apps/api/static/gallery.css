@@ -412,8 +412,7 @@ body.hide-card-overlays .thumbnail-overlay-bottom { display: none !important; }
 .jp-hidden { display: none !important; }
 
 button.dialog-btn,
-.select-bar button,
-.job-cancel {
+.select-bar button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -428,8 +427,7 @@ button.dialog-btn,
     cursor: pointer;
     transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
 }
-.select-bar button:hover,
-.job-cancel:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.select-bar button:hover { background: var(--surface-hover); border-color: var(--border-strong); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .card-menu {
@@ -455,7 +453,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 /* Card-menu actions (e.g. Move) can be launched over the video player. */
 body .fp-modal { z-index: 2200; }
-body .cp-overlay { z-index: 2150; }
+body :is(.cp-overlay, .jf-overlay) { z-index: 2150; }
+
 .video-card-menu {
     left: 50% !important;
     top: 50% !important;
@@ -465,8 +464,113 @@ body .cp-overlay { z-index: 2150; }
     transform: translate(-50%, -50%);
 }
 .simple-card-menu .card-menu-body { display: block; }
-.simple-card-menu .card-menu-details { display: none; }
+.simple-card-menu .card-menu-details {
+    display: block;
+    padding: var(--s-3);
+    color: var(--text-2);
+    line-height: 1.7;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+}
+.simple-card-menu .card-menu-details i { width: 18px; color: var(--accent-text); }
 .simple-card-menu .card-menu-actions { padding: var(--s-1); }
+
+.gallery-dialog {
+    width: min(560px, calc(100vw - 32px));
+    padding: 0;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-lg);
+}
+.gallery-dialog::backdrop {
+    background: rgba(5, 6, 10, 0.78);
+    -webkit-backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px);
+}
+.gallery-dialog form { padding: var(--s-5); }
+.gallery-dialog header,
+.gallery-dialog footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-3);
+}
+.gallery-dialog header { margin-bottom: var(--s-4); }
+.gallery-dialog h2 { display: flex; align-items: center; gap: var(--s-2); margin: 0; }
+.gallery-dialog h2 i { color: var(--accent-text); }
+.gallery-dialog > form > .muted { margin: 0 0 var(--s-4); }
+.gallery-dialog-close {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    color: var(--text-2);
+    background: transparent;
+    border: 0;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+}
+.gallery-dialog-close:hover { color: var(--text); background: var(--surface-hover); }
+.gallery-dialog-check {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-3);
+    padding: var(--s-3);
+    margin-top: var(--s-2);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    cursor: pointer;
+}
+.gallery-dialog-check input { flex: none; margin-top: 2px; accent-color: var(--accent); }
+.gallery-dialog-check strong { display: block; font-size: 14px; }
+.gallery-dialog-check small { display: block; margin-top: 3px; color: var(--text-2); line-height: 1.45; }
+.gallery-dialog-field { display: grid; grid-template-columns: 1fr 2fr; align-items: center; gap: var(--s-3); margin-top: var(--s-3); }
+.gallery-dialog-field select { width: 100%; }
+.gallery-dialog-msg { min-height: 1.4em; margin-top: var(--s-3); font-size: 13px; color: var(--text-2); }
+.gallery-dialog-msg.error { color: var(--danger); }
+.transcripts-missing { margin-top: var(--s-3); font-size: 13px; }
+.transcripts-missing summary { cursor: pointer; }
+.transcripts-missing .muted { margin: var(--s-2) 0; }
+.transcripts-missing ul { max-height: 220px; margin: 0; padding-left: var(--s-5); overflow-y: auto; color: var(--text-2); overflow-wrap: anywhere; }
+.gallery-dialog footer { margin-top: var(--s-4); justify-content: flex-end; }
+
+.reels-overlay[hidden] { display: none; }
+.reels-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2400;
+    background: #000;
+}
+.reels-overlay iframe { display: block; width: 100%; height: 100%; border: 0; }
+.reels-close {
+    position: fixed;
+    top: 1rem;
+    left: 1rem;
+    z-index: 2401;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 42px;
+    padding: 0 1rem;
+    color: #fff;
+    font: 500 14px var(--font);
+    background: rgba(0, 0, 0, 0.58);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: var(--r-pill);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    cursor: pointer;
+}
+.reels-close:hover { background: var(--accent); border-color: var(--accent); }
+body.reels-open { overflow: hidden; }
+
+@media (max-width: 560px) {
+    .gallery-dialog-field { grid-template-columns: 1fr; }
+    .reels-close { top: var(--s-2); left: var(--s-2); }
+}
 .card-menu-title {
     display: flex;
     align-items: center;
@@ -574,91 +678,6 @@ body .cp-overlay { z-index: 2150; }
     .card-menu-actions { overflow: visible; }
 }
 
-/* ---------------------------------------------------------------- Jobs viewer */
-
-.jobs-fab {
-    position: fixed;
-    right: var(--s-4);
-    bottom: var(--s-4);
-    z-index: 1500;
-    display: grid;
-    place-items: center;
-    width: 48px;
-    height: 48px;
-    font-size: 17px;
-    color: var(--text);
-    background: var(--surface-3);
-    border: 1px solid var(--border-strong);
-    border-radius: 50%;
-    cursor: pointer;
-    box-shadow: var(--shadow-md);
-    transition: background 0.15s var(--ease);
-}
-.jobs-fab:hover { background: var(--surface-hover); }
-.jobs-fab.busy { color: #fff; background: var(--accent); border-color: transparent; }
-.jobs-fab.busy i { animation: spin-slow 2.4s linear infinite; }
-@keyframes spin-slow { to { transform: rotate(360deg); } }
-
-.jobs-badge {
-    position: absolute;
-    top: -4px;
-    right: -4px;
-    min-width: 20px;
-    padding: 0 5px;
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 20px;
-    color: #fff;
-    background: #dc2626;
-    border-radius: var(--r-pill);
-}
-
-.jobs-panel {
-    position: fixed;
-    right: var(--s-4);
-    bottom: 76px;
-    z-index: 1500;
-    display: flex;
-    flex-direction: column;
-    width: min(420px, calc(100vw - 32px));
-    max-height: 60vh;
-    font-size: 13px;
-    background: var(--surface-2);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r-lg);
-    box-shadow: var(--shadow-lg);
-}
-.jobs-panel-head { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--border); }
-.jobs-panel-head strong { flex: 1; font-size: 14px; }
-.jobs-close {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    color: var(--text-2);
-    background: none;
-    border: none;
-    border-radius: var(--r-sm);
-    cursor: pointer;
-}
-.jobs-close:hover { color: var(--text); background: var(--surface-hover); }
-.jobs-list { overflow-y: auto; }
-.jobs-empty { padding: var(--s-5) var(--s-4); text-align: center; color: var(--text-2); }
-.job-row { padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--border); }
-.job-row:last-child { border-bottom: none; }
-.job-line { display: flex; align-items: center; gap: var(--s-2); }
-.job-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.job-sub { margin-top: 2px; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
-.job-sub.err { color: var(--danger); }
-.job-badge { padding: 1px 8px; font-size: 11px; font-weight: 600; color: var(--text-2); background: var(--surface-3); border-radius: var(--r-pill); }
-.job-badge.running { color: var(--info); background: var(--info-soft); }
-.job-badge.succeeded { color: var(--success); background: var(--success-soft); }
-.job-badge.failed { color: var(--danger); background: var(--danger-soft); }
-.job-badge.canceled { color: var(--warning); background: var(--warning-soft); }
-.job-bar { height: 4px; margin-top: var(--s-2); overflow: hidden; background: var(--surface-3); border-radius: var(--r-pill); }
-.job-bar > div { height: 100%; background: var(--info); }
-.job-cancel { min-height: 26px; padding: 0 var(--s-2); font-size: 12px; }
-
 /* ---------------------------------------------------------------- Player modal */
 
 .video-player {
@@ -704,7 +723,11 @@ body .cp-overlay { z-index: 2150; }
 }
 .player-close:hover { background: var(--surface-hover); }
 
-.player-info { width: 100%; max-width: 1600px; margin-bottom: var(--s-4); padding-right: 56px; }
+/* Background jobs stay visible over an open player, next to its close button and clear of its controls. */
+.player-open .jobs-fab { z-index: 2010; top: var(--s-4); right: calc(var(--s-4) + 52px); bottom: auto; width: 44px; height: 44px; }
+.player-open .jobs-panel { z-index: 2010; top: calc(var(--s-4) + 52px); bottom: auto; }
+
+.player-info { width: 100%; max-width: 1600px; margin-bottom: var(--s-4); padding-right: 108px; }
 .player-title { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .player-details { margin-top: 2px; color: var(--text-2); font-size: 14px; }
 
@@ -854,6 +877,8 @@ body .cp-overlay { z-index: 2150; }
 .transcript-close:hover { color: var(--text); background: var(--surface-3); }
 .transcript-track-field { display: flex; align-items: center; gap: var(--s-2); margin-top: var(--s-3); color: var(--text-2); font-size: 13px; }
 .transcript-track-field .select { flex: 1; min-width: 0; }
+.transcript-tools { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+.transcript-tools button { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
 .transcript-status { min-height: 18px; margin-top: var(--s-3); color: var(--text-2); font-size: 13px; }
 .transcript-status.error { color: var(--danger); }
 .transcript-cues {
@@ -904,7 +929,7 @@ body .cp-overlay { z-index: 2150; }
         overflow: hidden;
     }
     .player-main.with-transcript .transcript-cues {
-        max-height: calc(100dvh - 210px);
+        max-height: calc(100dvh - 260px);
     }
 }
 

@@ -168,14 +168,14 @@ class MediaJobService:
             source = resolve_allowed_source(source_name, self.libraries.roots)
         except PathOutsideRootError as e:
             raise InvalidJobRequestError(
-                f"Transcription updates source videos in place, so they must be inside a library: {source_name}"
+                f"Only videos inside a library can be transcribed: {source_name}"
             ) from e
         if request.video is not None and not source.is_file():
             raise InvalidJobRequestError(f"Video not found: {request.video}")
         if request.directory is not None and not source.is_dir():
             raise InvalidJobRequestError(f"Directory not found: {request.directory}")
         writable_parent = source.parent if request.video is not None else source
-        if not os.access(writable_parent, os.W_OK | os.X_OK):
+        if request.embed and not os.access(writable_parent, os.W_OK | os.X_OK):
             raise InvalidJobRequestError(
                 f"The server can't update videos in {self.libraries.rel(writable_parent)}."
             )

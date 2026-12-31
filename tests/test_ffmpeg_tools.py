@@ -10,7 +10,7 @@ sys.path.append('../src')
 
 import mediatools
 from mediatools.video import VideoFiles
-from mediatools.ffmpeg import probe, ffinput, ffoutput, FFMPEG
+from mediatools.ffmpeg import probe, ffinput, ffoutput, FFInputArgs, FFMPEG
 
 
 def test_ffmpeg_tools():
@@ -31,39 +31,23 @@ def test_ffmpeg_tools():
         assert(len(imfs) > 0)
 
         print('compressing')
-        result = vf.ffmpeg.compress(td('totk_compressed.mp4'), crf=30, overwrite=True)
-        assert(result.vf.exists())
-        assert(len(result.stdout) > 0)
-        
-        print('splicing')
-        result = vf.ffmpeg.splice(
-            output_fname=td('totk_spliced.mp4'), 
-            start_time=datetime.timedelta(seconds=0), 
-            end_time=datetime.timedelta(seconds=5),
-            overwrite=True
-        )
-        assert(result.vf.exists())
-        assert(len(result.stdout) > 0)
+        result = vf.ffmpeg(output=ffoutput(td('totk_compressed.mp4'), c_v='libx264', crf=30, y=True)).run()
+        assert(result.output_file.exists())
+        assert(len(result.output) > 0)
 
-        print('cropping')
-        result = vf.ffmpeg.crop(
-            output_fname=td('totk_cropped.mp4'), 
-            topleft_point=(0,0),
-            size=(vf.probe().video.width//2, vf.probe().video.height//2),
-            overwrite=True
-        )
-        assert(result.vf.exists())
-        assert(len(result.stdout) > 0)
+        print('splicing')
+        result = vf.ffmpeg(
+            input_args=FFInputArgs(ss='0', to='5'),
+            output=ffoutput(td('totk_spliced.mp4'), y=True),
+        ).run()
+        assert(4.5 <= probe(result.output_file).duration <= 5.5)
 
         print('making thumb')
-        result = vf.ffmpeg.make_thumb(
-            output_fname=td('totk_thumb.jpg'), 
-            time_point=0.5,
-            height=100,
-            overwrite=True
-        )
-        assert(result.fp.exists())
-        assert(len(result.stdout) > 0)
+        result = vf.ffmpeg(
+            input_args=FFInputArgs(ss='0.5'),
+            output=ffoutput(td('totk_thumb.jpg'), v_f='scale=-1:100', vframes=1, y=True),
+        ).run()
+        assert(result.output_file.exists())
 
 
 def test_ffmpeg_lowlevel():
@@ -118,7 +102,6 @@ def test_ffmpeg_lowlevel():
             time_point_sec=0.5,
             height=100,
             overwrite=True,
-            framerate=10,
         )
         assert(result.output_file.exists())
         assert(len(result.output) > 0)
@@ -129,21 +112,14 @@ def test_ffmpeg_lowlevel():
         result = mediatools.ffmpeg.make_animated_thumb(
             input_fname=fp,
             output_fname=td('totk_thumb_animated.gif'), 
-            vframes = 10,
-            framerate=1,
-            #time_point_sec=0.5,
+            fps=5,
+            target_period=2,
             height=100,
             overwrite=True
         )
         assert(result.output_file.exists())
         assert(len(result.output) > 0)
 
-
-
-        print('output folder:', tempdir)
-        print('waiting')
-        import time
-        time.sleep(180)
 
 
 # Comprehensive FFMPEG Class Tests using ffinput and ffoutput functions
@@ -222,7 +198,7 @@ def test_ffmpeg_video_scaling(test_video, temp_output_dir):
     original_probe = probe(test_video)
     
     # Scale video to a different size (maintain portrait aspect ratio)
-    target_width, target_height = 240, 427  # Half the original size
+    target_width, target_height = 240, 428  # Half the original size; libx264 needs even dimensions
     cmd = FFMPEG(
         inputs=[ffinput(test_video)],
         outputs=[ffoutput(output_path, v_f=f"scale={target_width}:{target_height}", c_v="libx264", y=True)]
@@ -332,7 +308,7 @@ def test_ffmpeg_multiple_outputs(test_video, temp_output_dir):
         inputs=[ffinput(test_video)],
         outputs=[
             ffoutput(output_high, v_f="scale=480:854", c_v="libx264", b_v="2M", y=True),  # Original size
-            ffoutput(output_low, v_f="scale=240:427", c_v="libx264", b_v="1M", y=True)   # Half size
+            ffoutput(output_low, v_f="scale=240:428", c_v="libx264", b_v="1M", y=True)   # Half size, rounded to even
         ]
     )
     
@@ -349,7 +325,7 @@ def test_ffmpeg_multiple_outputs(test_video, temp_output_dir):
     assert probe_high.video.width == 480
     assert probe_high.video.height == 854
     assert probe_low.video.width == 240
-    assert probe_low.video.height == 427
+    assert probe_low.video.height == 428
     
     # Both should have similar durations
     original_probe = probe(test_video)

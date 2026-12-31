@@ -180,9 +180,12 @@ def test_transcribe_request_accepts_supported_containers_and_normalizes_language
     )
     assert request.language == "en"
 
-    for video in ("/gallery/clip.avi", "clip.mp4", "/gallery/clip"):
+    for video in ("clip.mp4", "/gallery/clip"):
         with pytest.raises(ValueError):
             TranscribeRequest(video=video)
+    assert TranscribeRequest(video="/gallery/clip.avi").embed is False
+    with pytest.raises(ValueError):
+        TranscribeRequest(video="/gallery/clip.avi", embed=True)
     with pytest.raises(ValueError):
         TranscribeRequest(video="/gallery/clip.mp4", language=" ")
     with pytest.raises(ValueError):

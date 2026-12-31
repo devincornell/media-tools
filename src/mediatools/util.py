@@ -129,7 +129,7 @@ def format_memory(num_bytes: int, decimals: int = 2):
     elif num_bytes >= 1e6:
         return f'{num_bytes/1e6:0.{decimals}f} MB'
     elif num_bytes >= 1e3:
-        return f'{num_bytes*1e3:0.{decimals}f} kB'
+        return f'{num_bytes/1e3:0.{decimals}f} kB'
     else:
         return f'{num_bytes:0.{decimals}f} Bytes'
 

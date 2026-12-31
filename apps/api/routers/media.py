@@ -7,12 +7,19 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
-from mediatools.application.media_jobs.transcribe import WHISPER_TRACK_TITLE
-from mediatools.contracts import ErrorResponse, SubtitleTrack, SubtitleTrackPage
+from mediatools.contracts import (
+    CombinedTranscripts,
+    ErrorResponse,
+    SubtitleTrack,
+    SubtitleTrackPage,
+    TranscriptsRequest,
+)
 from mediatools.video.ffmpeg import FFMPEGError
 from mediatools.video.subtitles import (
+    WHISPER_TRACK_TITLE,
     cues_to_webvtt,
     discover_subtitle_tracks,
+    preferred_track,
 )
 from mediatools.video.subtitles import (
     extract_webvtt as extract_webvtt_sync,
@@ -51,16 +58,6 @@ def _subtitle_tracks(video: Path) -> list[SubtitleTrack]:
     return discover_subtitle_tracks(video)
 
 
-def _preferred_subtitle_index(tracks: list[SubtitleTrack]) -> int | None:
-    for track in tracks:
-        if track.title.startswith(WHISPER_TRACK_TITLE):
-            return track.index
-    for track in tracks:
-        if track.is_default:
-            return track.index
-    return tracks[0].index if tracks else None
-
-
 def _whisper_subtitle_index(video: Path) -> int | None:
     for track in _subtitle_tracks(video):
         if track.title.startswith(WHISPER_TRACK_TITLE):
@@ -97,7 +94,7 @@ async def subtitle_tracks_endpoint(
     gallery: GalleryDep,
     response: Response,
 ) -> SubtitleTrackPage:
-    """List extractable text subtitle tracks embedded in one video."""
+    """List a video's stored transcripts, or its embedded text subtitle tracks if it was not indexed yet."""
     video = gallery.media_file(video_path)
     response.headers["Cache-Control"] = "no-store"
     tracks, _ = await _available_subtitle_tracks(video_path, video, gallery)
@@ -110,7 +107,7 @@ async def subtitle_endpoint(
     gallery: GalleryDep,
     stream: int | None = None,
 ) -> Response:
-    """Extract an embedded text subtitle track as browser-compatible WebVTT."""
+    """Return a stored transcript, or an embedded text subtitle track, as browser-compatible WebVTT."""
     video = gallery.media_file(video_path)
     tracks, stored_in_database = await _available_subtitle_tracks(
         video_path, video, gallery
@@ -118,7 +115,8 @@ async def subtitle_endpoint(
     available_indexes = {track.index for track in tracks}
     if stream is not None and stream not in available_indexes:
         raise HTTPException(status_code=404, detail="Subtitle track not found.")
-    stream_index = stream if stream is not None else _preferred_subtitle_index(tracks)
+    preferred = preferred_track(tracks)
+    stream_index = stream if stream is not None or preferred is None else preferred.index
     if stream_index is None:
         raise HTTPException(
             status_code=404, detail="This video has no extractable text subtitle track."
@@ -139,6 +137,12 @@ async def subtitle_endpoint(
         media_type="text/vtt",
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.post("/api/transcripts", responses={404: {"model": ErrorResponse}})
+async def combined_transcripts_endpoint(body: TranscriptsRequest, gallery: GalleryDep) -> CombinedTranscripts:
+    '''Combine the stored transcripts of videos, and of all videos beneath folders, into one text.'''
+    return await gallery.combined_transcripts(body.paths)
 
 
 @router.get("/thumb/{file_hash}", response_class=FileResponse)

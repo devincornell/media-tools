@@ -1,5 +1,5 @@
 /* Turns a compiled ffstudio graph plus chosen files into the `items` of POST /api/studio/run.
- * Shared by the ffstudio run dialog and the jobs page.
+ * Shared by the ffstudio run dialog and jobform.js.
  *
  *   StudioRun.buildItems(compiled, inputs, outputs, graphName)
  *     compiled:  CompileView from POST /api/studio/compile

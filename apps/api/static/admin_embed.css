@@ -12,7 +12,3 @@ html.admin-embed > body > .page {
 html.admin-embed > body > .page-head {
     margin-top: 0;
 }
-
-html.admin-embed .jm-overlay {
-    z-index: 20;
-}

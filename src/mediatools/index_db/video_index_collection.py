@@ -26,6 +26,7 @@ from ..util import format_memory, format_time, fname_to_title, fname_to_id
 
 from ..file_stat_result import FileStatResult
 from ..contracts import SubtitleTrack
+from ..video.subtitles import WHISPER_TRACK_TITLE
 
 from .util import index_hash_func, path_prefix_regex
 
@@ -74,6 +75,23 @@ class VideoIndexCollection:
         if doc is None:
             raise VideoFileNotFoundError(f'Video file with hash not found: {file_hash}')
         return VideoIndexDoc.model_validate(doc) # Pydantic v2 model validation
+
+    async def find_many(self, file_hashes: typing.Collection[str], with_cues: bool = False) -> dict[str, VideoIndexDoc]:
+        '''Documents by hash, without the text of their subtitles unless `with_cues`. WebVTT is always left out.'''
+        if not file_hashes:
+            return {}
+        projection: dict[str, typing.Any] = {'subtitle_tracks.webvtt': 0, 'whisper_track.webvtt': 0}
+        if not with_cues:
+            # Whether the Whisper track has any cue tells if speech was found.
+            projection |= {'subtitle_tracks.cues': 0, 'whisper_track.cues': {'$slice': 1}}
+        cursor = self._collection.find({'file_hash': {'$in': list(file_hashes)}}, projection=projection)
+        docs: dict[str, VideoIndexDoc] = {}
+        async for doc in cursor:
+            try:
+                docs[doc['file_hash']] = VideoIndexDoc.model_validate(doc)
+            except pydantic.ValidationError:
+                continue
+        return docs
 
     async def durations(self, file_hashes: typing.Collection[str]) -> dict[str, float]:
         '''Durations in seconds by hash, for the given hashes that are indexed with a known duration.'''
@@ -150,6 +168,15 @@ class VideoIndexCollection:
         if result.matched_count == 0:
             raise VideoFileNotFoundError(f"Video file with hash not found: {file_hash}")
     
+    async def set_whisper_track(self, file_hash: str, track: SubtitleTrack) -> None:
+        """Store a Whisper transcript apart from the embedded tracks, which are replaced whenever they are re-read."""
+        result = await self._collection.update_one(
+            {"file_hash": file_hash},
+            {"$set": {"whisper_track": track.model_dump(mode="json")}},
+        )
+        if result.matched_count == 0:
+            raise VideoFileNotFoundError(f"Video file with hash not found: {file_hash}")
+
     async def scan_recursive(self, mdir: MediaDir, verbose: bool = False) -> None:
         '''Recursively insert VideoIndexDocs for all video files in the given MediaDir.'''
         video_files = list(mdir.all_videos())
@@ -182,6 +209,7 @@ class VideoIndexDoc(pydantic.BaseModel):
     subtitle_tracks: list[SubtitleTrack] = Field(default_factory=list)
     subtitles_indexed: bool = False
     subtitles_indexed_at: datetime | None = None
+    whisper_track: SubtitleTrack | None = None  # without cues: transcribed, but no speech was found
     created_at: datetime = Field(default_factory=datetime.now)
 
     @classmethod
@@ -208,6 +236,15 @@ class VideoIndexDoc(pydantic.BaseModel):
     def tags(self) -> dict[str, str|int|float|bool|None]:
         '''Return the tags from the meta field, or an empty list if not present.'''
         return self.probe.tags
+
+    @property
+    def transcript_tracks(self) -> list[SubtitleTrack]:
+        '''Embedded subtitle tracks, plus the stored Whisper transcript unless it is embedded as well.'''
+        if self.whisper_track is None or not self.whisper_track.cues:
+            return self.subtitle_tracks
+        if any(track.title.startswith(WHISPER_TRACK_TITLE) and track.cues for track in self.subtitle_tracks):
+            return self.subtitle_tracks
+        return [*self.subtitle_tracks, self.whisper_track]
     
 
 class VideoIndexCreationTimeProjection(BaseModel):

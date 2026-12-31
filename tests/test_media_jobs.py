@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import datetime
 import os
 import shutil
@@ -16,14 +15,13 @@ import pymongo
 import pytest
 
 from apps.api.composition import Services, build_services
-from apps.api.settings import OldSettings, ServerConfig, Settings
+from apps.api.settings import ServerConfig, Settings
 from mediatools.ai.transcribe import TranscriptionResult, TranscriptionSegment
 from mediatools.application import (
     DirectoryNotIndexedError,
     InvalidJobRequestError,
     LibraryConflictError,
 )
-from mediatools.application.library_setup import LibrarySetupError
 from mediatools.contracts import (
     CleanupRequest,
     CompilationRequest,
@@ -102,10 +100,37 @@ def tree(tmp_path: Path, video_cache: dict[str, Path]) -> dict[str, Path]:
 
 
 def settings_for(tree: dict[str, Path], db_name: str, **extra: object) -> Settings:
-    folders = {
-        "site_root_path": tree["root"], "site_thumb_path": tree["thumbs"], "site_copy_source_roots": [tree["incoming"]],
+    startup = {
+        k: v for k, v in extra.items()
+        if k in {"site_run_worker", "site_port", "site_allowed_roots", "site_library_roots", "gemini_api_key"}
     }
-    return Settings(site_mongodb_url=MONGO_URL, site_database_name=db_name, **{**folders, **extra})
+    return Settings(site_mongodb_url=MONGO_URL, site_database_name=db_name, **startup)
+
+
+async def configure_services(services: Services, tree: dict[str, Path], extra: dict[str, object]) -> None:
+    values: dict[str, object] = {
+        "thumb_path": str(tree["thumbs"]),
+        "copy_source_roots": [str(tree["incoming"])],
+    }
+    for setting, old in {
+        "thumb_path": "site_thumb_path",
+        "max_clip_duration": "site_max_clip_duration",
+        "copy_source_roots": "site_copy_source_roots",
+        "worker_concurrency": "site_worker_concurrency",
+        "job_lease_seconds": "site_job_lease_seconds",
+        "flow_cache_path": "site_flow_cache_path",
+    }.items():
+        if old in extra:
+            raw = extra[old]
+            if setting == "copy_source_roots":
+                assert isinstance(raw, list)
+                values[setting] = [str(path) for path in raw]
+            elif isinstance(raw, Path):
+                values[setting] = str(raw)
+            else:
+                values[setting] = raw
+    await services.settings_admin.update(SettingsUpdate(**values))  # type: ignore[arg-type]
+    await services.library_admin.add(LibraryAddRequest(path=str(tree["root"]), name="media", scan=False))
 
 
 def run_services(
@@ -118,7 +143,9 @@ def run_services(
         client: pymongo.AsyncMongoClient = pymongo.AsyncMongoClient(MONGO_URL)
         try:
             config = ServerConfig.from_settings(settings_for(tree, db_name, **extra))
-            await body(await build_services(config, client[db_name]), client, db_name)
+            services = await build_services(config, client[db_name])
+            await configure_services(services, tree, extra)
+            await body(services, client, db_name)
         finally:
             await client.drop_database(db_name)
             await client.aclose()
@@ -173,7 +200,7 @@ def test_reindex_subdir_tracks_stale_and_siblings(tree: dict[str, Path]):
     run_services(tree, body)
 
 
-def test_reindex_can_store_subtitles_in_video_index(
+def test_reindex_always_stores_embedded_subtitles(
     tree: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ):
     track = SubtitleTrack(
@@ -198,7 +225,7 @@ def test_reindex_can_store_subtitles_in_video_index(
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         status, out = await submit_and_run(
             s,
-            ReindexRequest(path=".", extract_subtitles=True, subtitle_workers=2),
+            ReindexRequest(path=".", extract_subtitles=False, subtitle_workers=2),
         )
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert out["result"]["subtitles"] == {
@@ -222,7 +249,7 @@ def test_reindex_can_store_subtitles_in_video_index(
         assert indexed == [track]
 
         status, out = await submit_and_run(
-            s, ReindexRequest(path=".", extract_subtitles=True)
+            s, ReindexRequest(path=".")
         )
         assert status is JobStatus.SUCCEEDED
         assert out["result"]["subtitles"]["extracted"] == 0
@@ -234,7 +261,7 @@ def test_reindex_can_store_subtitles_in_video_index(
             if path.is_file() and path.suffix.lower() in {".mp4", ".mkv"}:
                 os.utime(path, (future, future))
         status, out = await submit_and_run(
-            s, ReindexRequest(path=".", extract_subtitles=True)
+            s, ReindexRequest(path=".")
         )
         assert status is JobStatus.SUCCEEDED
         assert out["result"]["subtitles"]["extracted"] == 5
@@ -841,7 +868,12 @@ def test_compilation_validation(tree: dict[str, Path]):
 
 def test_optical_flow_job_caches_and_resumes(tree: dict[str, Path]):
     video = str(tree["root"] / "trip" / "x.mp4")  # 12 frames, so 11 frame pairs
-    flow = {"video": video, "algorithm": "dis", "dis_preset": "ultrafast"}
+    flow = {
+        "video": video,
+        "algorithm": "dis",
+        "dis_preset": "ultrafast",
+        "cache_flow": True,
+    }
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         # Cache only: no outputs, so nothing is rendered and nothing is rescanned.
@@ -849,7 +881,8 @@ def test_optical_flow_job_caches_and_resumes(tree: dict[str, Path]):
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert out["result"] == {
             "video": video, "algorithm": "dis", "pairs": 5, "flows_cached": 0, "flows_computed": 5,
-            "frames_written": 0, "overlay_output": None, "particles_output": None,
+            "frames_written": 0, "cache_flow": True,
+            "overlay_output": None, "particles_output": None,
         }
         assert out["view"].kind == "optical_flow" and out["view"].target == "."
         assert len(list(tree["flow_cache"].glob("x-*/*.npy"))) == 5
@@ -885,6 +918,22 @@ def test_optical_flow_job_caches_and_resumes(tree: dict[str, Path]):
             **flow, particles_output="media/flow/particles.mp4", overwrite=True,
         ))
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+
+        # The default temporary workspace recomputes flow without changing or reading the persistent cache.
+        cached_files = {path for path in tree["flow_cache"].rglob("*.npy")}
+        status, out = await submit_and_run(s, OpticalFlowRequest(
+            video=video,
+            algorithm="dis",
+            dis_preset="ultrafast",
+            particles_output="media/transient/particles.mp4",
+            particle_count=100,
+            particle_height=32,
+        ))
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert out["result"]["cache_flow"] is False
+        assert (out["result"]["flows_cached"], out["result"]["flows_computed"]) == (0, 11)
+        assert {path for path in tree["flow_cache"].rglob("*.npy")} == cached_files
+        assert (tree["root"] / "transient" / "particles.mp4").is_file()
 
         # A different setting is a different cache; --recompute redoes the cached pairs.
         status, out = await submit_and_run(s, OpticalFlowRequest(**{**flow, "dis_preset": "fast"}, max_frames=2))
@@ -991,7 +1040,7 @@ def test_transcribe_job_embeds_subtitles_without_duplicate_tracks(
     )
 
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
-        request = TranscribeRequest(video=video, model="base")
+        request = TranscribeRequest(video=video, model="base", embed=True)
         status, out = await submit_and_run(s, request)
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
         assert out["view"].kind == "transcribe" and out["view"].target == "media/trip"
@@ -1081,6 +1130,7 @@ def test_transcribe_directory_job_reuses_model_and_includes_subdirectories(
             directory=str(directory),
             recursive=True,
             model="base",
+            embed=True,
         )
         status, out = await submit_and_run(s, request)
         assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
@@ -1097,6 +1147,148 @@ def test_transcribe_directory_job_reuses_model_and_includes_subdirectories(
             assert len(
                 [stream for stream in probe["streams"] if stream["codec_type"] == "subtitle"]
             ) == 1
+
+    run_services(tree, body)
+
+
+def test_concurrent_transcribe_jobs_share_one_model_and_alternate(
+    tree: dict[str, Path], monkeypatch: pytest.MonkeyPatch,
+):
+    root = tree["root"]
+    long, short = root / "long", root / "short"
+    for i, folder in enumerate([long, long, long, long, short]):
+        make_video(folder / f"{i}.mp4", 1.0 + i / 10)
+        subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-y", "-i", str(folder / f"{i}.mp4"), "-f", "lavfi", "-i", "sine=duration=1",
+             "-c:v", "copy", "-c:a", "aac", str(folder / f"{i}a.mp4")],
+            check=True,
+        )
+        (folder / f"{i}.mp4").unlink()
+    loads: list[str] = []
+    order: list[str] = []
+    active = 0
+
+    def fake_transcribe(model: object, video_path: Path | str, *, language: str | None) -> TranscriptionResult:
+        nonlocal active
+        active += 1
+        assert active == 1
+        order.append(Path(video_path).parent.name)
+        time.sleep(1.0)
+        active -= 1
+        return TranscriptionResult(language="en", text="", segments=[])
+
+    monkeypatch.setattr("mediatools.ai.transcribe.load_openai_whisper_model", loads.append)
+    monkeypatch.setattr("mediatools.ai.transcribe.transcribe_video_with_model", fake_transcribe)
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        first = await s.media_jobs.submit(TranscribeRequest(directory=str(long), model="base"))
+        running = [asyncio.create_task(s.worker.run_once())]
+        while not order:
+            await asyncio.sleep(0.02)
+        second = await s.media_jobs.submit(TranscribeRequest(directory=str(short), model="base"))
+        running.append(asyncio.create_task(s.worker.run_once()))
+        await asyncio.gather(*running)
+        for job in (first, second):
+            view = await s.media_jobs.get(job.id)
+            assert view.job.status == JobStatus.SUCCEEDED, view.job.error_message
+        assert loads == ["base"]
+        assert sorted(order) == ["long"] * 4 + ["short"] and order[-1] == "long"
+
+    run_services(tree, body)
+
+
+def test_transcribe_folder_fails_when_the_model_cannot_load(tree: dict[str, Path], monkeypatch: pytest.MonkeyPatch):
+    def fail(name: str) -> object:
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr("mediatools.ai.transcribe.load_openai_whisper_model", fail)
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        request = TranscribeRequest(directory=str(tree["root"] / "trip"), model="base", embed=True)
+        _, out = await submit_and_run(s, request)
+        attempt = out["view"].attempts[-1]
+        assert attempt.status == "failed" and "CUDA out of memory" in attempt.error_message
+        assert not out["result"]["skipped_files"]
+
+    run_services(tree, body)
+
+
+def test_transcribe_stores_transcripts_without_changing_files(
+    tree: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    folder = tree["root"] / "talks"
+    folder.mkdir()
+    speech, subtitled, quiet, silent = (folder / f"{n}.mp4" for n in ("speech", "subtitled", "quiet", "silent"))
+    srt = tree["incoming"] / "captions.srt"
+    srt.write_text("1\n00:00:00,100 --> 00:00:00,900\nAlready embedded\n")
+
+    def make(path: Path, frequency: int, *extra: str) -> None:
+        subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x48:rate=10",
+             "-f", "lavfi", "-i", f"sine=frequency={frequency}:duration=1", *extra, "-pix_fmt", "yuv420p", str(path)],
+            check=True,
+        )
+
+    make(speech, 300)
+    make(quiet, 500)
+    make(subtitled, 700, "-i", str(srt), "-map", "0", "-map", "1", "-map", "2", "-c:s", "mov_text")
+    make_video(silent, 1.3)
+    before = {p: p.read_bytes() for p in folder.iterdir()}
+    loads: list[str] = []
+    transcribed: list[str] = []
+
+    def fake_transcribe(model: object, video_path: Path | str, *, language: str | None) -> TranscriptionResult:
+        name = Path(video_path).name
+        transcribed.append(name)
+        segments = [] if name == "quiet.mp4" else [TranscriptionSegment(
+            id=0, start=0.0, end=0.5, text=" Spoken words ", tokens=[], compression_ratio=1.0, avg_logprob=-0.1,
+            no_speech_prob=0.1, seek=0, temperature=0.0,
+        )]
+        return TranscriptionResult(language="en", text="", segments=segments)
+
+    monkeypatch.setattr("mediatools.ai.transcribe.load_openai_whisper_model", loads.append)
+    monkeypatch.setattr("mediatools.ai.transcribe.transcribe_video_with_model", fake_transcribe)
+
+    async def cues(s: Services, name: str) -> list[list[str]]:
+        tracks = await s.gallery.indexed_subtitle_tracks(f"media/talks/{name}.mp4")
+        assert tracks is not None
+        return [[cue.text for cue in track.cues] for track in tracks]
+
+    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
+        request = TranscribeRequest(directory=str(folder), model="base")
+        status, out = await submit_and_run(s, request)
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert sorted(transcribed) == ["quiet.mp4", "speech.mp4"]
+        assert (out["result"]["already_embedded"], out["result"]["without_audio"]) == (1, 1)
+        assert out["result"]["warnings"] == []
+        assert {p: p.read_bytes() for p in folder.iterdir()} == before
+        assert await cues(s, "speech") == [["Spoken words"]]
+        assert await cues(s, "subtitled") == [["Already embedded"]]
+        assert await cues(s, "quiet") == [] and await cues(s, "silent") == []
+        page = await s.gallery.directory_page("media/talks")
+        assert {v.file_name for v in [*page.vids, *page.clips] if v.has_subtitles} == {"speech.mp4", "subtitled.mp4"}
+
+        # A second run finds everything stored, even that `quiet` has no speech, and never loads Whisper.
+        status, out = await submit_and_run(s, request)
+        assert status is JobStatus.SUCCEEDED and out["result"]["already_transcribed"] == 2
+        assert loads == ["base"] and len(transcribed) == 2
+
+        # Re-reading embedded subtitles must not drop the stored transcript.
+        await submit_and_run(s, ReindexRequest(path="media/talks", overwrite_subtitles=True))
+        assert await cues(s, "speech") == [["Spoken words"]]
+
+        # Embedding is a separate, explicit request, and applies the stored transcript.
+        status, out = await submit_and_run(s, TranscribeRequest(video=str(speech), model="base", embed=True))
+        assert status is JobStatus.SUCCEEDED, out["view"].job.error_message
+        assert out["result"]["subtitle_embedded"] is True and len(transcribed) == 2
+        streams = (await asyncio.to_thread(probe_dict, speech))["streams"]
+        assert len([st for st in streams if st["codec_type"] == "subtitle"]) == 1
+        assert await cues(s, "speech") == [["Spoken words"]]
+
+        status, out = await submit_and_run(s, TranscribeRequest(directory=str(folder), model="base", overwrite=True))
+        assert status is JobStatus.SUCCEEDED
+        assert sorted(transcribed[2:]) == ["quiet.mp4", "speech.mp4", "subtitled.mp4"]
 
     run_services(tree, body)
 
@@ -1123,11 +1315,15 @@ def test_api_end_to_end(tree: dict[str, Path]):
     from fastapi.testclient import TestClient
 
     from apps.api.main import create_app
+    from mediatools.client import GalleryClient
 
     db_name = f"test_media_api_{uuid.uuid4().hex[:8]}"
     settings = settings_for(tree, db_name)
     try:
         with TestClient(create_app(settings)) as client:
+            sdk = GalleryClient(http_client=client)
+            sdk.add_library(str(tree["root"]), "media", scan=False)
+            sdk.update_settings(thumb_path=str(tree["thumbs"]), copy_source_roots=[str(tree["incoming"])])
             assert "text/html" in client.get("/jobs").headers["content-type"]
             assert client.get("/api/job-config").json()["copy_source_roots"] == [str(tree["incoming"].resolve())]
             bad = client.post("/api/jobs/reindex", json={"path": "../.."})
@@ -1157,7 +1353,7 @@ def test_api_end_to_end(tree: dict[str, Path]):
             assert client.get(f"/v1/jobs/{accepted['job_id']}/logs", params={"after": "bad"}).status_code == 422
             assert client.post(f"/v1/jobs/{accepted['job_id']}/cancel").json()["status"] == "succeeded"
 
-            assert "/jobs?path=media/trip" in client.get("/page/media/trip").text
+            assert "JobsPanel.mount(" in client.get("/page/media/trip").text
     finally:
         pymongo.MongoClient(MONGO_URL).drop_database(db_name)
 
@@ -1271,13 +1467,13 @@ def test_move_source_holding_a_library_is_refused(tree: dict[str, Path]):
     run_services(tree, body)
 
 
-def test_initial_root_is_added_once(tree: dict[str, Path]):
+def test_removed_library_stays_removed(tree: dict[str, Path]):
     async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
         config = ServerConfig.from_settings(settings_for(tree, db))
         assert [r.name for r in s.libraries.items] == ["media"]
         await s.library_admin.remove("media")
         restarted = await build_services(config, client[db])
-        assert restarted.libraries.items == ()  # removing it survives a restart
+        assert restarted.libraries.items == ()
         await restarted.library_admin.add(LibraryAddRequest(path=str(tree["root"]), name="Home", scan=False))
 
         await s.libraries.refresh()  # what every request does: changes made by another process apply
@@ -1314,11 +1510,10 @@ def test_single_root_database_is_upgraded_once(tree: dict[str, Path]):
             ).model_dump(by_alias=True))
 
             config = ServerConfig.from_settings(settings_for(tree, name))
-            with pytest.raises(LibrarySetupError, match="SITE_ROOT_PATH"):
-                await build_services(dataclasses.replace(config, old_settings=OldSettings()), db)
-
-            await build_services(config, db)
-            services = await build_services(config, db)  # a second start changes nothing more
+            services = await build_services(config, db)
+            assert services.libraries.items == ()
+            await services.library_admin.add(LibraryAddRequest(path=str(tree["root"]), name="media", scan=False))
+            services = await build_services(config, db)
 
             # A folder that already had the library's name is still told apart from an upgraded path.
             assert set(await services.folder_favorites.list_all()) == {"media/trip", "media/media/trip"}
@@ -1350,6 +1545,7 @@ def test_library_http_api(tree: dict[str, Path], films: Path):
         with TestClient(app) as client:
             assert "text/html" in client.get("/libraries?add=1").headers["content-type"]
             sdk = GalleryClient(http_client=client)
+            sdk.add_library(str(tree["root"]), "media", scan=False)
             assert [lib.name for lib in sdk.list_libraries()] == ["media"]
             for bad, status in [
                 ({"path": "/etc"}, 422), ({"path": str(films / "nope")}, 422), ({"path": str(films), "name": "a/b"}, 422),
@@ -1371,32 +1567,15 @@ def test_library_http_api(tree: dict[str, Path], films: Path):
 # Settings stored in the database
 # ---------------------------------------------------------------------------
 
-def test_old_settings_are_imported_on_the_first_start_only(tree: dict[str, Path], films: Path):
-    async def body(s: Services, client: pymongo.AsyncMongoClient, db: str) -> None:
-        assert s.settings.thumb_path == tree["thumbs"].resolve() and s.settings.max_clip_duration == 7
-        assert s.settings.copy_source_roots == (tree["incoming"].resolve(),)
-        await s.settings_admin.update(SettingsUpdate(max_clip_duration=9))
-
-        config = ServerConfig.from_settings(settings_for(
-            tree, db, site_root_path=films, site_thumb_path=tree["root"] / "missing", site_max_clip_duration=1,
-        ))
-        restarted = await build_services(config, client[db])  # not even validated any more
-        assert restarted.settings.max_clip_duration == 9 and restarted.settings.thumb_path == tree["thumbs"].resolve()
-        assert [r.name for r in restarted.libraries.items] == ["media"]
-
-    run_services(tree, body, site_max_clip_duration=7)
-
-
-def test_failed_first_start_can_be_repeated(tree: dict[str, Path]):
+def test_new_database_starts_unconfigured(tree: dict[str, Path]):
     async def main() -> None:
         name = f"test_media_jobs_{uuid.uuid4().hex[:8]}"
         client: pymongo.AsyncMongoClient = pymongo.AsyncMongoClient(MONGO_URL)
         try:
-            bad = ServerConfig.from_settings(settings_for(tree, name, site_thumb_path=tree["root"] / "missing"))
-            with pytest.raises(FileNotFoundError, match="SITE_THUMB_PATH"):
-                await build_services(bad, client[name])
             services = await build_services(ServerConfig.from_settings(settings_for(tree, name)), client[name])
-            assert services.settings.thumb_path == tree["thumbs"].resolve() and len(services.libraries.items) == 1
+            assert services.libraries.items == ()
+            assert services.settings.copy_source_roots == ()
+            assert services.settings.values == services.settings.values.__class__()
         finally:
             await client.drop_database(name)
             await client.aclose()
@@ -1457,6 +1636,7 @@ def test_settings_and_database_http_api(tree: dict[str, Path]):
             old_libraries = client.get("/libraries?add=1", follow_redirects=False)
             assert old_libraries.headers["location"] == "/admin?add=1#libraries"
             sdk = GalleryClient(http_client=client)
+            sdk.add_library(str(tree["root"]), "media", scan=False)
             assert sdk.update_settings(max_clip_duration=12, gemini_api_key="top-secret").values.max_clip_duration == 12
             assert sdk.get_settings().gemini_api_key_source == "settings"
             assert client.get("/api/studio/ai/status").json()["enabled"] is True

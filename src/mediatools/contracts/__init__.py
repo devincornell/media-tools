@@ -1,5 +1,6 @@
 from .browser import FileEntry, FolderFiles, FolderNode, FolderTree
 from .gallery import (
+    CombinedTranscripts,
     DirectoryPage,
     ErrorResponse,
     FavoriteState,
@@ -12,6 +13,7 @@ from .gallery import (
     SubtitleCue,
     SubtitleTrack,
     SubtitleTrackPage,
+    TranscriptsRequest,
     VideoSummary,
 )
 from .jobs import (
@@ -43,10 +45,23 @@ from .libraries import (
     LibraryRemoved,
     LibraryView,
 )
+from .playlists import (
+    PlaylistAdded,
+    PlaylistAddRequest,
+    PlaylistCreateRequest,
+    PlaylistItem,
+    PlaylistList,
+    PlaylistOrderRequest,
+    PlaylistRemoveRequest,
+    PlaylistSummary,
+    PlaylistUpdateRequest,
+    PlaylistView,
+)
 from .settings import (
     CollectionView,
     DatabaseView,
     DocumentPage,
+    FlowCacheClearView,
     ServerInfo,
     SettingsUpdate,
     SettingsValues,
@@ -76,6 +91,7 @@ __all__ = [
     "ErrorResponse",
     "FavoriteState",
     "FileEntry",
+    "FlowCacheClearView",
     "FolderFavoriteState",
     "FolderFiles",
     "FolderNode",
@@ -101,6 +117,16 @@ __all__ = [
     "OpticalFlowRequest",
     "PathList",
     "PathTelemetrySummary",
+    "PlaylistAddRequest",
+    "PlaylistAdded",
+    "PlaylistCreateRequest",
+    "PlaylistItem",
+    "PlaylistList",
+    "PlaylistOrderRequest",
+    "PlaylistRemoveRequest",
+    "PlaylistSummary",
+    "PlaylistUpdateRequest",
+    "PlaylistView",
     "ReindexRequest",
     "ServerInfo",
     "SettingsUpdate",

@@ -961,6 +961,7 @@ def test_render_job_end_to_end(studio_root: Path, tmp_path: Path):
 
     from apps.api.composition import build_services
     from apps.api.settings import ServerConfig, Settings
+    from mediatools.contracts import LibraryAddRequest, SettingsUpdate
     from mediatools.contracts.studio import StudioRunRequest
 
     thumbs = tmp_path / "thumbs"
@@ -971,9 +972,11 @@ def test_render_job_end_to_end(studio_root: Path, tmp_path: Path):
         client: pymongo.AsyncMongoClient = pymongo.AsyncMongoClient(MONGO_URL)
         try:
             config = ServerConfig.from_settings(Settings(
-                site_root_path=studio_root, site_thumb_path=thumbs, site_mongodb_url=MONGO_URL, site_database_name=db_name,
+                site_mongodb_url=MONGO_URL, site_database_name=db_name,
             ))
             services = await build_services(config, client[db_name])
+            await services.settings_admin.update(SettingsUpdate(thumb_path=str(thumbs)))
+            await services.library_admin.add(LibraryAddRequest(path=str(studio_root), name="media", scan=False))
             accepted = await services.studio.run(StudioRunRequest.model_validate({
                 "graph": SIMPLE, "items": [{"inputs": {"in": "media/clips/a.mp4"}, "outputs": {"out": "media/renders/a-half.mp4"}}],
             }))

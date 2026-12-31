@@ -1,23 +1,27 @@
-"""Whisper transcription job that embeds soft subtitles in a gallery video."""
+"""Whisper transcription job: stores transcripts in the media index and, on request, embeds them in the videos."""
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import os
 from pathlib import Path
 from typing import Any, cast
 
 from ...ai.transcribe import TranscriptionResult
-from ...contracts import TranscribeRequest
-from ...jobs import JobContext, PermanentJobError
+from ...constants import VIDEO_FILE_EXTENSIONS
+from ...contracts import SubtitleCue, SubtitleTrack, TranscribeRequest
+from ...index_db import VideoFileNotFoundError, VideoIndexDoc, index_hash_func
+from ...jobs import JobCanceled, JobContext, PermanentJobError
+from ...jobs.repository import LeaseLostError
 from ...video.ffmpeg import FFMPEGError, ffinput, ffmpeg, ffoutput
 from ...video.ffmpeg.core.errors import ProbeError
 from ...video.ffmpeg.core.probe import probe_dict
+from ...video.subtitles import STORED_TRANSCRIPT_INDEX, WHISPER_TRACK_TITLE, cues_to_srt
 from ..errors import PathOutsideRootError
 from ..paths import resolve_allowed_source
 from .handlers import Result, _Base
 
-WHISPER_TRACK_TITLE = "Mediatools Whisper transcription"
 SUPPORTED_SUFFIXES = {".mp4", ".mov", ".mkv"}
 
 
@@ -82,7 +86,7 @@ def embed_subtitles(
     maps.append("1:0")
     new_subtitle_index = len(subtitles) - removed
     codec = subtitle_codec_for(video)
-    title = f"{WHISPER_TRACK_TITLE} ({model})"
+    title = _track_title(model)
     output_args = [
         ("c", "copy"),
         ("c:s", codec),
@@ -110,153 +114,272 @@ def embed_subtitles(
     os.replace(temporary_output, video)
 
 
+def _track_title(model: str) -> str:
+    return f"{WHISPER_TRACK_TITLE} ({model})"
+
+
+def whisper_track(result: TranscriptionResult, model: str) -> SubtitleTrack:
+    """The transcript as a subtitle track that only exists in the database."""
+    return SubtitleTrack(
+        index=STORED_TRANSCRIPT_INDEX,
+        title=_track_title(model),
+        language=result.language,
+        codec="whisper",
+        is_default=False,
+        is_forced=False,
+        cues=[
+            SubtitleCue(start=max(0, s.start), end=max(0, s.end), text=s.text.strip())
+            for s in result.segments
+            if s.text.strip()
+        ],
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class _Work:
+    """A video to process, with the stored transcript to embed if Whisper doesn't have to run again."""
+
+    source: Path
+    file_hash: str
+    stored: SubtitleTrack | None = None
+
+
+class _ModelLoadError(Exception):
+    """Whisper can't be loaded, which fails the whole job rather than only the video it was needed for."""
+
+
 class TranscribeHandler(_Base):
-    """Run Whisper once and embed timed subtitles in one or more gallery videos."""
+    """Transcribe gallery videos into the media index; only `embed` requests modify the video files."""
 
     async def execute(self, job_id: str, ctx: JobContext) -> str | None:
         req = await self._load(job_id, TranscribeRequest)
-        target, videos = self._videos(req)
-        if not videos:
-            raise PermanentJobError(
-                "No MP4, MOV, or MKV videos were found in the selected source.",
-                code="no_videos",
-            )
-        async with self._locked(ctx, [target], exclusive=True):
-            result = await self._run(job_id, videos, req, ctx)
-            result["reindex"] = await self._reindex(target, ctx, 95, 100)
-            await self.deps.records.set_result(job_id, result)
+        target = self._source(req)
+        if req.embed:
+            async with self._locked(ctx, [target], exclusive=True):
+                result = await self._run(job_id, req, ctx)
+                result["reindex"] = await self._reindex(target, ctx, 95, 100)
+        else:
+            # Scan first: transcripts are stored on indexed videos, and embedded subtitles make Whisper unnecessary.
+            async with self._locked(ctx, [target], exclusive=True):
+                reindex = await self._reindex(target, ctx, 0, 5)
+            async with self._locked(ctx, [target], exclusive=False):
+                result = await self._run(job_id, req, ctx)
+            result["reindex"] = reindex
+        await self.deps.records.set_result(job_id, result)
         return None
 
-    async def _run(
-        self,
-        job_id: str,
-        videos: list[Path],
-        req: TranscribeRequest,
-        ctx: JobContext,
-    ) -> Result:
-        from ...ai.transcribe import (
-            load_openai_whisper_model,
-            transcribe_video_with_model,
-        )
-
+    async def _run(self, job_id: str, req: TranscribeRequest, ctx: JobContext) -> Result:
+        videos = self._videos(req)
+        if not videos:
+            raise PermanentJobError(
+                "No supported videos were found in the selected source.",
+                code="no_videos",
+            )
         record = await self.deps.records.get(job_id)
         saved = dict(record.result) if record is not None and record.result else {}
         completed = set(cast(list[str], saved.get("completed_files", [])))
-        warnings = list(cast(list[str], saved.get("warnings", [])))
-        pending = cast(str | None, saved.get("pending_file"))
-        if pending and pending not in completed:
-            pending_path = self._target(pending)
-            try:
-                embedded = pending_path.is_file() and await asyncio.to_thread(
-                    has_whisper_subtitles, pending_path
-                )
-            except (OSError, ProbeError) as error:
-                embedded = False
-                ctx.log(
-                    f"Could not verify the pending subtitle track for {pending}: "
-                    f"{type(error).__name__}: {error}"
-                )
-            if embedded:
-                completed.add(pending)
-                ctx.log(f"Recovered completed subtitle embedding for {pending}")
+        if recovered := await self._recover_pending(saved, completed, ctx):
+            completed.add(recovered)
 
         result: Result = {
             "video": req.video,
             "directory": req.directory,
             "recursive": req.recursive,
             "model": req.model,
+            "embed": req.embed,
             "files": len(videos),
             "completed_files": sorted(completed),
             "skipped_files": list(cast(list[str], saved.get("skipped_files", []))),
             "segments": int(saved.get("segments", 0)),
-            "warnings": warnings,
+            "warnings": list(cast(list[str], saved.get("warnings", []))),
             "pending_file": None,
         }
-        for key in ("language", "subtitle_codec", "subtitle_embedded"):
+        for key in ("language", "subtitle_codec"):
             if key in saved:
                 result[key] = saved[key]
         finished = completed | set(cast(list[str], result["skipped_files"]))
-        remaining = [video for video in videos if self._rel(video) not in finished]
-        if not remaining:
-            ctx.log(f"All {len(videos)} videos were completed by an earlier attempt")
-            await ctx.checkpoint(95, "Rescanning completed transcriptions", force=True)
-            self._set_single_file_result(result, videos, req)
-            await self.deps.records.set_result(job_id, result)
-            return result
-
-        ctx.log(
-            f"Loading Whisper model {req.model} for {len(remaining)} "
-            f"remaining video{'s' if len(remaining) != 1 else ''}"
+        work = await self._plan(
+            [video for video in videos if self._rel(video) not in finished], req, result, ctx
         )
-        await ctx.checkpoint(2, f"Loading Whisper {req.model}", force=True)
-        try:
-            model = await asyncio.to_thread(load_openai_whisper_model, req.model)
-        except ImportError as e:
-            raise PermanentJobError(
-                f"Transcription needs the 'transcribe' extra on the worker "
-                f"(pip install 'mediatools[transcribe]'): {e}",
-                code="missing_dependency",
-            ) from e
+        await self.deps.records.set_result(job_id, result)
 
-        for index, source in enumerate(remaining, start=1):
-            rel = self._rel(source)
-            lo = 5 + (index - 1) * 90 / len(remaining)
-            hi = 5 + index * 90 / len(remaining)
-            ctx.log(f"[{index}/{len(remaining)}] Transcribing {rel}")
-            await ctx.checkpoint(
-                lo, f"Transcribing {index}/{len(remaining)}: {rel}", force=True
-            )
-            try:
-                transcription = await asyncio.to_thread(
-                    transcribe_video_with_model,
-                    model,
-                    source,
-                    language=req.language,
-                )
-                if not transcription.segments or not transcription.to_srt():
-                    raise PermanentJobError(
-                        "Whisper produced no timed subtitle segments.",
-                        code="no_transcription",
-                    )
-
-                result["pending_file"] = rel
-                await self.deps.records.set_result(job_id, result)
-                await self._embed(job_id, source, transcription, req.model, ctx, lo, hi)
-                completed.add(rel)
-                result["completed_files"] = sorted(completed)
-                result["segments"] = int(result["segments"]) + len(
-                    transcription.segments
-                )
-                result["pending_file"] = None
-                result["language"] = transcription.language
-                result["subtitle_codec"] = subtitle_codec_for(source)
-                if req.video is not None:
-                    result["subtitle_embedded"] = True
-                await self.deps.records.set_result(job_id, result)
-                await ctx.checkpoint(hi, f"Completed {index}/{len(remaining)}: {rel}")
-            except Exception as error:
-                if req.video is not None:
+        async with self.deps.accelerator.model_user():
+            # Identical files share one index entry, so they are only transcribed once.
+            transcribed: dict[str, SubtitleTrack] = {}
+            for index, item in enumerate(work, start=1):
+                rel = self._rel(item.source)
+                lo = 5 + (index - 1) * 90 / len(work)
+                hi = 5 + index * 90 / len(work)
+                stage = f"Transcribing {index}/{len(work)}: {rel}"
+                await ctx.checkpoint(lo, stage, force=True)
+                try:
+                    track = item.stored or transcribed.get(item.file_hash)
+                    if track is not None:
+                        ctx.log(f"[{index}/{len(work)}] Using the stored transcript of {rel}")
+                    else:
+                        ctx.log(f"[{index}/{len(work)}] Transcribing {rel}")
+                        track = await self._transcribe(item, req, ctx, lo, stage)
+                        transcribed[item.file_hash] = track
+                    if req.embed:
+                        if not track.cues:
+                            raise PermanentJobError(
+                                "Whisper produced no timed subtitle segments.",
+                                code="no_transcription",
+                            )
+                        result["pending_file"] = rel
+                        await self.deps.records.set_result(job_id, result)
+                        await self._embed(job_id, item.source, track, req.model, ctx, lo, hi)
+                        result["subtitle_codec"] = subtitle_codec_for(item.source)
+                    elif not track.cues:
+                        ctx.log(f"No speech found in {rel}")
+                    completed.add(rel)
+                    result["completed_files"] = sorted(completed)
+                    result["segments"] = int(result["segments"]) + len(track.cues)
+                    result["pending_file"] = None
+                    result["language"] = track.language
+                    await self.deps.records.set_result(job_id, result)
+                    await ctx.checkpoint(hi, f"Completed {index}/{len(work)}: {rel}")
+                except _ModelLoadError as error:
+                    if isinstance(error.__cause__, ImportError):
+                        raise PermanentJobError(str(error), code="missing_dependency") from error
                     raise
-                warning = f"{rel}: {type(error).__name__}: {error}"
-                warnings.append(warning)
-                skipped_files = cast(list[str], result["skipped_files"])
-                if rel not in skipped_files:
-                    skipped_files.append(rel)
-                result["warnings"] = warnings
-                result["pending_file"] = None
-                ctx.log(f"Skipped {warning}")
-                await self.deps.records.set_result(job_id, result)
-                await ctx.checkpoint(hi, f"Skipped {index}/{len(remaining)}: {rel}")
+                except (JobCanceled, LeaseLostError):
+                    raise
+                except Exception as error:
+                    if req.video is not None:
+                        raise
+                    self._skip(result, rel, f"{type(error).__name__}: {error}", ctx)
+                    await self.deps.records.set_result(job_id, result)
+                    await ctx.checkpoint(hi, f"Skipped {index}/{len(work)}: {rel}")
 
-        self._set_single_file_result(result, videos, req)
+        if req.embed and req.video is not None:
+            result["subtitle_embedded"] = bool(completed)
         await self.deps.records.set_result(job_id, result)
         return result
+
+    async def _recover_pending(
+        self, saved: dict[str, Any], completed: set[str], ctx: JobContext
+    ) -> str | None:
+        """The file an earlier attempt was embedding when it stopped, if the subtitles did get embedded."""
+        pending = cast(str | None, saved.get("pending_file"))
+        if not pending or pending in completed:
+            return None
+        path = self._target(pending)
+        try:
+            embedded = path.is_file() and await asyncio.to_thread(has_whisper_subtitles, path)
+        except (OSError, ProbeError) as error:
+            ctx.log(
+                f"Could not verify the pending subtitle track for {pending}: "
+                f"{type(error).__name__}: {error}"
+            )
+            return None
+        if embedded:
+            ctx.log(f"Recovered completed subtitle embedding for {pending}")
+            return pending
+        return None
+
+    async def _plan(
+        self, videos: list[Path], req: TranscribeRequest, result: Result, ctx: JobContext
+    ) -> list[_Work]:
+        """Decide which videos need work, counting in `result` those that already have a transcript or have no audio."""
+        work: list[_Work] = []
+        embedded = stored = silent = 0
+        for index, source in enumerate(videos, start=1):
+            await ctx.checkpoint(None, f"Checking transcripts {index}/{len(videos)}")
+            rel = self._rel(source)
+            file_hash = await asyncio.to_thread(index_hash_func, source)
+            document: VideoIndexDoc | None
+            try:
+                document = await self.deps.index.videos.find_by_hash(file_hash)
+            except VideoFileNotFoundError:
+                document = None
+            track = document.whisper_track if document is not None and not req.overwrite else None
+            if req.embed:
+                reusable = (
+                    track is not None
+                    and bool(track.cues)
+                    and track.title == _track_title(req.model)
+                    and req.language in (None, track.language)
+                )
+                work.append(_Work(source, file_hash, track if reusable else None))
+            elif document is None:
+                error = "the video could not be indexed"
+                if req.video is not None:
+                    raise PermanentJobError(f"Can't transcribe {rel}: {error}.", code="not_indexed")
+                self._skip(result, rel, error, ctx)
+            elif not req.overwrite and any(t.cues for t in document.subtitle_tracks):
+                embedded += 1
+                ctx.log(f"{rel}: using its embedded subtitles")
+            elif track is not None:
+                stored += 1
+                ctx.log(f"{rel}: already transcribed")
+            elif not document.probe.audio_streams:
+                silent += 1
+                ctx.log(f"{rel}: has no audio")
+            else:
+                work.append(_Work(source, file_hash))
+        if not req.embed:
+            result["already_embedded"] = embedded
+            result["already_transcribed"] = stored
+            result["without_audio"] = silent
+        return work
+
+    @staticmethod
+    def _skip(result: Result, rel: str, reason: str, ctx: JobContext) -> None:
+        warning = f"{rel}: {reason}"
+        cast(list[str], result["warnings"]).append(warning)
+        cast(list[str], result["skipped_files"]).append(rel)
+        result["pending_file"] = None
+        ctx.log(f"Skipped {warning}")
+
+    async def _load_model(self, name: str, ctx: JobContext, percent: float) -> Any:
+        from ...ai.transcribe import load_openai_whisper_model
+
+        ctx.log(f"Loading Whisper model {name}")
+        await ctx.checkpoint(percent, f"Loading Whisper {name}", force=True)
+        try:
+            return await ctx.run_in_thread(load_openai_whisper_model, name)
+        except ImportError as e:
+            raise _ModelLoadError(
+                f"Transcription needs the 'transcribe' extra on the worker (pip install 'mediatools[transcribe]'): {e}"
+            ) from e
+        except Exception as e:
+            raise _ModelLoadError(f"Could not load Whisper model {name}: {e}") from e
+
+    async def _transcribe(
+        self, item: _Work, req: TranscribeRequest, ctx: JobContext, percent: float, stage: str
+    ) -> SubtitleTrack:
+        """Run Whisper and store the transcript right away, so it survives a failed embed.
+
+        Jobs take turns on the GPU per video, so that a short job doesn't wait for all videos of a long one.
+        """
+        from ...ai.transcribe import transcribe_video_with_model
+
+        async def waiting() -> None:
+            await ctx.checkpoint(percent, f"{stage} (waiting for another job using the GPU)", force=True)
+
+        async def load(name: str) -> Any:
+            return await self._load_model(name, ctx, percent)
+
+        async with self.deps.accelerator.model(req.model, load, on_wait=waiting) as model:
+            await ctx.checkpoint(percent, stage, force=True)
+            transcription = await ctx.run_in_thread(
+                transcribe_video_with_model, model, item.source, language=req.language
+            )
+        track = whisper_track(transcription, req.model)
+        try:
+            await self.deps.index.videos.set_whisper_track(item.file_hash, track)
+        except VideoFileNotFoundError:
+            if not req.embed:
+                raise
+            ctx.log(f"{self._rel(item.source)} is not indexed yet; its transcript is only embedded")
+        return track
 
     async def _embed(
         self,
         job_id: str,
         source: Path,
-        transcription: TranscriptionResult,
+        track: SubtitleTrack,
         model: str,
         ctx: JobContext,
         lo: float,
@@ -268,9 +391,9 @@ class TranscribeHandler(_Base):
             f".{source.stem}.{token}.subtitled.tmp{source.suffix}"
         )
         try:
-            await asyncio.to_thread(srt.write_text, transcription.to_srt(), "utf-8")
+            await asyncio.to_thread(srt.write_text, cues_to_srt(track.cues), "utf-8")
             ctx.log(
-                f"Embedding {len(transcription.segments)} subtitle segments in {self._display(source)}"
+                f"Embedding {len(track.cues)} subtitle segments in {self._display(source)}"
             )
             await ctx.checkpoint(
                 lo + (hi - lo) * 0.8,
@@ -284,7 +407,7 @@ class TranscribeHandler(_Base):
                     srt,
                     temporary_output,
                     model=model,
-                    language=transcription.language,
+                    language=track.language,
                 )
             except FFMPEGError as e:
                 raise PermanentJobError(
@@ -295,14 +418,15 @@ class TranscribeHandler(_Base):
             await asyncio.to_thread(srt.unlink, missing_ok=True)
             await asyncio.to_thread(temporary_output.unlink, missing_ok=True)
 
-    def _videos(self, request: TranscribeRequest) -> tuple[Path, list[Path]]:
+    def _source(self, request: TranscribeRequest) -> Path:
+        """The selected folder, or the folder of the selected video."""
         source_name = request.video or request.directory
         assert source_name is not None
         try:
             source = resolve_allowed_source(source_name, self.deps.libraries.roots)
         except PathOutsideRootError as e:
             raise PermanentJobError(
-                "Transcription updates source videos in place and only library paths are allowed.",
+                "Only videos inside a library can be transcribed.",
                 code="invalid_source",
             ) from e
         if request.video is not None:
@@ -310,28 +434,24 @@ class TranscribeHandler(_Base):
                 raise PermanentJobError(
                     f"Video not found: {request.video}", code="not_found"
                 )
-            return source.parent, [source]
+            return source.parent
         if not source.is_dir():
             raise PermanentJobError(
                 f"Directory not found: {request.directory}", code="not_found"
             )
-        candidates = source.rglob("*") if request.recursive else source.glob("*")
-        videos = sorted(
+        return source
+
+    def _videos(self, request: TranscribeRequest) -> list[Path]:
+        folder = self._source(request)
+        if request.video is not None:
+            return [folder / Path(request.video).name]
+        suffixes = SUPPORTED_SUFFIXES if request.embed else set(VIDEO_FILE_EXTENSIONS) - {".webp"}
+        candidates = folder.rglob("*") if request.recursive else folder.glob("*")
+        return sorted(
             (
                 path
                 for path in candidates
-                if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES
+                if path.is_file() and path.suffix.lower() in suffixes
             ),
             key=self._rel,
         )
-        return source, videos
-
-    @staticmethod
-    def _set_single_file_result(
-        result: Result,
-        videos: list[Path],
-        request: TranscribeRequest,
-    ) -> None:
-        if request.video is None or len(videos) != 1:
-            return
-        result["subtitle_embedded"] = bool(result["completed_files"])

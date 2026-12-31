@@ -16,6 +16,7 @@ except ImportError as e:
         "RaftFlow requires torch and torchvision: pip install 'mediatools[vision]'"
     ) from e
 
+from ..jobs.resources import release_model_device_memory
 from .optical_flow_domain import (
     BgrFrame,
     DeviceMemoryError,
@@ -106,6 +107,13 @@ class RaftFlow:
                     f"Unknown RAFT variant {variant!r}; use 'small' or 'large'."
                 )
         self._model = model.to(self._device).eval()
+
+    def close(self) -> None:
+        """Release model parameters from the accelerator before the job exits."""
+        model = getattr(self, "_model", None)
+        if model is not None:
+            release_model_device_memory(model)
+            del self._model
 
     def estimate(self, frame1: BgrFrame, frame2: BgrFrame) -> FlowField:
         validate_frame_pair(frame1, frame2)

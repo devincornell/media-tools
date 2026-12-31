@@ -9,6 +9,7 @@ hardware encoder when ffmpeg provides it; otherwise it uses libx264. When an
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -116,8 +117,11 @@ class H264Writer:
             command.extend(["-c:a", "copy", "-shortest"])
         command.extend(["-movflags", "+faststart", str(output)])
         self._process: subprocess.Popen[bytes] = subprocess.Popen(
-            command, stdin=subprocess.PIPE
+            command, stdin=subprocess.PIPE, start_new_session=os.name == "posix"
         )
+        from ..jobs.resources import register_process
+
+        register_process(self._process)
 
     def write(self, frame: np.ndarray) -> None:
         if frame.shape != self._shape or frame.dtype != np.uint8:
@@ -133,12 +137,17 @@ class H264Writer:
             ) from e
 
     def close(self) -> None:
+        from ..jobs.resources import unregister_process
+
         if self._process.stdin is not None and not self._process.stdin.closed:
             try:
                 self._process.stdin.close()
             except BrokenPipeError:
                 pass
-        code = self._process.wait()
+        try:
+            code = self._process.wait()
+        finally:
+            unregister_process(self._process)
         if code != 0:
             raise RuntimeError(
                 f"ffmpeg failed with exit code {code} while writing {self._output}"

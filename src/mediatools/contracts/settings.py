@@ -28,7 +28,7 @@ class SettingsValues(_Contract):
     thumb_workers: Annotated[int, Field(description="Videos that one thumbnails job processes at once, unless the job says otherwise.")]
     max_clip_duration: Annotated[float, Field(description="Videos shorter than this many seconds are listed as clips.")]
     copy_source_roots: Annotated[list[str], Field(description="Folders outside the libraries that jobs may move files from. Empty disables move jobs.")]
-    flow_cache_path: Annotated[str, Field(description="Folder that optical flow jobs cache computed flow in.")]
+    flow_cache_path: Annotated[str, Field(description="Folder used when particle-simulation jobs are configured to keep computed flow.")]
     worker_concurrency: Annotated[int, Field(description="Jobs that one worker runs at once.")]
     job_lease_seconds: Annotated[float, Field(description="Seconds without a sign of life after which another worker may resume a job.")]
 
@@ -62,6 +62,15 @@ class SettingsView(_Contract):
     unavailable: Annotated[list[str], Field(description="Configured folders that can't be read right now (e.g. on an unplugged drive).")]
     gemini_api_key_source: Annotated[Literal["settings", "environment"] | None, Field(description="Where the Gemini API key comes from; null when there is none.")]
     server: Annotated[ServerInfo, Field(description="Fixed when the server starts.")]
+
+
+class FlowCacheClearView(_Contract):
+    '''Summary of files removed from the configured particle-simulation cache.'''
+
+    path: Annotated[str, Field(description="Configured cache folder, which is retained.")]
+    files: Annotated[int, Field(ge=0, description="Files or symlinks removed.")]
+    directories: Annotated[int, Field(ge=0, description="Subdirectories removed.")]
+    bytes: Annotated[int, Field(ge=0, description="Bytes occupied by files that were removed.")]
 
 
 class CollectionView(_Contract):

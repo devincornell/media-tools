@@ -9,8 +9,9 @@ import asyncio
 import contextlib
 import importlib
 import os
+import tempfile
 import typing
-from collections.abc import Generator, Iterator
+from collections.abc import AsyncIterator, Generator, Iterator
 from pathlib import Path
 
 from ...contracts import OpticalFlowRequest
@@ -26,9 +27,9 @@ if typing.TYPE_CHECKING:
 RENDER_START, RENDER_END = 60, 95
 
 
-async def _next(iterator: Generator[int, None, None]) -> int | None:
+async def _next(iterator: Generator[int, None, None], ctx: JobContext) -> int | None:
     '''Advance a blocking generator on a worker thread, so the event loop (leases, progress) keeps running.'''
-    return await asyncio.to_thread(next, iterator, None)
+    return await ctx.run_in_thread(next, iterator, None)
 
 
 def _close(iterator: Generator[int, None, None]) -> None:
@@ -65,6 +66,25 @@ class OpticalFlowHandler(_Base):
         return None
 
     async def _run(self, job_id: str, req: OpticalFlowRequest, ctx: JobContext) -> Result:
+        temporary: tempfile.TemporaryDirectory[str] | None = None
+        if req.cache_flow:
+            cache_dir = self._cache_dir(req.cache_dir)
+        else:
+            temporary = tempfile.TemporaryDirectory(prefix="mediatools-flow-")
+            cache_dir = Path(temporary.name)
+        try:
+            return await self._run_with_cache(job_id, req, ctx, cache_dir)
+        finally:
+            if temporary is not None:
+                await asyncio.to_thread(temporary.cleanup)
+
+    async def _run_with_cache(
+        self,
+        job_id: str,
+        req: OpticalFlowRequest,
+        ctx: JobContext,
+        cache_dir: Path,
+    ) -> Result:
         from ...vision import FlowSettings, FlowVideo, OpticalFlowError
 
         source = self._source(req.video)
@@ -81,7 +101,7 @@ class OpticalFlowHandler(_Base):
             raft_flow_updates=req.raft_flow_updates,
         )
         try:
-            flow = await asyncio.to_thread(FlowVideo, source, settings, self._cache_dir(req.cache_dir), req.max_frames)
+            flow = await asyncio.to_thread(FlowVideo, source, settings, cache_dir, req.max_frames)
         except OpticalFlowError as e:
             raise PermanentJobError(str(e), code="invalid_video") from e
         total = len(flow.pairs)
@@ -90,11 +110,17 @@ class OpticalFlowHandler(_Base):
 
         missing = flow.missing(req.recompute)
         ctx.log(f"{self._display(source)}: {total} frame pairs, {total - len(missing)} cached, {len(missing)} to compute")
-        ctx.log(f"Flow cache: {flow.cache.directory}")
+        if req.cache_flow:
+            ctx.log(f"Particle simulation cache: {flow.cache.directory}")
+        else:
+            ctx.log("Particle simulation uses temporary flow files; nothing will be kept after the job")
         computed = 0
         if missing:
-            # One estimation at a time per worker process: RAFT on a shared GPU would otherwise run out of memory.
-            async with self._locked(ctx, [self.deps.settings.flow_cache_path], exclusive=True):
+            # One estimation at a time per worker process, and RAFT never next to Whisper: they don't fit on a small GPU.
+            async with (
+                self._locked(ctx, [self.deps.settings.flow_cache_path], exclusive=True),
+                self._gpu_turn(req, ctx),
+            ):
                 computed = await self._estimate(flow, missing, ctx, 0, RENDER_START if outputs else 100)
 
         result: Result = {
@@ -103,6 +129,7 @@ class OpticalFlowHandler(_Base):
             "pairs": total,
             "flows_cached": total - len(missing),
             "flows_computed": computed,
+            "cache_flow": req.cache_flow,
             "frames_written": 0,
             "overlay_output": req.overlay_output,
             "particles_output": req.particles_output,
@@ -123,6 +150,18 @@ class OpticalFlowHandler(_Base):
             result["reindex"] = merge_rescans(rescans)
         return result
 
+    @contextlib.asynccontextmanager
+    async def _gpu_turn(self, req: OpticalFlowRequest, ctx: JobContext) -> AsyncIterator[None]:
+        if req.algorithm != "raft":
+            yield
+            return
+
+        async def waiting() -> None:
+            await ctx.checkpoint(0, "Waiting for another job using the GPU", force=True)
+
+        async with self.deps.accelerator.exclusive(on_wait=waiting):
+            yield
+
     async def _estimate(self, flow: FlowVideo, missing: list[int], ctx: JobContext, lo: float, hi: float) -> int:
         '''Compute the missing pairs, one per thread call, reporting progress and honoring cancellation between pairs.'''
         note = " (RAFT weights download on first use)" if flow.settings.algorithm == "raft" else ""
@@ -132,7 +171,7 @@ class OpticalFlowHandler(_Base):
         iterator = flow.compute(missing)
         try:
             with _flow_errors():
-                while await _next(iterator) is not None:
+                while await _next(iterator, ctx) is not None:
                     done += 1
                     if done % 100 == 0:
                         ctx.log(f"Computed {done}/{len(missing)} flows")
@@ -190,7 +229,7 @@ class OpticalFlowHandler(_Base):
         iterator = flow.render(overlay_options, particle_options)
         try:
             with _flow_errors():
-                while (n := await _next(iterator)) is not None:
+                while (n := await _next(iterator, ctx)) is not None:
                     written = n
                     await ctx.checkpoint(_span(RENDER_START, RENDER_END, n, total), f"Rendering frame {n}/{total}")
             for final, partial in tmp.items():

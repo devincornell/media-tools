@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import logging
 import os
+import shutil
 from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Literal, Protocol
@@ -11,6 +12,7 @@ from typing import Literal, Protocol
 import pydantic
 
 from ..contracts.settings import (
+    FlowCacheClearView,
     ServerInfo,
     SettingsUpdate,
     SettingsValues,
@@ -119,6 +121,49 @@ class SettingsService:
         if given:
             logger.info("Changed settings: %s", ", ".join(sorted(given)))
         return await self.view()
+
+    async def clear_flow_cache(self) -> FlowCacheClearView:
+        '''Delete the configured particle-simulation cache without removing the cache folder itself.'''
+        await self.settings.refresh()
+        return await asyncio.to_thread(self._clear_flow_cache, self.settings.flow_cache_path)
+
+    @staticmethod
+    def _clear_flow_cache(path: Path) -> FlowCacheClearView:
+        if path.is_symlink():
+            raise InvalidSettingError(f"The cache folder is a symlink; refusing to clear {path}.")
+        if not path.exists():
+            return FlowCacheClearView(path=str(path), files=0, directories=0, bytes=0)
+        if not path.is_dir():
+            raise InvalidSettingError(f"Not a folder: {path}")
+
+        files = directories = byte_count = 0
+        for entry in list(path.iterdir()):
+            if entry.is_symlink() or not entry.is_dir():
+                if not entry.is_symlink():
+                    try:
+                        byte_count += entry.stat().st_size
+                    except OSError:
+                        pass
+                entry.unlink()
+                files += 1
+                continue
+            for root, dir_names, file_names in os.walk(entry):
+                directories += len(dir_names)
+                for name in file_names:
+                    try:
+                        byte_count += (Path(root) / name).stat().st_size
+                    except OSError:
+                        pass
+                files += len(file_names)
+            shutil.rmtree(entry)
+            directories += 1
+        logger.info("Cleared particle-simulation cache at %s", path)
+        return FlowCacheClearView(
+            path=str(path),
+            files=files,
+            directories=directories,
+            bytes=byte_count,
+        )
 
     def _check(self, given: dict[str, object]) -> dict[str, object]:
         current = self.settings.values

@@ -6,20 +6,22 @@ This script re-implements the montage creation functionality using the mediatool
 interface instead of direct subprocess calls to ffmpeg.
 """
 from __future__ import annotations
-import typing
-import os
-import sys
-import random
-from pathlib import Path
-import tempfile
-import tqdm
-import multiprocessing
+
+import concurrent.futures
+import contextvars
 import dataclasses
+import os
+import random
+import tempfile
+import typing
+from pathlib import Path
 
+import tqdm
 
-from .core.command import (FFMPEG, FFMPEGResult, FFInput, FFOutput, ffinput, ffoutput)
-from .core.probe import probe
+from .core.command import FFMPEG, FFMPEGResult, ffinput, ffoutput
 from .core.errors import FFMPEGExecutionError
+from .core.probe import probe
+
 
 def create_montage(
     video_files: typing.List[Path], 
@@ -337,8 +339,14 @@ def extract_clips(
     num_cores = num_cores or max(1, (os.cpu_count() or 4) // 4)
     threads = max(1, (os.cpu_count() or num_cores) // num_cores)
     clip_packaged_data = [(*d, threads) for d in clip_packaged_data]
-    with multiprocessing.Pool(num_cores) as p:
-        clip_iter = p.imap_unordered(extract_clip_wrap, clip_packaged_data)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=num_cores) as pool:
+        futures = [
+            pool.submit(contextvars.copy_context().run, extract_clip_wrap, data)
+            for data in clip_packaged_data
+        ]
+        clip_iter = (
+            future.result() for future in concurrent.futures.as_completed(futures)
+        )
         if verbose:
             clip_iter = tqdm.tqdm(clip_iter, total=len(clip_packaged_data))
         

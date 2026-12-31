@@ -48,7 +48,6 @@ class LibraryState(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="ignore")
 
     started_at: typing.Annotated[datetime.datetime, pydantic.AfterValidator(_as_utc)]
-    seeded_roots: list[str] = []
     paths_migrated: bool = False
 
 
@@ -82,9 +81,6 @@ class LibraryCollection:
             {"_id": _STATE_ID}, {"$setOnInsert": {"started_at": _now()}}, upsert=True, return_document=ReturnDocument.AFTER,
         )
         return LibraryState.model_validate(doc)
-
-    async def mark_seeded(self, root: Path) -> None:
-        await self._state.update_one({"_id": _STATE_ID}, {"$addToSet": {"seeded_roots": str(root)}})
 
     async def mark_migrated(self) -> None:
         await self._state.update_one({"_id": _STATE_ID}, {"$set": {"paths_migrated": True}})

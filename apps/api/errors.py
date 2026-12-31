@@ -15,6 +15,9 @@ from mediatools.application import (
     LibraryNotFoundError,
     MediaFileNotFoundError,
     PathOutsideRootError,
+    PlaylistConflictError,
+    PlaylistNotFoundError,
+    PlaylistTooLongError,
     StudioAIError,
     StudioAIUnavailableError,
     UploadError,
@@ -74,6 +77,9 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(LibraryNotFoundError, _not_found)
     app.add_exception_handler(UploadError, _upload_error)
     app.add_exception_handler(GraphNotFoundError, _not_found)
+    app.add_exception_handler(PlaylistNotFoundError, _not_found)
+    app.add_exception_handler(PlaylistConflictError, _conflict)
+    app.add_exception_handler(PlaylistTooLongError, _invalid_request)
     app.add_exception_handler(UnknownFilterError, _not_found)
     app.add_exception_handler(GraphConflictError, _conflict)
     app.add_exception_handler(FFmpegUnavailableError, _unavailable)

@@ -15,24 +15,7 @@ TEMPLATES_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
 
 
-class OldSettings(pydantic.BaseModel):
-    '''Settings that used to be environment variables. They are imported into a database the first time it is opened
-    and ignored afterwards.'''
-
-    site_root_path: Path | None = None  # becomes the first library
-    site_thumb_path: Path | None = None
-    site_max_clip_duration: float | None = None
-    site_copy_source_roots: list[Path] | None = None
-    site_worker_concurrency: int | None = None
-    site_job_lease_seconds: float | None = None
-    site_flow_cache_path: Path | None = None
-
-    def names(self) -> list[str]:
-        '''The variables that are set.'''
-        return [name.upper() for name in OldSettings.model_fields if getattr(self, name) is not None]
-
-
-class Settings(pydantic_settings.BaseSettings, OldSettings):
+class Settings(pydantic_settings.BaseSettings):
     model_config = pydantic_settings.SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     site_mongodb_url: str
@@ -48,10 +31,7 @@ class Settings(pydantic_settings.BaseSettings, OldSettings):
         pydantic.Field(description="Used when no Gemini API key is stored in the site settings."),
     ] = None
 
-    @pydantic.field_validator(
-        "gemini_api_key", "site_root_path", "site_thumb_path", "site_flow_cache_path",
-        "site_max_clip_duration", "site_worker_concurrency", "site_job_lease_seconds", mode="before",
-    )
+    @pydantic.field_validator("gemini_api_key", mode="before")
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
@@ -66,7 +46,6 @@ class ServerConfig:
     allowed_roots: tuple[Path, ...] = (Path("/"),)  # libraries and folder settings must be inside one of these
     run_worker: bool = True
     gemini_api_key: pydantic.SecretStr | None = None
-    old_settings: OldSettings = dataclasses.field(default_factory=OldSettings)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> typing.Self:
@@ -80,5 +59,4 @@ class ServerConfig:
             allowed_roots=tuple(allowed) or (Path("/"),),
             run_worker=settings.site_run_worker,
             gemini_api_key=settings.gemini_api_key,
-            old_settings=OldSettings(**{name: getattr(settings, name) for name in OldSettings.model_fields}),
         )

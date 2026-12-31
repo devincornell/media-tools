@@ -140,6 +140,11 @@ class TestFiltergraph:
         result = filtergraph(link1, link2)
         assert result == f"{link1};{link2}"
 
+    def test_function_is_not_shadowed_by_the_subpackage(self):
+        from mediatools.video.ffmpeg.filtergraph import FilterCatalog  # noqa: F401
+
+        assert mediatools.video.ffmpeg.filtergraph("a", "b") == "a;b"
+
     def test_blurred_padding_structure(self):
         """Verify the blurred-padding filtergraph contains expected pieces."""
         result = filtergraph_blurred_padding(target_w=480, target_h=640, blur_sigma=25, input="0:v")

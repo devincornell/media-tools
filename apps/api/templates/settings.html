@@ -74,8 +74,9 @@
         </a>
         <nav class="appnav" aria-label="Primary">
             <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
+            <a href="/playlists" title="Browse and play your playlists"><i class="fas fa-circle-play" aria-hidden="true"></i><span class="label">Playlists</span></a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
-            <a href="/jobs" title="View and run background jobs"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
+            <a class="nav-backend" href="/jobs" title="Background jobs on this server"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
             <a href="/admin" aria-current="page" title="Manage the media server"><i class="fas fa-toolbox" aria-hidden="true"></i><span class="label">Admin</span></a>
         </nav>
     </header>
@@ -192,10 +193,11 @@
             <p style="margin-top: var(--s-2)"><button type="button" class="small" id="addSource"><i class="fas fa-plus" aria-hidden="true"></i> Add folder&hellip;</button></p>
         </div>
         <div class="setting">
-            <label>Optical flow cache folder
+            <label>Particle simulation cache folder
                 <span class="field"><input type="text" data-setting="flow_cache_path" id="flowPath" spellcheck="false"><button type="button" data-browse="flowPath">Browse&hellip;</button></span>
             </label>
-            <p class="hint">Needs about 1 MB per video frame. Existing data stays in the old folder.</p>
+            <p class="hint">Optional flow data needs about 1 MB per video frame. Existing data stays in the old folder.</p>
+            <p style="margin-top: var(--s-2)"><button type="button" class="small btn-danger" id="clearFlowCache"><i class="fas fa-trash-can" aria-hidden="true"></i> Clear particle simulation cache</button></p>
         </div>
         <div class="setting">
             <label>Jobs to run at once
@@ -270,6 +272,7 @@
 </main>
 
 <script src="/static/picker.js"></script>
+<script src="/static/jobspanel.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const TABS = [...document.querySelectorAll('[data-tab]')].map(n => n.dataset.tab);
@@ -344,8 +347,6 @@ function showTab() {
 
 /* ---------------------------------------------------------------- Libraries */
 
-const jobsLink = (name) => el('a', { href: `/jobs?path=${encodeURIComponent(name)}` }, 'View jobs');
-
 function row(lib) {
     const badge = !lib.available ? el('span', { class: 'badge missing', title: 'The folder can\'t be read right now. Its index is kept.' }, 'not available')
         : !lib.folders ? el('span', { class: 'badge unscanned' }, 'not scanned yet') : null;
@@ -378,11 +379,12 @@ async function addLibrary(event) {
     event.preventDefault();
     $('submitBtn').disabled = true;
     try {
-        const { library } = await api('/api/libraries', 'POST', {
+        const { library, job_ids: jobIds } = await api('/api/libraries', 'POST', {
             path: $('path').value.trim(), name: $('name').value.trim() || null, thumbnails: $('thumbnails').checked,
         });
         $('addForm').classList.add('hidden');
-        show('ok', `Added "${library.name}". It fills up as the scan runs. `, jobsLink(library.name));
+        show('ok', `Added "${library.name}". It fills up as the scan runs.`);
+        if (jobIds.length) JobsPanel.watch(jobIds);
         await loadLibraries();
     } catch (e) {
         show('error', e.message);
@@ -393,8 +395,9 @@ async function addLibrary(event) {
 
 async function rescanLibrary(lib) {
     try {
-        await api('/api/jobs/reindex', 'POST', { path: lib.name });
-        show('ok', `Queued a rescan of "${lib.name}". `, jobsLink(lib.name));
+        const { job_id: jobId } = await api('/api/jobs/reindex', 'POST', { path: lib.name });
+        show('ok', `Queued a rescan of "${lib.name}".`);
+        JobsPanel.watch([jobId]);
     } catch (e) {
         show('error', e.message);
     }
@@ -465,10 +468,25 @@ async function saveForm(event) {
 
 async function generateThumbnails(overwrite) {
     try {
-        await api('/api/jobs/thumbnails', 'POST', { path: '.', overwrite });
-        show('ok', 'Queued a thumbnails job for all libraries. ', el('a', { href: '/jobs?path=.' }, 'View jobs'));
+        const { job_id: jobId } = await api('/api/jobs/thumbnails', 'POST', { path: '.', overwrite });
+        show('ok', 'Queued a thumbnails job for all libraries.');
+        JobsPanel.watch([jobId]);
     } catch (e) {
         show('error', e.message);
+    }
+}
+
+async function clearFlowCache() {
+    if (!confirm('Delete all files in the current particle simulation cache folder? This cannot recover cached flow; generated videos are not affected.')) return;
+    const button = $('clearFlowCache');
+    button.disabled = true;
+    try {
+        const cleared = await api('/api/settings/flow-cache', 'DELETE');
+        show('ok', `Cleared ${cleared.files.toLocaleString()} file(s) in ${cleared.path}; ${fmtSize(cleared.bytes)} freed.`);
+    } catch (e) {
+        show('error', `Could not clear the cache: ${e.message}`);
+    } finally {
+        button.disabled = false;
     }
 }
 
@@ -562,6 +580,7 @@ $('addSource').addEventListener('click', () => pickFolder('Choose a folder to mo
 }));
 $('aiForm').addEventListener('submit', (event) => { event.preventDefault(); saveKey($('apiKey').value.trim()); });
 $('removeKey').addEventListener('click', () => { if (confirm('Remove the stored Gemini API key?')) saveKey(null); });
+$('clearFlowCache').addEventListener('click', clearFlowCache);
 $('docsForm').addEventListener('submit', (event) => {
     event.preventDefault();
     Object.assign(docs, { prefix: $('docsPrefix').value.trim(), offset: 0 });
@@ -570,6 +589,7 @@ $('docsForm').addEventListener('submit', (event) => {
 $('docsPrev').addEventListener('click', () => { docs.offset = Math.max(0, docs.offset - PAGE_SIZE); loadDocuments(); });
 $('docsNext').addEventListener('click', () => { docs.offset += PAGE_SIZE; loadDocuments(); });
 addEventListener('hashchange', showTab);
+JobsPanel.mount();
 
 showTab();
 if (new URLSearchParams(location.search).has('add')) openAdd();

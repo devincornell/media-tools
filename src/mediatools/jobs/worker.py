@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from .logs import MongoJobLogStore
 from .models import Job, utcnow
 from .repository import LeaseLostError, MongoJobRepository
+from .resources import JobResources, active_job_resources, release_accelerator_memory
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,7 @@ class JobContext:
         self._log_buffer: list[tuple[datetime.datetime, str]] = []
         self._progress_interval = progress_interval
         self._last_write = 0.0
+        self.resources = JobResources()
 
     @property
     def job_id(self) -> str:
@@ -78,6 +80,21 @@ class JobContext:
             self._last_write = now
         if self.cancel_requested:
             raise JobCanceled()
+
+    async def run_in_thread(self, fn: Callable[..., _T], *args: typing.Any, **kwargs: typing.Any) -> _T:
+        """Run blocking work without orphaning its subprocesses or worker thread on cancellation."""
+        def run() -> _T:
+            with active_job_resources(self.resources):
+                return fn(*args, **kwargs)
+
+        task = asyncio.create_task(asyncio.to_thread(run))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            self.resources.terminate_processes()
+            with contextlib.suppress(Exception):
+                await task
+            raise
 
 
 class JobHandler(typing.Protocol):
@@ -150,7 +167,8 @@ class JobWorker:
     async def _execute(self, job: Job) -> None:
         ctx = JobContext(job, self.repo, self.logs)
         ctx.log(f"Attempt {job.attempt_count}/{job.max_attempts} started on {self.worker_id}")
-        handler_task = asyncio.create_task(self.handlers[job.job_type].execute(job.id, ctx))
+        with active_job_resources(ctx.resources):
+            handler_task = asyncio.create_task(self.handlers[job.job_type].execute(job.id, ctx))
         lease_task = asyncio.create_task(self._keep_lease(ctx, handler_task))
         try:
             result_ref = await handler_task
@@ -182,10 +200,15 @@ class JobWorker:
             ctx.log("Finished")
             await self._safe(self.repo.complete(ctx.job, result_ref))
         finally:
+            ctx.resources.terminate_processes()
             lease_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
-                await lease_task
+                await asyncio.wait({lease_task})  # Unlike awaiting it, this doesn't raise its traceback here.
             await self._safe(ctx.flush_logs())
+            # Both tasks refer to the traceback of a failed job, which would keep its models, and so their GPU memory, alive.
+            del handler_task, lease_task
+            release_accelerator_memory()
+            ctx.resources.clear()
 
     def _retry_at(self, job: Job) -> datetime.datetime | None:
         if job.attempt_count >= job.max_attempts:

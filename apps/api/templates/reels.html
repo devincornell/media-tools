@@ -298,7 +298,20 @@
             margin-bottom: 1rem;
             color: var(--accent-primary);
         }
+
+        html.reels-gallery-embed .reel-nav-controls {
+            display: none;
+        }
+
+        html.reels-gallery-embed .reel-top-overlay {
+            padding-top: 4.5rem;
+        }
     </style>
+    <script>
+        if (new URLSearchParams(location.search).get('embed') === 'gallery') {
+            document.documentElement.classList.add('reels-gallery-embed');
+        }
+    </script>
 </head>
 <body>
     <!-- Fixed navigation back to the standard page view -->

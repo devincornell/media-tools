@@ -23,7 +23,7 @@ TelemetryEventType = Literal[
     "session_end",
 ]
 
-TelemetryPlayer = Literal["gallery", "reels", "clip_stream"]
+TelemetryPlayer = Literal["gallery", "reels", "clip_stream", "playlist"]
 
 
 class TelemetryEvent(_TelemetryContract):

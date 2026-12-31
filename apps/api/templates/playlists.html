@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b0d12">
+    <title>Playlists · Media Gallery</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
+    <link href="/static/playlists.css" rel="stylesheet">
+</head>
+<body class="ui">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="appbar">
+        <a class="brand" href="/page/" title="Media Gallery home">
+            <i class="fas fa-photo-film" aria-hidden="true"></i>
+            <span class="brand-name">Media Gallery</span>
+        </a>
+        <nav class="appnav" aria-label="Primary">
+            <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
+            <a href="/playlists" aria-current="page" title="Browse and play your playlists"><i class="fas fa-circle-play" aria-hidden="true"></i><span class="label">Playlists</span></a>
+            <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
+            <a class="nav-backend" href="/jobs" title="Background jobs on this server"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
+            <a href="/admin" title="Manage the media server"><i class="fas fa-toolbox" aria-hidden="true"></i><span class="label">Admin</span></a>
+        </nav>
+    </header>
+
+    <main class="page wide" id="main">
+        <div class="empty-state" id="problem" role="alert" hidden></div>
+
+        <section id="listView" hidden>
+            <div class="page-head">
+                <div>
+                    <h1>Playlists</h1>
+                    <p class="page-sub">Videos from any library, in the order you choose.</p>
+                </div>
+                <button type="button" class="primary" id="newBtn"><i class="fas fa-plus" aria-hidden="true"></i> New playlist</button>
+            </div>
+            <div class="pl-grid" id="grid"></div>
+            <div class="empty-state" id="gridEmpty" hidden>
+                <i class="fas fa-circle-play" aria-hidden="true"></i>
+                <h2>No playlists yet</h2>
+                <p>In the gallery, choose <strong>Add to playlist</strong> in a video's menu, or select several videos at once.</p>
+                <p><a class="btn" href="/page/">Open the gallery</a></p>
+            </div>
+        </section>
+
+        <section id="detailView" hidden>
+            <div class="page-head">
+                <div class="pl-heading">
+                    <nav class="pl-crumbs" aria-label="Breadcrumb"><a href="/playlists">Playlists</a></nav>
+                    <h1 id="name"></h1>
+                    <p class="page-sub" id="stats"></p>
+                    <p class="pl-description" id="description"></p>
+                </div>
+                <div class="pl-actions">
+                    <button type="button" class="primary" id="playBtn"><i class="fas fa-play" aria-hidden="true"></i> Play all</button>
+                    <button type="button" id="shufflePlayBtn"><i class="fas fa-shuffle" aria-hidden="true"></i> Shuffle</button>
+                    <button type="button" id="resumeBtn" hidden><i class="fas fa-clock-rotate-left" aria-hidden="true"></i> Resume</button>
+                </div>
+            </div>
+
+            <div class="pl-toolbar" role="toolbar" aria-label="Playlist">
+                <select id="sortSelect" aria-label="Rearrange">
+                    <option value="">Rearrange…</option>
+                    <option value="name">By name</option>
+                    <option value="shortest">Shortest first</option>
+                    <option value="longest">Longest first</option>
+                    <option value="oldest">Oldest video first</option>
+                    <option value="newest">Newest video first</option>
+                    <option value="added">In the order added</option>
+                    <option value="reverse">Reverse</option>
+                    <option value="random">Random order</option>
+                </select>
+                <button type="button" class="small" id="editBtn"><i class="fas fa-pen" aria-hidden="true"></i> Edit details</button>
+                <button type="button" class="small" id="duplicateBtn"><i class="fas fa-copy" aria-hidden="true"></i> Duplicate</button>
+                <button type="button" class="small" id="compileBtn" title="Join the videos into one file, in this order"><i class="fas fa-film" aria-hidden="true"></i> Compile into one video…</button>
+                <a class="btn btn-sm" id="exportLink" download title="M3U file that streams from this server, for players such as VLC"><i class="fas fa-file-export" aria-hidden="true"></i> Export M3U</a>
+                <button type="button" class="small" id="cleanBtn" hidden></button>
+                <button type="button" class="small btn-danger" id="deleteBtn"><i class="fas fa-trash" aria-hidden="true"></i> Delete playlist</button>
+            </div>
+
+            <div class="pl-layout" id="layout">
+                <section class="pl-player" id="player" aria-label="Player" hidden>
+                    <video id="video" controls playsinline><track id="track" kind="subtitles" label="Subtitles"></video>
+                    <div class="pl-player-bar">
+                        <div class="pl-now">
+                            <strong id="nowTitle"></strong>
+                            <span id="nowInfo" role="status"></span>
+                        </div>
+                        <div class="pl-controls">
+                            <button type="button" class="btn-icon" id="prevBtn" title="Previous (P)" aria-label="Previous video"><i class="fas fa-backward-step" aria-hidden="true"></i></button>
+                            <button type="button" class="btn-icon" id="nextBtn" title="Next (N)" aria-label="Next video"><i class="fas fa-forward-step" aria-hidden="true"></i></button>
+                            <button type="button" class="btn-icon pl-mode" id="shuffleBtn"><i class="fas fa-shuffle" aria-hidden="true"></i></button>
+                            <button type="button" class="btn-icon pl-mode" id="repeatBtn"><i class="fas fa-repeat" aria-hidden="true"></i><span class="pl-one" aria-hidden="true">1</span></button>
+                            <select id="speedSelect" aria-label="Playback speed">
+                                <option value="0.25">0.25×</option>
+                                <option value="0.5">0.5×</option>
+                                <option value="1" selected>1×</option>
+                                <option value="1.25">1.25×</option>
+                                <option value="1.5">1.5×</option>
+                                <option value="2">2×</option>
+                                <option value="4">4×</option>
+                            </select>
+                            <button type="button" class="btn-icon pl-mode" id="subtitlesBtn"><span class="pl-cc" aria-hidden="true">CC</span></button>
+                            <button type="button" class="btn-icon" id="closeBtn" title="Close player" aria-label="Close player"><i class="fas fa-xmark" aria-hidden="true"></i></button>
+                        </div>
+                    </div>
+                </section>
+                <ol class="pl-list" id="list" aria-label="Videos in playback order"></ol>
+            </div>
+            <div class="empty-state" id="listEmpty" hidden>
+                <i class="fas fa-film" aria-hidden="true"></i>
+                <h2>This playlist is empty</h2>
+                <p>In the gallery, choose <strong>Add to playlist</strong> in a video's menu, or select several videos at once.</p>
+                <p><a class="btn" href="/page/">Open the gallery</a></p>
+            </div>
+            <div class="visually-hidden" id="announce" aria-live="polite"></div>
+        </section>
+    </main>
+
+    <dialog class="pl-edit" id="editDialog" aria-labelledby="editTitle">
+        <form id="editForm">
+            <h2 id="editTitle"></h2>
+            <label>Name <input type="text" id="editName" maxlength="120" required autocomplete="off"></label>
+            <label>Description (optional) <textarea id="editDescription" maxlength="2000" rows="3"></textarea></label>
+            <p class="pl-edit-msg" id="editMsg" role="alert"></p>
+            <footer>
+                <button type="button" id="editCancel">Cancel</button>
+                <button type="submit" class="primary" id="editSubmit"></button>
+            </footer>
+        </form>
+    </dialog>
+
+    <script src="/static/picker.js"></script>
+    <script src="/static/itemops.js"></script>
+    <script src="/static/clipform.js"></script>
+    <script src="/static/jobspanel.js"></script>
+    <script src="/static/telemetry.js"></script>
+    <script src="/static/playlistdialog.js"></script>
+    <script src="/static/playlists.js"></script>
+</body>
+</html>

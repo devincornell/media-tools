@@ -100,6 +100,7 @@ class FlowVideo:
         cap = cv2.VideoCapture(str(self.video))
         if not cap.isOpened():
             raise OpticalFlowError(f"Could not open video: {self.video}")
+        estimator = None
         try:
             estimator = self.settings.build_estimator()
             position = 0
@@ -119,6 +120,10 @@ class FlowVideo:
                 previous = (index, frame)  # type: ignore[assignment]
         finally:
             cap.release()
+            if estimator is not None:
+                close = getattr(estimator, "close", None)
+                if close is not None:
+                    close()
 
     def render(
         self, overlay: OverlayOptions | None = None, particles: ParticleOptions | None = None

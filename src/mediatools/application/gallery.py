@@ -5,11 +5,12 @@ import dataclasses
 import datetime
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import Protocol
 
 from ..contracts import (
+    CombinedTranscripts,
     DirectoryPage,
     ImageSummary,
     StreamSource,
@@ -28,6 +29,7 @@ from ..index_db import (
 from ..index_db.mediadir_index_collection import IndexImageFile, IndexVideoFile
 from ..util import fname_to_id, fname_to_title, format_memory
 from ..video.ffmpeg import NoResolutionError, NoVideoStreamError
+from ..video.subtitles import preferred_track
 from .errors import (
     DirectoryNotIndexedError,
     MediaFileNotFoundError,
@@ -40,17 +42,39 @@ logger = logging.getLogger(__name__)
 _THUMB_ID = re.compile(r"[A-Za-z0-9_-]+(?:\.gif)?")
 # Containers browsers commonly play natively; others (mkv, avi, ...) would stall a clip stream.
 STREAMABLE_SUFFIXES = frozenset({".mp4", ".m4v", ".mov", ".webm"})
+_TRANSCRIPT_BATCH = 100
 
 
-class DirectoryIndexReader(Protocol):
+class VideoLocator(Protocol):
+    async def videos_in(self, folders: Collection[Path]) -> list[IndexVideoFile]: ...
+    async def find_by_path_prefix(self, prefix: Path) -> list[MediaDirIndexDoc]: ...
+
+
+async def videos_at(
+    libraries: Libraries, dirs: VideoLocator, paths: Iterable[str],
+) -> list[tuple[str, list[IndexVideoFile]]]:
+    '''The indexed videos at each gallery path: the video itself, or every video beneath a folder, sorted by path.'''
+    targets = [(rel, libraries.resolve(rel)) for rel in paths]
+    by_path = {f.path: f for f in await dirs.videos_in({path.parent for _, path in targets})}
+    found: list[tuple[str, list[IndexVideoFile]]] = []
+    for rel, path in targets:
+        if path in by_path:
+            found.append((rel, [by_path[path]]))
+            continue
+        beneath = [f for doc in await dirs.find_by_path_prefix(path) for f in doc.video_files.values()]
+        found.append((rel, sorted(beneath, key=lambda f: libraries.rel(f.path).lower())))
+    return found
+
+
+class DirectoryIndexReader(VideoLocator, Protocol):
     async def find_by_path(self, path: Path) -> MediaDirIndexDoc | None: ...
     async def find_direct_subdirs(self, path: Path) -> list[MediaDirIndexDoc]: ...
-    async def find_by_path_prefix(self, prefix: Path) -> list[MediaDirIndexDoc]: ...
 
 
 class VideoIndexReader(Protocol):
     async def find_by_hash(self, file_hash: str) -> VideoIndexDoc: ...
     async def durations(self, file_hashes: Collection[str]) -> dict[str, float]: ...
+    async def find_many(self, file_hashes: Collection[str], with_cues: bool = False) -> dict[str, VideoIndexDoc]: ...
 
 
 class FavoriteReader(Protocol):
@@ -90,7 +114,8 @@ class GalleryService:
     async def _top_page(self) -> DirectoryPage:
         subpages = await self._subpages([await self._dir_doc(r.path, r.name) for r in self.libraries.items])
         return DirectoryPage(
-            page_path_rel=".", idx=fname_to_id("Libraries"), name="Libraries", files_size_str=format_memory(0),
+            page_path_rel=".", directory_paths=[str(r.path) for r in self.libraries.items],
+            idx=fname_to_id("Libraries"), name="Libraries", files_size_str=format_memory(0),
             vids=[], clips=[], images=[], subpages=subpages,
             num_vids=0, num_imgs=0, num_subpages=len(subpages),
         )
@@ -138,16 +163,42 @@ class GalleryService:
         return path
 
     async def indexed_subtitle_tracks(self, rel_path: str) -> list[SubtitleTrack] | None:
-        """Return Mongo-backed subtitle tracks, or None when extraction was never indexed."""
+        """Return the stored embedded and Whisper tracks, or None when the video's subtitles were never indexed."""
         video = self.media_file(rel_path)
         file_hash = await asyncio.to_thread(index_hash_func, video)
         try:
             document = await self.videos.find_by_hash(file_hash)
         except VideoFileNotFoundError:
             return None
-        if document.subtitles_indexed or document.subtitle_tracks:
-            return document.subtitle_tracks
-        return None
+        tracks = document.transcript_tracks
+        return tracks if tracks or document.subtitles_indexed else None
+
+    async def combined_transcripts(self, paths: Iterable[str]) -> CombinedTranscripts:
+        '''The stored transcripts of the given videos, and of all videos beneath the given folders, as one text.'''
+        files: dict[str, IndexVideoFile] = {}
+        missing: list[str] = []
+        for rel, found in await videos_at(self.libraries, self.dirs, paths):
+            if not found:
+                missing.append(rel)
+            for file in found:
+                files.setdefault(self.libraries.rel(file.path), file)
+        # In batches, since the documents with all their timed cues are far larger than the text.
+        items = list(files.items())
+        sections: list[str] = []
+        for start in range(0, len(items), _TRANSCRIPT_BATCH):
+            batch = items[start:start + _TRANSCRIPT_BATCH]
+            docs = await self.videos.find_many({file.file_hash for _, file in batch}, with_cues=True)
+            for rel, file in batch:
+                doc = docs.get(file.file_hash)
+                track = preferred_track([t for t in doc.transcript_tracks if t.cues]) if doc is not None else None
+                if track is None:
+                    missing.append(rel)
+                    continue
+                lines = (" ".join(cue.text.split()) for cue in track.cues)
+                sections.append(f"=== {rel} ===\n\n" + "\n".join(lines) + "\n")
+        return CombinedTranscripts(
+            text="\n\n".join(sections), num_videos=len(sections), without_transcript=missing,
+        )
 
     def thumbnail_file(self, file_hash: str) -> Path:
         if not _THUMB_ID.fullmatch(file_hash):
@@ -157,7 +208,26 @@ class GalleryService:
             raise MediaFileNotFoundError(f"Thumbnail not found: {file_hash}")
         return path
 
-    def _has_thumb(self, file_hash: str) -> bool:
+    async def video_summaries(self, files: Collection[IndexVideoFile]) -> dict[str, VideoSummary]:
+        '''Summaries by hash of the given files, from any folders. Files without usable probe data are left out.'''
+        hashes = [f.file_hash for f in files]
+        favorites = await self.favorites.among(hashes)
+        docs = await self.videos.find_many(hashes)
+
+        def build() -> dict[str, VideoSummary]:
+            result: dict[str, VideoSummary] = {}
+            for ivf in files:
+                if (doc := docs.get(ivf.file_hash)) is None:
+                    continue
+                try:
+                    result[ivf.file_hash] = self._video_summary(ivf, doc, ivf.file_hash in favorites)
+                except Exception:
+                    logger.warning("Skipping video %s", ivf.path_str, exc_info=True)
+            return result
+
+        return await asyncio.to_thread(build)
+
+    def has_thumb(self, file_hash: str) -> bool:
         return (self.settings.thumb_path / f"{file_hash}.gif").exists()
 
     async def _build_page(self, dir_doc: MediaDirIndexDoc, subdirs: list[MediaDirIndexDoc]) -> DirectoryPage:
@@ -184,6 +254,7 @@ class GalleryService:
         rel = self.libraries.rel(dir_doc.path)
         return DirectoryPage(
             page_path_rel=rel,
+            directory_paths=[str(dir_doc.path)],
             idx=fname_to_id(rel.rsplit("/", 1)[-1]),
             name=self._title(rel),
             files_size_str=format_memory(total_size),
@@ -250,7 +321,7 @@ class GalleryService:
             vid_path_rel=self.libraries.rel(vid_path),
             file_name=vid_path.name,
             absolute_path=str(vid_path),
-            thumb_exists=self._has_thumb(vid_doc.file_hash),
+            thumb_exists=self.has_thumb(vid_doc.file_hash),
             idx=fname_to_id(vid_path.stem),
             vid_title=fname_to_title(vid_path.stem),
             vid_size=vid_doc.stat.size,
@@ -275,10 +346,9 @@ class GalleryService:
             created=created_ts.strftime("%Y-%m-%d %H:%M:%S") if created_ts is not None else None,
             is_favorite=is_favorite,
             has_subtitles=(
-                bool(vid_doc.subtitle_tracks)
-                if vid_doc.subtitles_indexed
-                else bool(vid_doc.subtitle_tracks)
-                or any(
+                bool(vid_doc.transcript_tracks)
+                or not vid_doc.subtitles_indexed
+                and any(
                     stream.get("codec_type") == "subtitle"
                     for stream in vid_doc.probe.other_streams
                 )
@@ -299,14 +369,15 @@ class GalleryService:
             ivf.file_hash
             for doc in all_docs
             for ivf in doc.video_files.values()
-            if self._has_thumb(ivf.file_hash)
+            if self.has_thumb(ivf.file_hash)
         ]
         return SubdirectorySummary(
             page_path_rel=rel,
             idx=fname_to_id(rel.rsplit("/", 1)[-1]),
             name=self._title(rel),
-            num_vids=len(sd.video_files),
-            num_imgs=len(sd.image_files),
+            num_vids=sum(len(doc.video_files) for doc in all_docs),
+            num_imgs=sum(len(doc.image_files) for doc in all_docs),
+            num_other=sum(len(doc.other_files) for doc in all_docs),
             num_subpages=len(sd.subpaths),
             subfolder_thumbs_all=thumbs,
             is_favorite=is_favorite,

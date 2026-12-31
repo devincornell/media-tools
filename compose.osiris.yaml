@@ -5,7 +5,7 @@ services:
     build:
       context: .
     image: mediatools-api
-    user: "${UID:-1000}:${GID:-1000}"
+    user: "1000:1000"
     ports:
       - "8000:8000"
     extra_hosts:
@@ -14,11 +14,6 @@ services:
       SITE_MONGODB_URL: ${SITE_MONGODB_URL:?set SITE_MONGODB_URL to an external MongoDB URL}
       SITE_DATABASE_NAME: mediatools
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      # Only read the first time this database is started with settings stored in it; delete these afterwards.
-      # Everything else is configured on the Settings page.
-      SITE_ROOT_PATH: /Users/devin/Movies/site
-      SITE_THUMB_PATH: /Users/devin/Movies/site_thumbs
-      SITE_COPY_SOURCE_ROOTS: '["/Users/devin"]'
     volumes:
       - /Users/devin:/Users/devin
       - cache:/cache

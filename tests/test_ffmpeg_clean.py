@@ -298,9 +298,9 @@ def test_ffmpeg_seeking_with_accuracy(test_video, temp_output_dir):
     """Test seeking to specific time with frame accuracy"""
     output_path = temp_output_dir / "seek_test.mp4"
     
-    # Seek to 30 seconds and extract 5 seconds
+    # Seek to 15 seconds and extract 5 seconds (the video is ~23 seconds long)
     cmd = FFMPEG(
-        inputs=[ffinput(test_video, ss="30")],
+        inputs=[ffinput(test_video, ss="15")],
         outputs=[ffoutput(output_path, t="5", c_v="libx264", y=True)]
     )
     

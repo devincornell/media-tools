@@ -12,6 +12,7 @@ from mediatools.application import (
     FolderFavoriteService,
     GalleryService,
     LibraryService,
+    PlaylistService,
     SettingsService,
     TelemetryService,
 )
@@ -58,6 +59,10 @@ def get_favorites(request: Request) -> FavoriteService:
 
 def get_folder_favorites(request: Request) -> FolderFavoriteService:
     return request.app.state.folder_favorites
+
+
+def get_playlists(request: Request) -> PlaylistService:
+    return request.app.state.playlists
 
 
 def get_picker(request: Request) -> FolderPicker:
@@ -108,6 +113,7 @@ DatabaseDep = Annotated[DatabaseService, Depends(get_database)]
 BrowserDep = Annotated[BrowserService, Depends(get_browser)]
 FavoritesDep = Annotated[FavoriteService, Depends(get_favorites)]
 FolderFavoritesDep = Annotated[FolderFavoriteService, Depends(get_folder_favorites)]
+PlaylistsDep = Annotated[PlaylistService, Depends(get_playlists)]
 PickerDep = Annotated[FolderPicker, Depends(get_picker)]
 UploadDep = Annotated[UploadService, Depends(get_uploads)]
 RendererDep = Annotated[PageRenderer, Depends(get_renderer)]

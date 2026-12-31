@@ -8,6 +8,10 @@ from ..contracts import SubtitleCue, SubtitleTrack
 from .ffmpeg.core.command import run_ffmpeg_subprocess
 from .ffmpeg.core.probe import probe_dict
 
+WHISPER_TRACK_TITLE = "Mediatools Whisper transcription"
+# Stands in for a stream index on transcripts that only exist in the database.
+STORED_TRANSCRIPT_INDEX = -1
+
 TEXT_SUBTITLE_CODECS = frozenset(
     {
         "ass",
@@ -33,6 +37,15 @@ _TIMESTAMP = re.compile(
     r"(?P<end>(?:\d+:)?\d{2}:\d{2}\.\d+)"
 )
 _TAG = re.compile(r"<[^>]*>")
+
+
+def preferred_track(tracks: list[SubtitleTrack]) -> SubtitleTrack | None:
+    """The track to use when none was chosen: a Whisper transcript, else the default track, else the first."""
+    return (
+        next((track for track in tracks if track.title.startswith(WHISPER_TRACK_TITLE)), None)
+        or next((track for track in tracks if track.is_default), None)
+        or next(iter(tracks), None)
+    )
 
 
 def parse_vtt_timestamp(value: str) -> float:
@@ -84,6 +97,15 @@ def cues_to_webvtt(cues: list[SubtitleCue]) -> str:
         for cue in cues
     ]
     return "WEBVTT\n\n" + "\n\n".join(blocks) + ("\n" if blocks else "")
+
+
+def cues_to_srt(cues: list[SubtitleCue]) -> str:
+    return "\n".join(
+        f"{number}\n"
+        f"{format_vtt_timestamp(cue.start)} --> {format_vtt_timestamp(cue.end)}\n".replace(".", ",")
+        + f"{cue.text}\n"
+        for number, cue in enumerate(cues, start=1)
+    )
 
 
 def discover_subtitle_tracks(video: Path) -> list[SubtitleTrack]:

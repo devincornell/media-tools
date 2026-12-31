@@ -55,9 +55,9 @@ The gallery server's dependencies are a dependency group, not an extra, and are 
 | `mediatools.ffmpeg` | ffmpeg/ffprobe wrapper: probe, compress, splice, crop, thumbnails, compilations | `ffmpeg` |
 | `mediatools.ai` | `transcribe_video_openai` (Whisper), `run_upscale` (video2x upscaling in Docker), and subprocess helpers | `transcribe` extra for transcription; Docker with the NVIDIA runtime for upscaling |
 | `mediatools.vision` | Typed object tracking on `ultralytics` (`ObjectTracker`, `TrackedFrame`, `TrackedObject`, `BoundingBox`) and dense optical flow (`FarnebackFlow`, `DisFlow`, `RaftFlow`, `FlowField`) | `vision` extra |
-| `mediatools.index_db` | MongoDB index of a media directory: directories, videos, favorites, job records | MongoDB |
+| `mediatools.index_db` | MongoDB index of a media directory: directories, videos, favorites, playlists, job records | MongoDB |
 | `mediatools.jobs` | Generic job system: `JobManager`, `JobWorker`, repository, and log store | MongoDB |
-| `mediatools.application` | Services behind the gallery server: browsing, favorites, uploads, folder picker, media job handlers | MongoDB |
+| `mediatools.application` | Services behind the gallery server: browsing, favorites, playlists, uploads, folder picker, media job handlers | MongoDB |
 | `mediatools.contracts` | Pydantic request and response models shared by the server and client | |
 | `mediatools.client` | Typed HTTP client for the gallery API (`GalleryClient`) | |
 
@@ -101,7 +101,7 @@ uv run --group api --extra transcribe --extra vision python -m apps.api -d media
 
 Then open `/admin` and add a library.
 
-Run a generic single-gallery deployment in Docker (reads the documented variables from `.env` and mounts `SITE_MEDIA_DIR`; a container only sees mounted folders, so mount every folder you want to use in the settings; runs as UID/GID 1000 by default, set `UID`/`GID` to match the owner of your media):
+Run a generic single-gallery deployment in Docker (reads the documented variables from `.env` and mounts `SITE_MEDIA_DIR`; a container only sees mounted folders, so mount every folder you want to use in the settings). The API always runs as non-root UID/GID 1000:
 
 ```bash
 docker compose up -d --build
@@ -115,11 +115,11 @@ make docker_dwhost
 make docker_gopro
 ```
 
-The corresponding files are [`compose.osiris.yaml`](compose.osiris.yaml), [`compose.dwhost.yaml`](compose.dwhost.yaml), and [`compose.gopro.yaml`](compose.gopro.yaml). Their databases are `mediatools`, `dwhost`, and `gopro`, respectively. Osiris and GoPro both expose host port 8000 and therefore cannot run on the same host without changing one port; DWHOST exposes port 6969. The API runs as UID/GID 1000 by default and the writable media mounts keep the same absolute paths used by the MongoDB indexes.
+The corresponding files are [`compose.osiris.yaml`](compose.osiris.yaml), [`compose.dwhost.yaml`](compose.dwhost.yaml), and [`compose.gopro.yaml`](compose.gopro.yaml). Their databases are `mediatools`, `dwhost`, and `gopro`, respectively. Osiris and GoPro both expose host port 8000 and therefore cannot run on the same host without changing one port; DWHOST exposes port 6969. The API always runs as UID/GID 1000 and the writable media mounts keep the same absolute paths used by the MongoDB indexes. Give that user access to the mounted folders.
 
 The Make Docker targets build with a dedicated Docker-container BuildKit builder. That worker runs without an AppArmor profile, avoiding the broken default `docker-default` profile on affected Linux 6.19 hosts. Runtime containers use `apparmor=unconfined`.
 
-Browse `/page/` or `/reel/`, run and monitor work at `/jobs`, open the Admin workspace at `/admin` (or the old `/settings` URL), or use the JSON API under `/api` (docs at `/docs`). Admin has a sidebar for libraries, the file browser, uploads, telemetry, gallery and worker settings, the AI key, and read-only database inspection. The `/browse`, `/upload`, and `/telemetry` URLs remain available as standalone pages. Gallery pages can rescan while indexing subtitle metadata and generating thumbnails, upload into the current folder, and play videos with continuous, loop, or shuffled ordering. Embedded subtitle tracks can be extracted on demand or, optionally, during reindexing and stored in MongoDB with their full timed WebVTT and cue data. A video's player has separate Transcript and CC controls, so stored subtitles can be read without modifying the source file. A video's options dialog shows copyable file details and links to optical flow and the saved ffstudio graphs in the user's library; linked graphs open with the current video assigned to their first input. A typed client is included in the package:
+Browse `/page/`, open the Admin workspace at `/admin` (or the old `/settings` URL), see every background job at `/jobs`, or use the JSON API under `/api` (docs at `/docs`). Admin has a sidebar for libraries, the file browser, uploads, telemetry, gallery and worker settings, the AI key, and read-only database inspection. The `/browse`, `/upload`, and `/telemetry` URLs remain available as standalone pages. Gallery pages can open the reels player for the current folder, rescan with options for thumbnails and Whisper transcripts, read and copy a video's transcript (with or without timestamps) in the player, copy the transcripts of many videos at once (see below), upload into the current folder, and play videos with continuous, loop, or shuffled ordering. Folder cards show recursive totals for videos, images, and other files. Embedded subtitle tracks can be extracted on demand or, optionally, during reindexing and stored in MongoDB with their full timed WebVTT and cue data. A video's player has separate Transcript and CC controls, so stored subtitles can be read without modifying the source file. A video's options dialog shows copyable file details and starts particle simulation, transcripts, and the saved ffstudio graphs in the user's library. Each opens as a dialog over the gallery with the video already filled in, so an open player keeps playing. A typed client is included in the package:
 
 ```python
 from mediatools.client import GalleryClient
@@ -129,9 +129,11 @@ with GalleryClient("http://localhost:8000") as client:
     client.add_library("/mnt/media/Shows")
 ```
 
+**Copying many transcripts.** The gallery copies the stored transcripts of several videos to the clipboard as one text, each below a `=== Library/folder/video.mp4 ===` heading. Choose **Select**, pick videos or folders and choose **Copy transcripts**; or use **Copy all transcripts** in a folder's menu, or **Copy transcripts** at the top of a folder's page. Folders include every video in them and their subfolders, sorted by path; selected items stay in the order they were selected. If a video has several tracks, the Whisper transcript is used, else the default track. Videos without a stored transcript are listed in the dialog. API: `POST /api/transcripts` with `{"paths": [...]}`.
+
 ### Admin
 
-`/admin` is the whole-site administration workspace. Its left sidebar brings together utilities for the library manager, file browser, and uploader, plus telemetry and site settings; `/settings` remains an alias. Background job creation and history live on the separate `/jobs` page. Changes are stored in MongoDB, are shared by every server and worker using the same database, and apply immediately without a restart. Settings are also available with `GET`/`PATCH /api/settings` and `GalleryClient.get_settings()` / `update_settings()`; sending `null` restores a default.
+`/admin` is the whole-site administration workspace. Its left sidebar brings together utilities for the library manager, file browser, and uploader, plus telemetry and site settings; `/settings` remains an alias. Background job history lives on the separate `/jobs` page. Changes are stored in MongoDB, are shared by every server and worker using the same database, and apply immediately without a restart. Settings are also available with `GET`/`PATCH /api/settings` and `GalleryClient.get_settings()` / `update_settings()`; sending `null` restores a default.
 
 | Section | Setting | Default |
 |---|---|---|
@@ -141,7 +143,7 @@ with GalleryClient("http://localhost:8000") as client:
 | | Videos a thumbnails job processes at once, unless the job sets `workers` | 2 |
 | | Longest clip: shorter videos are listed as clips | 0 seconds |
 | Jobs | Folders to move files from (the "copy source roots"); empty disables move jobs | none |
-| | Optical flow cache folder, about 1 MB per frame at the default 360 rows. `scripts/optical_flow_video.py` has the same default, so cached flow is shared | `~/.cache/mediatools/optical_flow` |
+| | Particle simulation cache folder, about 1 MB per frame at the default 360 rows. Web jobs only use it when **Keep flow cache after the job** is enabled. It can be cleared from Admin. `scripts/optical_flow_video.py` has the same default, so cached flow is shared | `~/.cache/mediatools/optical_flow` |
 | | Jobs one worker runs at once | 4 |
 | | Seconds without a heartbeat before another worker may resume a job | 60 |
 | AI assistant | Gemini API key; takes precedence over `GEMINI_API_KEY` | none |
@@ -155,7 +157,7 @@ with GalleryClient("http://localhost:8000") as client:
 
 **The server has no login, and that includes this page.** Anyone who can reach it can change these settings, browse the server's folder names, and add any folder the server user can read as a library, which makes its files downloadable, movable and deletable. Run it only on a network you trust, and set `SITE_ALLOWED_ROOTS` to limit which folders can be used. That limit can deliberately not be changed on the page.
 
-**Upgrading from settings in environment variables:** the first start with this version imports `SITE_ROOT_PATH` (as a library), `SITE_THUMB_PATH`, `SITE_MAX_CLIP_DURATION`, `SITE_COPY_SOURCE_ROOTS`, `SITE_WORKER_CONCURRENCY`, `SITE_JOB_LEASE_SECONDS` and `SITE_FLOW_CACHE_PATH` into the database if they are set. This happens once per database. Afterwards they are ignored, with a warning in the log, and can be deleted. The matching command line options are gone, so set the variables for that first start. The `make serve_*` targets and host-specific Compose files already do. A `.env` file applies to every database you start: delete these variables from it before starting a new one. `SITE_LIBRARY_ROOTS` still works as another name for `SITE_ALLOWED_ROOTS`.
+New databases start with default settings and no libraries. Configure libraries and all site settings in the Admin workspace. The former one-time `SITE_*` import variables are not read. `SITE_LIBRARY_ROOTS` still works as another name for `SITE_ALLOWED_ROOTS`.
 
 ### Libraries
 
@@ -164,21 +166,35 @@ A library is a named folder on the server. The gallery's top level lists the lib
 Manage them under **Admin → Libraries**, with `GET`/`POST /api/libraries` and `DELETE /api/libraries/{name}`, or with `GalleryClient`:
 
 - **Adding** a folder registers it and queues a scan. If `SITE_ALLOWED_ROOTS` is set, it must be inside one of those. Libraries can't overlap (one inside another). The name is fixed once chosen, because favorites and telemetry refer to it; to change it, remove the library and add the folder again under another name.
-- **Removing** a library drops its folders from the index and never touches the files. It is refused while a queued or running job uses the library. Video metadata, stored subtitles, thumbnails, favorites and telemetry are kept, so adding the folder back under the same name restores them after its scan.
+- **Removing** a library drops its folders from the index and never touches the files. It is refused while a queued or running job uses the library. Video metadata, stored subtitles, thumbnails, favorites, playlists and telemetry are kept, so adding the folder back under the same name restores them after its scan.
 - A library whose folder is missing (for example an unplugged drive) stays listed as *not available*. Rescanning all libraries skips it and keeps its index, and nothing can be written to it.
 - A library's own folder can't be moved or deleted by a job.
 
 In Docker, every library folder must be mounted, at the same path as on the host if the index was made there.
 
-**Upgrading from a single root:** the first start needs `SITE_ROOT_PATH`. It turns that folder into a library named after its folder and converts folder favorites, telemetry, saved ffstudio sample files and job history to the new paths. The media index is reused, so no rescan is needed. Back up the database first, since older versions can't read the converted paths, and stop any old server or worker using it. Old bookmarks such as `/page/trips` become `/page/<library>/trips`, and API clients need the library name in their paths.
+**Upgrading from a single root:** add the original media folder as the first library in Admin. The server then converts folder favorites, telemetry, saved ffstudio sample files and job history to the library-based paths. The media index is reused, so no rescan is needed. Back up the database first, since older versions can't read the converted paths, and stop any old server or worker using it. Old bookmarks such as `/page/trips` become `/page/<library>/trips`, and API clients need the library name in their paths.
+
+### Playlists
+
+A playlist is an ordered list of videos from any library. Add to one with **Add to playlist...** in a card's menu, the **+** button of the player, or the bar of a multi-selection, which adds videos in the order they were selected. Adding a folder adds every video in it and its subfolders at that moment; the playlist doesn't follow the folder afterwards. A video is in a playlist at most once, and a playlist holds up to 10,000 videos.
+
+`/playlists` lists the playlists. On a playlist's page:
+
+- **Order:** drag a row by its handle, focus the handle and use the arrow keys, or choose an order under **Rearrange**. Rearranging and removing can be undone.
+- **Playback:** the next video starts by itself, with shuffle, repeat (all or one), speed and subtitles. `N`, `P`, `F` and Space control the player. **Resume** continues where this browser stopped. Videos the browser can't play are skipped.
+- **Other actions:** edit the name and description, duplicate or delete the playlist, compile its videos into one file, or export it as M3U for a player such as VLC. The M3U holds addresses on this server, so it only works where the server can be reached.
+
+Playlists refer to videos by content hash and last known path, so they keep working when videos are moved, renamed or changed in place. A video that was deleted, or whose library was removed, stays listed as *unavailable* and works again if it comes back. Deleting a playlist never touches its videos. Playlists are shared by everyone who uses the server.
+
+API: `/api/playlists` (see `/docs`), or `list_playlists`, `get_playlist`, `create_playlist` and `add_to_playlist` of `GalleryClient`.
 
 ### Playback telemetry
 
-The gallery and reel players record playback starts, active watch time, completions, seeks, rate and volume changes, fullscreen changes, and media errors. The random clip player records the same events. Events include the video's gallery path, an anonymous per-browser ID, viewport dimensions, and playback state. They do not include IP addresses, accounts, or file contents.
+The gallery and reel players record playback starts, active watch time, completions, seeks, rate and volume changes, fullscreen changes, and media errors. The playlist and random clip players record the same events. Events include the video's gallery path, an anonymous per-browser ID, viewport dimensions, and playback state. They do not include IP addresses, accounts, or file contents.
 
 Browser events are queued locally and sent to `POST /api/telemetry/events`; event IDs are idempotent so page-close `sendBeacon` attempts can be replayed safely. Watch time is sent in 15-second heartbeats and flushed on pause, completion, player close, source change, and page exit. Open **Admin → Telemetry** (`/admin#telemetry`) to review totals and daily activity, grouped by video or directory. The JSON response is available at `GET /api/telemetry/summary?days=30`.
 
-Tests: `uv run --group api pytest tests/test_api.py tests/test_fileops.py tests/test_libraries.py tests/test_site_settings.py`.
+Tests: `uv run --group api pytest tests/test_api.py tests/test_playlists.py tests/test_fileops.py tests/test_libraries.py tests/test_site_settings.py`.
 
 ### Uploading
 
@@ -200,21 +216,21 @@ ffstudio AI endpoints are unauthenticated like the rest of the gallery server. K
 
 ### Jobs
 
-Long-running maintenance runs as background jobs, tracked in MongoDB, listed at `/jobs` (the sync icon in the gallery sidebar opens it for the current folder). The page shows current and past jobs; **+ New job** opens a dialog to start one. Each job targets one directory, so subdirectories can be processed independently:
+Long-running maintenance runs as background jobs, tracked in MongoDB. They are normally started where the media is: from a card's menu, the selection bar, or **Rescan** in the gallery, or from Browse, Upload, and Admin. Those pages have a **Background jobs** button in the corner that shows running jobs, their progress, and the outcome of jobs started there, without leaving the page. `/jobs` is the server-side view: every current and past job with its parameters, log, and result, plus **New job** and **Run again** for starting any task by hand with the same dialog the gallery uses. Each job targets one directory, so subdirectories can be processed independently:
 
 | Task | What it does |
 |---|---|
-| Rescan | Re-indexes a directory tree: updates changed folders, removes deleted ones, probes new videos. Optionally extracts every text subtitle track with FFmpeg and stores its metadata, timed cues, and WebVTT in the video's MongoDB document. Existing extracted data is skipped unless re-extraction is selected. |
+| Rescan | Re-indexes a directory tree: updates changed folders, removes deleted ones, probes new videos. Always reads the text subtitle tracks embedded in the videos with FFmpeg and stores their metadata, timed cues, and WebVTT in the video's MongoDB document, as do the rescans at the end of other jobs. Videos whose subtitles are already stored are skipped unless they changed or re-reading is selected. |
 | Thumbnails | Creates missing animated GIF thumbnails (optionally regenerates all). In the dialog this is the **Also generate thumbnails** box of **Rescan index**, which queues a rescan and a thumbnails job. |
 | Cleanup | Finds empty, unprobable, or same-folder duplicate videos. **Dry run by default**; turn it off to delete, after which the folder is rescanned. |
 | Convert to MP4 | Converts other video formats to MP4 next to the originals, then rescans. Only available through `POST /api/jobs/convert-mp4`; in the UI, run an ffstudio graph instead. |
 | ffstudio graph | Runs a saved ffstudio graph or an example once per input file (one job each), as the **Run…** dialog in ffstudio (`/studio`) does. Choose **ffstudio graph** in the dialog, pick the graph, then the input files, output folders and name templates, and any graph parameters. |
 | Move + rescan | Moves a directory (from one of the folders to move files from in the [settings](#admin), the copy source roots) into the gallery in parallel, then rescans the destination. **The source folder is guaranteed to be gone afterwards**, or the job fails and says what is left. A file already at the destination with the same size is treated as the same file and just removed from the source; a file whose name clashes with a *different* file is kept under a numbered name (`clip (1).mp4`) rather than skipped. Symlinks and special files are moved as themselves, never followed (a relative link may then point elsewhere). Empty subfolders and the source folder itself are removed (for a symlinked source, the link and the folder behind it). The transfer is done by `mv` (a rename on the same filesystem) or, across filesystems, `cp -p --reflink=auto` to a temporary name, a size check, `mv` into place and `rm` of the source; commands run without a shell, so file names are never interpreted. If something cannot be moved (for example, a file sits where a destination folder must go, or the disk fills up), the job is retried and then fails, leaving only those entries. The server user must be able to delete files in every source folder; if it can't, the move is refused before anything is copied, with the `chown` command to fix it. A copy source root itself can't be a source, since removing it would stop the server from starting. |
-| Compilation | Joins whole videos end to end, in an order you choose, into one MP4, then rescans its folder. Nothing is cut or cropped, and a clip that can't be read fails the job instead of being left out. In the gallery, choose **Select**, pick two or more videos and choose **Compile clips...** (also in the Browse toolbar, or **Compile clips in order** on the jobs page). The dialog lists the clips in the order you selected them; drag them, use the arrow keys or buttons, or sort by name or date, and add videos from other folders. The output size is that of the first video by default, or of the largest video, or a fixed size; clips of another shape get black bars. The frame rate defaults to the highest among the clips. Clips that all share exactly the same format are joined without re-encoding, so with no quality loss; otherwise they are re-encoded to H.264, which needs free space next to the output for about twice its size, plus uncompressed audio. Only the first audio track is kept, subtitles are not, and re-encoded 10-bit or HDR video becomes 8-bit; the job notes when this applies. The result's frame count, length and size are checked before it is saved. API: `POST /api/jobs/compilation`. |
-| Optical flow | Estimates dense optical flow for one video (a path inside a library or a copy source root) and optionally renders an **overlay** video (flow color wheel and arrows over the source) and/or a **particle** video (particles drifting with the flow). Each output is independently enabled and has its own overwrite setting. The particle video keeps the source audio by default and can place the particles on the source video instead of a black background. Start it from the jobs page (choose **Optical flow** and pick a video from the gallery or a copy source root; output names are suggested next to the video, or under `optical_flow/` for videos outside the gallery), from **Optical flow...** in a gallery video's menu (opens the form with the video filled in), or with `POST /api/jobs/optical-flow`, which takes the flow settings (`algorithm`, `step`, `raft_*`, `cache_height`, `max_frames`), an optional `cache_dir` (an absolute folder inside the flow cache folder in the settings, a library or a copy source root; defaults to the former; also settable in the dialog) and the optional `overlay_output` / `particles_output` paths with their look settings. With no output it only fills the cache. Flow is cached per frame pair (see below), so a repeated or longer request only computes the missing pairs, and a retried or resumed job continues where it stopped. Estimation needs the `vision` extra on the worker (without it the job fails with `missing_dependency`; the Docker image does not include it) and runs one at a time per worker process, since RAFT on a shared GPU would run out of memory. Outputs are H.264 MP4 and are rescanned into the index. |
-| Transcribe + embed subtitles | Runs OpenAI's local Whisper model on one MP4, MOV, or MKV inside the gallery, or on every supported video in a selected gallery directory, then uses FFmpeg to embed timed soft subtitles in each source file without re-encoding its video or audio. Directory jobs can include subdirectories and load the selected model once for the whole batch. They process files sequentially, checkpoint completed files, skip and report unreadable or speechless files without blocking the rest, and rescan the selected directory when finished. Choose a model and optionally a language; leaving language blank enables automatic detection. Existing subtitle tracks are preserved, and a previous **MediaTools Whisper transcription** track is replaced instead of duplicated. Start it from the jobs page, from **Transcribe + embed subtitles…** in a gallery video's menu, or with `POST /api/jobs/transcribe`. Use either `video` or `directory` plus `recursive` in the API request. The worker needs the `transcribe` extra, and the standard Docker image includes it. The model downloads on its first use. |
+| Compilation | Joins whole videos end to end, in an order you choose, into one MP4, then rescans its folder. Nothing is cut or cropped, and a clip that can't be read fails the job instead of being left out. In the gallery, choose **Select**, pick two or more videos and choose **Compile clips...** (also in the Browse toolbar, or **Compile clips in order** in the New job dialog). The dialog lists the clips in the order you selected them; drag them, use the arrow keys or buttons, or sort by name or date, and add videos from other folders. The output size is that of the first video by default, or of the largest video, or a fixed size; clips of another shape get black bars. The frame rate defaults to the highest among the clips. Clips that all share exactly the same format are joined without re-encoding, so with no quality loss; otherwise they are re-encoded to H.264, which needs free space next to the output for about twice its size, plus uncompressed audio. Only the first audio track is kept, subtitles are not, and re-encoded 10-bit or HDR video becomes 8-bit; the job notes when this applies. The result's frame count, length and size are checked before it is saved. API: `POST /api/jobs/compilation`. |
+| Particle simulation | Estimates dense optical flow for one video (a path inside a library or a copy source root), then renders particles drifting with that flow. An optional flow-overlay video can be enabled too. The particle video keeps the source audio by default and can place particles on the source instead of a black background. Start it from **Particle simulation…** in a gallery video's menu, from the New job dialog, or with `POST /api/jobs/optical-flow`. By default, intermediate flow files use a temporary workspace and are deleted when the job finishes. Enable **Keep flow cache after the job** or send `cache_flow: true` to retain and reuse per-frame flow; `cache_dir` selects a custom absolute folder inside an allowed root. Recompute/retry reuse is available only with that option. The configured cache can be cleared from Admin without deleting generated videos. Estimation needs the `vision` extra on the worker (without it the job fails with `missing_dependency`; the Docker image does not include it) and runs one at a time per worker process; RAFT also takes turns with Whisper, since both on one GPU could run out of memory. Outputs are H.264 MP4 and are rescanned into the index. |
+| Transcribe with Whisper | Runs OpenAI's local Whisper model on one video, or on every video in a gallery directory (optionally with subdirectories), and stores the timed transcript in the video's MongoDB document, where the gallery player reads it. **Video files are not changed** unless **Also embed the transcript in the video files** (`embed`) is selected. The folder is rescanned first; videos that already have embedded text subtitles or a stored transcript, or that have no audio, are then skipped without running Whisper (`overwrite` runs it anyway). Videos are processed one at a time; unreadable ones are skipped and reported. Transcribe jobs that run at the same time share one loaded model and take turns on the GPU after each video, so a small job doesn't wait for a large one to finish; jobs with different models swap them each turn. Embedding works on MP4, MOV and MKV: it reuses a stored transcript made with the same model or runs Whisper, then adds a subtitle track without re-encoding audio or video. Other subtitle tracks are preserved and a previous **MediaTools Whisper transcription** track is replaced. Choose a model and optionally a language; leaving language blank enables automatic detection. Start it from **Generate transcript…** or **Embed transcript in file…** in a gallery video's menu, from the gallery's **Rescan** dialog (never embeds), from the New job dialog, or with `POST /api/jobs/transcribe` and either `video` or `directory` plus `recursive`. The worker needs the `transcribe` extra, and the standard Docker image includes it. The model downloads on its first use. |
 
-Every path field on the jobs page has a **Browse…** button that opens a folder picker. It lists folders live from disk, but only inside the libraries (for targets and destinations) or the copy source roots (for move sources), and marks folders the server can't write to. Symbolic links to folders are followed and shown with a link icon, even when they point outside those roots, so a symlink you place inside a copy source root makes its target movable. Links inside a move source are still skipped, never followed.
+Every path field in the job dialog has a **Browse…** button that opens a folder picker. It lists folders live from disk, but only inside the libraries (for targets and destinations) or the copy source roots (for move sources), and marks folders the server can't write to. Symbolic links to folders are followed and shown with a link icon, even when they point outside those roots, so a symlink you place inside a copy source root makes its target movable. Links inside a move source are still skipped, never followed.
 
 Jobs survive restarts: an interrupted job is resumed by the next worker once its lease expires, and every handler skips work that is already done. Cancelling stops a running job at its next checkpoint.
 
@@ -240,17 +256,18 @@ import mediatools
 vf = mediatools.VideoFile.from_path('my_video.mp4')
 ```
 
-Compress the video using the `compress` method.
+Compress the video using the `compress` function.
 
 ```python
-vf.ffmpeg.compress('totk_compressed.mp4', crf=30, overwrite=True)
+mediatools.ffmpeg.compress(vf.path, 'totk_compressed.mp4', crf=30, overwrite=True)
 ```
 
 
-Splice the video using the `splice` method.
+Splice the video using the `splice` function.
 
 ```python
-result = vf.ffmpeg.splice(
+result = mediatools.ffmpeg.splice(
+    input_fname=vf.path,
     output_fname='totk_spliced.mp4', 
     start_time=datetime.timedelta(seconds=0), 
     end_time=datetime.timedelta(seconds=5),
@@ -258,9 +275,10 @@ result = vf.ffmpeg.splice(
 )
 ```
 
-Crop the video using the `crop` method.
+Crop the video using the `crop` function.
 ```python
-result = vf.ffmpeg.crop(
+result = mediatools.ffmpeg.crop(
+    input_fname=vf.path,
     output_fname='totk_cropped.mp4', 
     topleft_point=(0,0),
     size=(vf.probe().video.width//2, vf.probe().video.height//2),
@@ -268,14 +286,22 @@ result = vf.ffmpeg.crop(
 )
 ```
 
-Make a thumbnail using the `make_thumb` method.
+Make a thumbnail using the `make_thumb` function.
 ```python
-result = vf.ffmpeg.make_thumb(
+result = mediatools.ffmpeg.make_thumb(
+    input_fname=vf.path,
     output_fname='totk_thumb.jpg', 
-    time_point=0.5,
+    time_point_sec=0.5,
     height=100,
     overwrite=True
 )
+```
+
+For anything else, call `vf.ffmpeg()` with your own output options.
+```python
+from mediatools.ffmpeg import ffoutput
+
+result = vf.ffmpeg(output=ffoutput('small.mp4', v_f='scale=-2:480', c_v='libx264', y=True)).run()
 ```
 
 ### Working with Images

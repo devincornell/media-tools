@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -16,8 +18,10 @@ from apps.api.dependencies import (
     get_favorites,
     get_folder_favorites,
     get_gallery,
+    get_media_jobs,
     get_picker,
     get_renderer,
+    get_settings_admin,
     refresh_shared_state,
 )
 from apps.api.main import create_app
@@ -35,7 +39,12 @@ from mediatools.application import (
 )
 from mediatools.application.folder_picker import FolderPicker
 from mediatools.client import GalleryClient
-from mediatools.contracts import DirectoryPage, SubtitleTrack
+from mediatools.contracts import (
+    DirectoryPage,
+    FlowCacheClearView,
+    SubtitleCue,
+    SubtitleTrack,
+)
 from mediatools.file_stat_result import FileStatResult
 from mediatools.index_db import (
     DirectorySizeRow,
@@ -46,7 +55,11 @@ from mediatools.index_db import (
     index_hash_func,
     path_prefix_regex,
 )
-from mediatools.index_db.mediadir_index_collection import IndexImageFile, IndexVideoFile
+from mediatools.index_db.mediadir_index_collection import (
+    IndexImageFile,
+    IndexOtherFile,
+    IndexVideoFile,
+)
 from mediatools.video.ffmpeg import ProbeInfo
 
 
@@ -59,6 +72,9 @@ class FakeDirs:
 
     async def find_direct_subdirs(self, path: Path) -> list[MediaDirIndexDoc]:
         return [d for d in self.docs.values() if d.path.parent == Path(path)]
+
+    async def videos_in(self, folders) -> list[IndexVideoFile]:
+        return [f for d in self.docs.values() if d.path in folders for f in d.video_files.values()]
 
     async def find_by_path_prefix(self, prefix: Path) -> list[MediaDirIndexDoc]:
         return [d for p, d in self.docs.items() if path_prefix_regex(prefix).match(p)]
@@ -87,6 +103,9 @@ class FakeVideos:
 
     async def durations(self, file_hashes) -> dict[str, float]:
         return {h: self.docs[h].probe.duration for h in file_hashes if h in self.docs}
+
+    async def find_many(self, file_hashes, with_cues: bool = False) -> dict[str, VideoIndexDoc]:
+        return {h: self.docs[h] for h in file_hashes if h in self.docs}
 
 
 class FakeFavorites:
@@ -262,6 +281,55 @@ def test_directory_page_splits_videos_and_clips(gallery: GalleryService):
     assert page.images[0].aspect == 2.0
     assert [s.page_path_rel for s in page.subpages] == ["media/trip"]
     assert page.subpages[0].subfolder_thumbs_all == ["hash_beach"]
+    assert page.subpages[0].num_vids == 1
+    assert page.subpages[0].num_imgs == 0
+    assert page.subpages[0].num_other == 0
+
+
+def test_subdirectory_summary_counts_files_recursively(tmp_path: Path):
+    root = tmp_path / "library"
+    child = root / "folder"
+    grandchild = child / "nested"
+    grandchild.mkdir(parents=True)
+    (grandchild / "video.mp4").write_bytes(b"video")
+    (grandchild / "image.jpg").write_bytes(b"image")
+    (grandchild / "notes.txt").write_text("notes")
+    root_doc = MediaDirIndexDoc(
+        path_str=str(root), subpaths={"folder": str(child)},
+        video_files={}, image_files={}, other_files={},
+    )
+    child_doc = MediaDirIndexDoc(
+        path_str=str(child), subpaths={"nested": str(grandchild)},
+        video_files={}, image_files={}, other_files={},
+    )
+    grandchild_doc = MediaDirIndexDoc(
+        path_str=str(grandchild), subpaths={},
+        video_files={"video.mp4": IndexVideoFile(
+            path_str=str(grandchild / "video.mp4"),
+            stat=FileStatResult.read_from_path(grandchild / "video.mp4"),
+            file_hash="nested-video",
+        )},
+        image_files={"image.jpg": IndexImageFile(
+            path_str=str(grandchild / "image.jpg"),
+            stat=FileStatResult.read_from_path(grandchild / "image.jpg"),
+            res=(10, 10),
+        )},
+        other_files={"notes.txt": IndexOtherFile(
+            path_str=str(grandchild / "notes.txt"),
+            stat=FileStatResult.read_from_path(grandchild / "notes.txt"),
+        )},
+    )
+    service = GalleryService(
+        libraries=Libraries.of(library=root),
+        settings=LiveSettings(SiteSettings(thumb_path=tmp_path / "thumbs")),
+        dirs=FakeDirs([root_doc, child_doc, grandchild_doc]),
+        videos=FakeVideos([]),
+        favorites=FakeFavorites(),
+        favorite_folders=FakeFavorites(),
+    )
+
+    summary = asyncio.run(service.directory_page("library")).subpages[0]
+    assert (summary.num_vids, summary.num_imgs, summary.num_other) == (1, 1, 1)
 
 
 def test_directory_page_not_indexed(gallery: GalleryService):
@@ -326,6 +394,46 @@ def test_primary_navigation_includes_jobs(client: TestClient, url: str):
     assert 'href="/jobs"' in client.get(url).text
 
 
+@pytest.mark.parametrize("url", ["/page/media", "/admin", "/browse", "/upload"])
+def test_pages_that_start_jobs_show_them_in_place(client: TestClient, url: str):
+    html = client.get(url).text
+    assert "/static/jobspanel.js" in html and "JobsPanel.mount(" in html and "JobsPanel.watch" in html
+    assert "/jobs?path=" not in html
+
+
+def test_admin_contains_particle_cache_controls(client: TestClient):
+    admin = client.get("/admin").text
+    assert "Particle simulation cache folder" in admin
+    assert 'id="clearFlowCache"' in admin
+
+    form = client.get("/static/jobform.js").text
+    assert "Particle simulation" in form
+    assert 'id="jf-fCacheEnabled">' in form  # keeping the cache is opt-in
+
+
+def test_clear_particle_cache_api_rejects_active_jobs():
+    admin = SimpleNamespace(clear_flow_cache=AsyncMock(
+        return_value=FlowCacheClearView(path="/cache", files=3, directories=1, bytes=100)
+    ))
+    jobs = SimpleNamespace(list=AsyncMock(return_value=SimpleNamespace(total=0)))
+    app = create_app()
+    app.dependency_overrides[refresh_shared_state] = lambda: None
+    app.dependency_overrides[get_settings_admin] = lambda: admin
+    app.dependency_overrides[get_media_jobs] = lambda: jobs
+    test_client = TestClient(app)
+
+    response = test_client.delete("/api/settings/flow-cache")
+    assert response.status_code == 200
+    assert response.json()["files"] == 3
+    assert admin.clear_flow_cache.await_count == 1
+    assert jobs.list.await_count == 2
+
+    jobs.list = AsyncMock(return_value=SimpleNamespace(total=1))
+    response = test_client.delete("/api/settings/flow-cache")
+    assert response.status_code == 409
+    assert admin.clear_flow_cache.await_count == 1
+
+
 def test_gallery_page_contains_media(client: TestClient):
     html = client.get("/page/media").text
     assert "/video/media/long_video.mp4" in html
@@ -334,12 +442,11 @@ def test_gallery_page_contains_media(client: TestClient):
     assert 'data-has-subtitles="false"' in html
     assert 'id="transcriptBtn"' in html
     assert 'id="transcriptPanel"' in html
+    assert 'id="copyTranscriptText"' in html and 'id="copyTranscriptTimed"' in html
     assert 'id="subtitleToggleBtn"' in html
-    jobs = client.get("/jobs").text
-    assert 'id="extractSubtitles"' in jobs
-    assert 'id="overwriteSubtitles"' in jobs
-    upload = client.get("/upload").text
-    assert 'id="doSubtitles"' in upload
+    form = client.get("/static/jobform.js").text
+    assert 'id="jf-overwriteSubtitles"' in form
+    assert 'id="jf-tEmbed">' in form  # changing the video files is opt-in
 
 
 def test_gallery_reports_database_subtitles_without_probe_streams(
@@ -502,6 +609,44 @@ def test_subtitle_endpoints_prefer_indexed_mongodb_data(
     assert "00:00:00.000 --> 00:00:01.250" in subtitle.text
 
 
+def _track(title: str, *lines: str, is_default: bool = False) -> SubtitleTrack:
+    return SubtitleTrack(
+        index=2, title=title, language="en", codec="mov_text", is_default=is_default, is_forced=False,
+        cues=[SubtitleCue(start=n, end=n + 1, text=line) for n, line in enumerate(lines)],
+    )
+
+
+def test_combined_transcripts(client: TestClient, gallery: GalleryService, media_root: Path):
+    beach = media_root / "trip/beach.mp4"
+    docs = gallery.videos.docs
+    docs["hash_long"] = docs["hash_long"].model_copy(update={
+        "subtitle_tracks": [_track("English", "Embedded", is_default=True)],
+        "whisper_track": _track("Mediatools Whisper transcription (turbo)", "First\nline", "Second line"),
+    })
+    docs["hash_beach"] = VideoIndexDoc(
+        path_str=str(beach), file_hash="hash_beach", probe=_probe(beach, 7.5),
+        stat=FileStatResult.read_from_path(beach),
+        subtitle_tracks=[_track("Empty"), _track("English", "Waves")],
+    )
+    long = "=== media/long_video.mp4 ===\n\nFirst line\nSecond line\n"
+    waves = "=== media/trip/beach.mp4 ===\n\nWaves\n"
+
+    # A folder includes its subfolders, and says which videos have no transcript.
+    folder = client.post("/api/transcripts", json={"paths": ["media"]}).json()
+    assert folder == {
+        "text": f"{long}\n\n{waves}", "num_videos": 2,
+        "without_transcript": ["media/missing.mp4", "media/short_clip.mp4"],
+    }
+    # A selection keeps its order, without repeating a video that is also in a selected folder.
+    selection = client.post(
+        "/api/transcripts", json={"paths": ["media/trip", "media/long_video.mp4", "media/trip/beach.mp4", "media/gone.mp4"]},
+    ).json()
+    assert selection == {"text": f"{waves}\n\n{long}", "num_videos": 2, "without_transcript": ["media/gone.mp4"]}
+
+    assert client.post("/api/transcripts", json={"paths": ["../secret.txt"]}).status_code == 404
+    assert client.post("/api/transcripts", json={"paths": []}).status_code == 422
+
+
 def test_subtitle_endpoint_missing_track(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("apps.api.routers.media._subtitle_tracks", lambda video: [])
     response = client.get("/subtitles/media/long_video.mp4")
@@ -638,9 +783,10 @@ def test_gallery_page_has_card_menus_and_jobs_viewer(client: TestClient):
     assert 'href="/jobs"' in html
     assert 'id="clipStream"' in html and "openClipStream(" in html
     assert html.count('class="card-menu-btn"') == 3  # two videos and the `trip` folder
-    assert 'data-path="media/long_video.mp4"' in html and 'id="jobsPanel"' in html
-    assert "Rescan + metadata" in html
-    assert "? { path, extract_subtitles: true }" in html
+    assert 'data-path="media/long_video.mp4"' in html and "JobsPanel.mount(" in html
+    assert 'id="rescanDialog"' in html and "> Rescan<" in html
+    assert 'id="rescanWhisper"' in html and 'id="rescanWhisperModel"' in html
+    assert 'id="reelsOverlay"' in html and 'onclick="openReels()"' in html
     assert "> Upload here" in html and "/admin?dest=media#upload" in html
     assert 'id="playbackModeBtn"' in html and 'id="nextOrderBtn"' in html
     assert 'id="playbackModeBtn"' in html and html.count('class="nav-btn playback-mode-btn"') == 1
@@ -654,24 +800,32 @@ def test_gallery_page_has_card_menus_and_jobs_viewer(client: TestClient):
     assert "video-card-menu" in html and "card-metadata" in html
     assert "renderTransformLibrary" in html and "file operations" in html.lower()
     assert "api/studio/graphs" in html and "api/studio/examples" not in html
-    assert "kind=studio&graph=" in html and "video_rel=" in html
+    # Jobs start from a dialog over the page; nothing in it sends the user to the jobs page or a Reels page.
+    assert "/static/jobform.js" in html and "JobForm.open(" in html
+    assert "/jobs?" not in html and 'href="/reel/' not in html
     assert "/studio?graph=" not in html
     assert "Copy relative path" not in html  # labels are generated dynamically in the JS
     assert "Relative path" in html and "Index hash" in html
     assert "data-details=" in html and "absolute_path" in html
 
     jobs = client.get("/jobs").text
-    assert '<a href="/jobs" aria-current="page"' in jobs
-    assert "selectStudioGraph" in jobs
-    assert "query.get('graph')" in jobs
-    assert "ST.inputs[first.node] = [videoRel]" in jobs
-    assert "kind === 'studio'" in jobs
+    assert 'href="/jobs" aria-current="page"' in jobs
+    assert "/static/jobform.js" in jobs
 
     admin = client.get("/admin").text
     assert 'href="/jobs"' in admin
     assert 'data-tab="job-queue"' not in admin
     assert 'data-frame="/jobs?embed=admin"' not in admin
     assert 'data-tab="telemetry"' in admin
+
+
+def test_reels_open_inside_gallery(client: TestClient):
+    redirect = client.get("/reel/media/trip", follow_redirects=False)
+    assert redirect.status_code in (302, 307)
+    assert redirect.headers["location"] == "/page/media/trip?reels=1"
+    embed = client.get("/reel/media?embed=gallery")
+    assert embed.status_code == 200
+    assert 'class="reels-feed"' in embed.text
 
 
 def test_favorite_folders_sort_first(tmp_path: Path):

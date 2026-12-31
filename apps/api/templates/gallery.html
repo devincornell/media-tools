@@ -29,13 +29,11 @@
             <a href="/page/{{ page_path_rel | urlencode }}" aria-current="page" title="Gallery">
                 <i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span>
             </a>
-            <a href="/reel/{{ page_path_rel | urlencode }}" title="Watch this folder as reels">
-                <i class="fas fa-mobile-screen" aria-hidden="true"></i><span class="label">Reels</span>
-            </a>
+            <a href="/playlists" title="Browse and play your playlists"><i class="fas fa-circle-play" aria-hidden="true"></i><span class="label">Playlists</span></a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs">
                 <i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span>
             </a>
-            <a href="/jobs" title="View and run background jobs">
+            <a class="nav-backend" href="/jobs" title="Background jobs on this server">
                 <i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span>
             </a>
             <a href="/admin" title="Manage the media server">
@@ -72,8 +70,8 @@
                 </p>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center;">
-                <button type="button" class="btn" id="rescanBtn" data-folder="{{ page_path_rel }}" onclick="rescanFolder(this)" title="Rescan this folder, index embedded subtitles, and generate missing thumbnails">
-                    <i class="fas fa-rotate" aria-hidden="true"></i> Rescan + metadata
+                <button type="button" class="btn" id="rescanBtn" data-folder="{{ page_path_rel }}" onclick="openRescanDialog()" title="Rescan this folder and choose optional metadata work">
+                    <i class="fas fa-rotate" aria-hidden="true"></i> Rescan
                 </button>
                 {% if is_top %}
                 <a class="btn" href="/admin#libraries" title="Add or remove libraries">
@@ -84,9 +82,19 @@
                     <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i> Upload here
                 </a>
                 {% endif %}
+                {% if not is_top %}
+                <button type="button" class="btn" id="copyTranscriptsBtn" onclick="copyTranscripts([galleryPath])" title="Copy the transcripts of all videos in this folder and its subfolders as one text">
+                    <i class="far fa-copy" aria-hidden="true"></i> Copy transcripts
+                </button>
+                {% endif %}
                 <button type="button" class="btn btn-primary" id="clipStreamBtn" data-folder="{{ page_path_rel }}" onclick="openClipStream(this.dataset.folder)" title="Random clips from this folder and all subfolders">
                     <i class="fas fa-shuffle" aria-hidden="true"></i> Shuffle clips
                 </button>
+                {% if vids|length + clips|length > 0 %}
+                <button type="button" class="btn" id="reelsBtn" onclick="openReels()" title="Watch this folder as reels">
+                    <i class="fas fa-mobile-screen" aria-hidden="true"></i> Reels
+                </button>
+                {% endif %}
             </div>
         </div>
 
@@ -102,6 +110,10 @@
                 <option value="duration-asc">Duration (short–long)</option>
                 <option value="duration-desc">Duration (long–short)</option>
             </select>
+            <button type="button" class="btn" id="shuffleBtn" onclick="shuffleMedia()" title="Shuffle items within each gallery section until this page is reloaded">
+                <i class="fas fa-shuffle" aria-hidden="true"></i> Shuffle
+            </button>
+            <span class="visually-hidden" id="shuffleStatus" role="status" aria-live="polite"></span>
             <span class="toolbar-spacer"></span>
             <div class="size-slider-container" title="Thumbnail size">
                 <i class="fas fa-image" style="font-size: 0.7rem" aria-hidden="true"></i>
@@ -112,7 +124,7 @@
                 <button type="button" class="view-btn" id="overlayToggleBtn" aria-pressed="false" onclick="toggleCardOverlays()" title="Hide file names and durations on thumbnails">
                     <i class="fas fa-eye" aria-hidden="true"></i>
                 </button>
-                <button type="button" class="view-btn" id="selectToggleBtn" aria-pressed="false" onclick="setSelectMode(!selectMode)" title="Select multiple items to move, compile or delete">
+                <button type="button" class="view-btn" id="selectToggleBtn" aria-pressed="false" onclick="setSelectMode(!selectMode)" title="Select multiple items to add to a playlist, copy transcripts, move, compile or delete">
                     <i class="fas fa-square-check" aria-hidden="true"></i><span class="btn-label">Select</span>
                 </button>
             </div>
@@ -157,25 +169,27 @@
                             <a href='/page/{{ cp.page_path_rel }}' style="text-decoration: none; color: inherit;">
                                 <div class="thumbnail-image-wrapper">
                                     <div class="thumbnail-info-popover">
-                                        <i class="fas fa-video"></i> {{cp.num_vids}} videos<br>
+                                        <i class="fas fa-video"></i> {{cp.num_vids}} videos total<br>
                                         <i class="fas fa-folder"></i> {{cp.num_subpages}} folders<br>
-                                        <i class="fas fa-image"></i> {{cp.num_imgs}} images
+                                        <i class="fas fa-image"></i> {{cp.num_imgs}} images total<br>
+                                        <i class="fas fa-file"></i> {{cp.num_other}} other files total
                                     </div>
                                     <img src="/file/{{ cp.subfolder_thumb }}" 
                                          loading="lazy"
                                          data-subfolder-name="{{ cp.name }}"
                                          class="subfolder-thumb"
                                          id="subfolder-{{ loop.index0 }}">
-                                    <div class="thumbnail-overlay-top-right"><i class="fas fa-video"></i> {{cp.num_vids}}</div>
+                                    <div class="thumbnail-overlay-top-right" title="{{cp.num_vids}} videos in this folder and all subfolders"><i class="fas fa-video"></i> {{cp.num_vids}}</div>
                                     <div class="thumbnail-overlay-bottom">{{cp.name}}</div>
                                     {{ card_menu() }}
                                 </div>
                                 <div class="thumbnail-content">
                                     <div class="thumbnail-title">{{cp.name}}</div>
                                     <div class="thumbnail-info">
-                                        <i class="fas fa-video"></i> {{cp.num_vids}} videos &bull;
+                                        <i class="fas fa-video"></i> {{cp.num_vids}} videos total &bull;
                                         <i class="fas fa-folder"></i> {{cp.num_subpages}} folders &bull;
-                                        <i class="fas fa-image"></i> {{cp.num_imgs}} images
+                                        <i class="fas fa-image"></i> {{cp.num_imgs}} images &bull;
+                                        <i class="fas fa-file"></i> {{cp.num_other}} other
                                     </div>
                                 </div>
                             </a>
@@ -410,11 +424,11 @@
                         </div>
 
                         <div class="player-control-group player-actions" role="group" aria-label="Media actions">
-                            <button type="button" class="player-action-btn player-transcript-btn" id="transcriptBtn" onclick="toggleTranscript()" title="No embedded subtitles" aria-label="View transcript" aria-pressed="false" disabled>
+                            <button type="button" class="player-action-btn player-transcript-btn" id="transcriptBtn" onclick="toggleTranscript()" title="No transcript" aria-label="View transcript" aria-pressed="false" disabled>
                                 <i class="fas fa-file-lines" aria-hidden="true"></i>
                                 <span>Transcript</span>
                             </button>
-                            <button type="button" class="player-action-btn player-subtitle-btn" id="subtitleToggleBtn" onclick="toggleSubtitleDisplay()" title="No embedded subtitles" aria-label="Turn subtitles on" aria-pressed="false" disabled>
+                            <button type="button" class="player-action-btn player-subtitle-btn" id="subtitleToggleBtn" onclick="toggleSubtitleDisplay()" title="No transcript" aria-label="Turn subtitles on" aria-pressed="false" disabled>
                                 <span class="cc-icon" aria-hidden="true">CC</span>
                             </button>
                             <a class="player-action-btn" id="downloadLink" href="" download title="Download" aria-label="Download">
@@ -423,6 +437,9 @@
                             <a class="player-action-btn" id="openLink" href="" target="_blank" rel="noopener" title="Open" aria-label="Open">
                                 <i class="fas fa-external-link-alt" aria-hidden="true"></i>
                             </a>
+                            <button type="button" class="player-action-btn" onclick="addToPlaylist(currentThumbnail)" title="Add to playlist" aria-label="Add to playlist">
+                                <i class="fas fa-plus" aria-hidden="true"></i>
+                            </button>
                             <button type="button" class="player-action-btn player-details-btn" onclick="openPlayerCardMenu(event)" title="Details &amp; actions" aria-label="Details &amp; actions">
                                 <i class="fas fa-sliders" aria-hidden="true"></i>
                             </button>
@@ -443,6 +460,10 @@
                         <span>Subtitle track</span>
                         <select id="subtitleTrackSelect" class="select" aria-label="Subtitle track" onchange="selectSubtitleTrack(Number(this.value))"></select>
                     </label>
+                    <div class="transcript-tools">
+                        <button type="button" class="btn" id="copyTranscriptText" onclick="copyTranscript(this, false)" disabled><i class="far fa-copy" aria-hidden="true"></i> <span>Copy text</span></button>
+                        <button type="button" class="btn" id="copyTranscriptTimed" onclick="copyTranscript(this, true)" disabled><i class="far fa-clock" aria-hidden="true"></i> <span>Copy text + timestamps</span></button>
+                    </div>
                     <p class="transcript-status" id="transcriptStatus" role="status" aria-live="polite"></p>
                     <div class="transcript-cues" id="transcriptCues"></div>
                 </aside>
@@ -468,22 +489,6 @@
             
             <img id="lightboxImage" class="player-video">
         </div>
-    </div>
-
-    <!-- Jobs viewer -->
-    <button type="button" class="jobs-fab" id="jobsFab" onclick="toggleJobsPanel()" title="Background jobs" aria-label="Background jobs">
-        <i class="fas fa-list-check"></i>
-        <span class="jobs-badge jp-hidden" id="jobsBadge">0</span>
-    </button>
-    <div class="jobs-panel jp-hidden" id="jobsPanel">
-        <div class="jobs-panel-head">
-            <strong>Jobs</strong>
-            <a href="/jobs?path={{ page_path_rel | urlencode }}">All jobs</a>
-            <button type="button" class="jobs-close" onclick="setJobsPanel(false)" title="Close" aria-label="Close">
-                <i class="fas fa-xmark"></i>
-            </button>
-        </div>
-        <div class="jobs-list" id="jobsList"></div>
     </div>
 
     <!-- Random clip stream -->
@@ -530,6 +535,8 @@
     <div class="select-bar jp-hidden" id="selectBar">
         <span id="selectCount">0 selected</span>
         <button type="button" id="selectAllVideos" onclick="toggleSelectAllVideos()" title="Every video and clip shown on this page"><i class="fas fa-check-double" aria-hidden="true"></i> <span id="selectAllLabel">Select all videos</span></button>
+        <button type="button" id="selectPlaylist" onclick="addSelectionToPlaylist()" disabled><i class="fas fa-circle-play"></i> Add to playlist...</button>
+        <button type="button" id="selectTranscripts" onclick="copySelectedTranscripts()" title="Copy the transcripts of the selected videos, and of all videos in selected folders, as one text" disabled><i class="far fa-copy"></i> Copy transcripts</button>
         <button type="button" id="selectMove" onclick="startBulkMove()" disabled><i class="fas fa-share"></i> Move to...</button>
         <button type="button" id="selectCompile" onclick="startCompile()" disabled><i class="fas fa-film"></i> Compile clips...</button>
         <button type="button" id="selectRename" onclick="startBulkRename()" disabled><i class="fas fa-pen"></i> Rename...</button>
@@ -537,10 +544,78 @@
         <button type="button" onclick="setSelectMode(false)">Done</button>
     </div>
 
+    <dialog class="gallery-dialog" id="rescanDialog" aria-labelledby="rescanTitle">
+        <form id="rescanForm">
+            <header>
+                <h2 id="rescanTitle"><i class="fas fa-rotate" aria-hidden="true"></i> Rescan</h2>
+                <button type="button" class="gallery-dialog-close" id="rescanClose" aria-label="Close"><i class="fas fa-xmark"></i></button>
+            </header>
+            <p class="muted">Refresh the media index for {{ name }}. Subtitles already embedded in the videos are always read into the database.</p>
+            <label class="gallery-dialog-check">
+                <input type="checkbox" id="rescanThumbnails" checked>
+                <span><strong>Generate missing thumbnails</strong><small>Create animated thumbnails for videos that do not have one.</small></span>
+            </label>
+            <label class="gallery-dialog-check">
+                <input type="checkbox" id="rescanOverwriteTranscripts">
+                <span><strong>Re-read embedded subtitles</strong><small>Read them again even for videos that have not changed since the last scan.</small></span>
+            </label>
+            <label class="gallery-dialog-check">
+                <input type="checkbox" id="rescanWhisper">
+                <span><strong>Generate transcripts with Whisper</strong><small>For videos here and in subfolders without embedded subtitles or a stored transcript. Saved in the database only; video files are not changed.</small></span>
+            </label>
+            <div class="gallery-dialog-field">
+                <label for="rescanWhisperModel">Whisper model</label>
+                <select id="rescanWhisperModel" class="select" disabled>
+                    <option value="tiny">tiny (fastest)</option>
+                    <option value="base">base</option>
+                    <option value="small">small</option>
+                    <option value="medium">medium</option>
+                    <option value="large">large (slowest)</option>
+                    <option value="turbo" selected>turbo (recommended)</option>
+                </select>
+            </div>
+            <div class="gallery-dialog-msg" id="rescanMsg" role="status"></div>
+            <footer>
+                <button type="button" class="btn" id="rescanCancel">Cancel</button>
+                <button type="submit" class="btn btn-primary" id="rescanSubmit"><i class="fas fa-rotate" aria-hidden="true"></i> Queue rescan</button>
+            </footer>
+        </form>
+    </dialog>
+
+    <dialog class="gallery-dialog" id="transcriptsDialog" aria-labelledby="transcriptsTitle">
+        <form method="dialog">
+            <header>
+                <h2 id="transcriptsTitle"><i class="far fa-copy" aria-hidden="true"></i> Copy transcripts</h2>
+                <button type="submit" class="gallery-dialog-close" aria-label="Close"><i class="fas fa-xmark"></i></button>
+            </header>
+            <div class="gallery-dialog-msg" id="transcriptsMsg" role="status"></div>
+            <details class="transcripts-missing" id="transcriptsMissing" hidden>
+                <summary></summary>
+                <p class="muted">Use Rescan to read embedded subtitles or generate transcripts with Whisper.</p>
+                <ul></ul>
+            </details>
+            <footer>
+                <button type="button" class="btn" id="transcriptsCopy" hidden><i class="far fa-copy" aria-hidden="true"></i> <span></span></button>
+                <button type="submit" class="btn btn-primary">Done</button>
+            </footer>
+        </form>
+    </dialog>
+
+    <div class="reels-overlay" id="reelsOverlay" hidden>
+        <button type="button" class="reels-close" id="reelsClose" onclick="closeReels()" aria-label="Close reels and return to gallery">
+            <i class="fas fa-xmark" aria-hidden="true"></i> Close reels
+        </button>
+        <iframe id="reelsFrame" title="Reels for {{ name }}" allow="autoplay; fullscreen"></iframe>
+    </div>
+
     <script src="/static/picker.js"></script>
     <script src="/static/itemops.js"></script>
     <script src="/static/clipform.js"></script>
+    <script src="/static/studiorun.js"></script>
+    <script src="/static/jobform.js"></script>
+    <script src="/static/jobspanel.js"></script>
     <script src="/static/telemetry.js"></script>
+    <script src="/static/playlistdialog.js"></script>
     <script>
         // Subfolder thumbnails data
         const subfolderThumbs = {
@@ -548,6 +623,8 @@
             {{ cp.name | tojson }}: {{ cp.subfolder_thumbs_all | tojson }},
             {% endfor %}
         };
+        const galleryPath = {{ page_path_rel | tojson }};
+        const galleryDirectories = {{ directory_paths | tojson }};
 
         let currentThumbnail = null;
         const transcriptState = {
@@ -657,7 +734,8 @@
 
         // Sort Media
         // Favorites always come first; the selected sort applies within each group.
-        function sortGallery(gallery) {
+        function sortGallery(gallery, preserveShuffle = true) {
+            if (preserveShuffle && gallery.dataset.order === 'shuffled') return;
             const sortValue = document.getElementById('sortSelect').value || 'name-asc';
             const isFav = el => el.dataset.favorite === 'true';
             const thumbnails = Array.from(gallery.querySelectorAll('.thumbnail'));
@@ -680,10 +758,38 @@
 
         function sortMedia() {
             if (!document.getElementById('sortSelect').value) return;
-            ['foldersGallery', 'videosGallery', 'clipsGallery'].forEach(galleryId => {
+            ['foldersGallery', 'videosGallery', 'clipsGallery', 'imagesGallery'].forEach(galleryId => {
                 const gallery = document.getElementById(galleryId);
-                if (gallery) sortGallery(gallery);
+                if (gallery) {
+                    gallery.dataset.order = 'sorted';
+                    sortGallery(gallery, false);
+                }
             });
+        }
+
+        function shuffleMedia() {
+            const galleries = document.querySelectorAll('.gallery');
+            document.getElementById('sortSelect').value = '';
+
+            galleries.forEach(gallery => {
+                const thumbnails = Array.from(gallery.querySelectorAll('.thumbnail'));
+                const originalOrder = thumbnails.slice();
+
+                for (let index = thumbnails.length - 1; index > 0; index--) {
+                    const randomIndex = Math.floor(Math.random() * (index + 1));
+                    [thumbnails[index], thumbnails[randomIndex]] = [thumbnails[randomIndex], thumbnails[index]];
+                }
+
+                if (thumbnails.length > 1 && thumbnails.every((thumbnail, index) => thumbnail === originalOrder[index])) {
+                    thumbnails.push(thumbnails.shift());
+                }
+
+                thumbnails.forEach(thumbnail => gallery.appendChild(thumbnail));
+                gallery.dataset.order = 'shuffled';
+            });
+
+            document.getElementById('shuffleStatus').textContent =
+                `Gallery items shuffled within ${galleries.length} ${galleries.length === 1 ? 'section' : 'sections'}.`;
         }
 
         async function toggleFavorite(card) {
@@ -817,7 +923,7 @@
                     ['Frame rate', details.frame_rate],
                     ['Bitrate', details.bit_rate],
                     ['Streams', details.streams],
-                    ['Embedded subtitles', details.has_subtitles ? 'Available' : 'None'],
+                    ['Transcript', details.has_subtitles ? 'Available' : 'None'],
                     ['Media created', details.created],
                     ['File modified', details.modified],
                 ];
@@ -840,6 +946,8 @@
                 'fav',
                 run(toggleFavorite),
             ));
+            actions.append(item('fas fa-circle-play', isFolder ? 'Add videos to playlist...' : 'Add to playlist...', '', run(addToPlaylist)));
+            if (isFolder) actions.append(item('far fa-copy', 'Copy all transcripts', '', run(c => copyTranscripts([c.dataset.path]))));
             if (ItemOps.isLibrary(card.dataset.path)) {
                 actions.append(item('fas fa-hard-drive', 'Manage libraries...', '', run(() => { location.href = '/admin#libraries'; })));
             } else {
@@ -852,11 +960,13 @@
             if (!isFolder) {
                 const libraryHost = jobEl('div', 'card-transform-library', 'Loading saved ffstudio graphs…');
                 const transforms = actionGroup('Transformations', 'fas fa-wand-magic-sparkles', [
-                    item('fas fa-wind', 'Optical flow…', '', run(c => {
-                        location.href = `/jobs?kind=optical_flow&video_rel=${encodeURIComponent(c.dataset.path)}`;
+                    item('fas fa-wind', 'Particle simulation…', '', run(c => {
+                        openJobForm(c, { kind: 'optical_flow', title: 'Particle simulation' });
                     })),
-                    ...(isVideo ? [item('fas fa-closed-captioning', 'Transcribe + embed subtitles…', '', run(c => {
-                        location.href = `/jobs?kind=transcribe&video_rel=${encodeURIComponent(c.dataset.path)}`;
+                    ...(isVideo ? [item('fas fa-closed-captioning', 'Generate transcript…', '', run(c => {
+                        openJobForm(c, { kind: 'transcribe', title: 'Generate transcript' });
+                    })), item('fas fa-file-video', 'Embed transcript in file…', '', run(c => {
+                        openJobForm(c, { kind: 'transcribe', title: 'Embed transcript in file', embed: true });
                     }))] : []),
                     jobEl('div', 'card-menu-subtitle', 'Saved ffstudio graphs'),
                     libraryHost,
@@ -874,6 +984,93 @@
             document.body.append(menu);
             placeCardMenu(menu, button);
             openMenu = menu;
+        }
+
+        // A folder adds every video in it and its subfolders.
+        function addToPlaylist(card) {
+            const name = ItemOps.baseName(card.dataset.path);
+            PlaylistDialog.open({
+                subject: card.dataset.type === 'folder' ? `All videos in ${name}` : name,
+                paths: [card.dataset.path],
+                hash: card.dataset.hash || null,
+            });
+        }
+
+        // The videos are added in the order they were selected.
+        function addSelectionToPlaylist() {
+            const cards = [...selectedCards].filter(card => card.isConnected);
+            if (!cards.length) return;
+            const folders = cards.filter(card => card.dataset.type === 'folder').length;
+            const videos = cards.length - folders;
+            PlaylistDialog.open({
+                subject: [videos && plural(videos, 'video'), folders && `all videos in ${plural(folders, 'folder')}`].filter(Boolean).join(' and '),
+                paths: cards.map(card => card.dataset.path),
+                onAdded: () => setSelectMode(false),
+            });
+        }
+
+        // The transcripts are combined in the order the items were selected.
+        function copySelectedTranscripts() {
+            const paths = [...selectedCards].filter(card => card.isConnected).map(card => card.dataset.path);
+            if (paths.length) copyTranscripts(paths);
+        }
+
+        // Copies the stored transcripts of videos, and of every video beneath folders, as one text.
+        async function copyTranscripts(paths) {
+            const dialog = document.getElementById('transcriptsDialog');
+            const message = document.getElementById('transcriptsMsg');
+            const missing = document.getElementById('transcriptsMissing');
+            const copyButton = document.getElementById('transcriptsCopy');
+            const show = (text, isError = false) => {
+                message.textContent = text;
+                message.classList.toggle('error', isError);
+            };
+            const closed = new AbortController();
+            dialog.addEventListener('close', () => closed.abort(), { once: true });
+            missing.hidden = true;
+            missing.open = false;
+            copyButton.hidden = true;
+            show('Collecting transcripts…');
+            dialog.showModal();
+            try {
+                const response = await fetch('/api/transcripts', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ paths }),
+                    signal: closed.signal,
+                });
+                if (!response.ok) throw new Error(await apiError(response));
+                const result = await response.json();
+                const skipped = result.without_transcript;
+                if (skipped.length) {
+                    missing.querySelector('summary').textContent = `${plural(skipped.length, 'item')} without a stored transcript`;
+                    missing.querySelector('ul').replaceChildren(...skipped.map(path => jobEl('li', null, path)));
+                    missing.hidden = false;
+                }
+                if (!result.num_videos) {
+                    show('There are no stored transcripts here, so nothing was copied.');
+                    return;
+                }
+                const videos = plural(result.num_videos, 'video');
+                const copy = async () => {
+                    const copied = await copyText(result.text);
+                    if (closed.signal.aborted) return;
+                    // Browsers may refuse to copy when collecting took long after the click; a new click is accepted.
+                    show(copied ? `Copied the transcripts of ${videos}.`
+                        : `The transcripts of ${videos} are ready, but the browser did not allow copying. Press Copy.`, !copied);
+                    copyButton.querySelector('span').textContent = copied ? 'Copy again' : 'Copy';
+                    copyButton.hidden = false;
+                };
+                copyButton.onclick = copy;
+                await copy();
+            } catch (error) {
+                if (!closed.signal.aborted) show(`Could not collect the transcripts: ${error.message}`, true);
+            }
+        }
+
+        // Starts a job on a video from a dialog over the page, so an open player keeps its place.
+        function openJobForm(card, options) {
+            JobForm.open({ ...options, videoRel: card.dataset.path, onQueued: JobsPanel.watch });
         }
 
         async function renderTransformLibrary(host, card) {
@@ -899,7 +1096,7 @@
                     );
                     button.onclick = () => {
                         closeCardMenu();
-                        location.href = `/jobs?kind=studio&graph=${encodeURIComponent(graph.id)}&video_rel=${encodeURIComponent(card.dataset.path)}`;
+                        openJobForm(card, { kind: 'studio', title: graph.name, graphId: graph.id });
                     };
                     return button;
                 }));
@@ -912,15 +1109,18 @@
         async function copyText(value) {
             try {
                 await navigator.clipboard.writeText(value);
+                return true;
             } catch (error) {
                 const field = document.createElement('textarea');
                 field.value = value;
                 field.style.position = 'fixed';
                 field.style.opacity = '0';
-                document.body.append(field);
+                // Nothing outside an open modal dialog can be focused.
+                (document.querySelector('dialog:modal') || document.body).append(field);
                 field.select();
-                document.execCommand('copy');
+                const copied = document.execCommand('copy');
                 field.remove();
+                return copied;
             }
         }
 
@@ -977,29 +1177,75 @@
             if (error) alert(`Could not start the delete: ${error}`);
         }
 
-        async function rescanFolder(btn) {
-            const path = btn.dataset.folder || '.';
-            btn.disabled = true;
+        function openRescanDialog() {
+            document.getElementById('rescanMsg').textContent = '';
+            document.getElementById('rescanDialog').showModal();
+        }
+
+        function closeRescanDialog() {
+            document.getElementById('rescanDialog').close();
+        }
+
+        async function postRescanJob(endpoint, body, label) {
+            const response = await fetch(`/api/jobs/${endpoint}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            if (!response.ok) throw new Error(`${label}: ${await apiError(response)}`);
+            JobsPanel.watch([(await response.json()).job_id]);
+        }
+
+        async function submitRescan(event) {
+            event.preventDefault();
+            const submit = document.getElementById('rescanSubmit');
+            const message = document.getElementById('rescanMsg');
+            submit.disabled = true;
+            message.textContent = 'Queueing jobs…';
             try {
-                for (const endpoint of ['reindex', 'thumbnails']) {
-                    const body = endpoint === 'reindex'
-                        ? { path, extract_subtitles: true }
-                        : { path };
-                    const response = await fetch(`/api/jobs/${endpoint}`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(body),
-                    });
-                    if (!response.ok) {
-                        throw new Error(`${endpoint === 'reindex' ? 'rescan' : 'thumbnails'}: ${await apiError(response)}`);
+                await postRescanJob('reindex', {
+                    path: galleryPath,
+                    overwrite_subtitles: document.getElementById('rescanOverwriteTranscripts').checked,
+                    subtitle_workers: 2,
+                }, 'Rescan');
+                if (document.getElementById('rescanThumbnails').checked) {
+                    await postRescanJob('thumbnails', { path: galleryPath }, 'Thumbnails');
+                }
+                if (document.getElementById('rescanWhisper').checked) {
+                    const model = document.getElementById('rescanWhisperModel').value;
+                    for (const directory of galleryDirectories) {
+                        await postRescanJob('transcribe', {
+                            directory, recursive: true, model,
+                        }, 'Whisper transcription');
                     }
                 }
-                setJobsPanel(true);
+                closeRescanDialog();
             } catch (err) {
-                alert(`Could not start rescan and metadata jobs: ${err.message}`);
+                message.className = 'gallery-dialog-msg error';
+                message.textContent = `Could not queue every requested job: ${err.message}`;
             } finally {
-                btn.disabled = false;
+                submit.disabled = false;
             }
+        }
+
+        function openReels() {
+            const overlay = document.getElementById('reelsOverlay');
+            const iframe = document.getElementById('reelsFrame');
+            const path = galleryPath === '.' ? '' : galleryPath.split('/').map(encodeURIComponent).join('/');
+            iframe.src = `/reel/${path}?embed=gallery`;
+            overlay.hidden = false;
+            document.body.classList.add('reels-open');
+            document.getElementById('reelsClose').focus();
+        }
+
+        function closeReels() {
+            const overlay = document.getElementById('reelsOverlay');
+            if (overlay.hidden) return;
+            overlay.hidden = true;
+            document.getElementById('reelsFrame').src = 'about:blank';
+            document.body.classList.remove('reels-open');
+            const button = document.getElementById('reelsBtn');
+            if (button) button.focus();
         }
 
         // Resolves to an error message, or null once the job is queued.
@@ -1014,33 +1260,11 @@
                 const accepted = await response.json();
                 card.classList.add('busy-card');
                 pendingCards.set(accepted.job_id, card);
-                setJobsPanel(true);
+                JobsPanel.watch([accepted.job_id]);
                 return null;
             } catch (err) {
                 return err.message;
             }
-        }
-
-        const JOB_KIND_LABEL = {
-            reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert',
-            move: 'Move + rescan', move_item: 'Move', delete_item: 'Delete', montage: 'Montage',
-            compilation: 'Compilation',
-        };
-        const JOB_ACTIVE = new Set(['queued', 'running']);
-        const watchedJobs = new Set();  // jobs started here whose outcome stays listed once they finish
-        let jobsTimer = null;
-
-        function moveItemTarget(p) {
-            if (p.merge_into_dest) return `${p.dest} (merged)`;
-            const name = p.name || p.path.split('/').pop();
-            return p.dest === '.' ? name : `${p.dest}/${name}`;
-        }
-
-        function jobTarget(item) {
-            if (item.kind === 'move_item') return `${item.params.path} \u2192 ${moveItemTarget(item.params)}`;
-            if (item.kind === 'delete_item') return item.params.path;
-            if (item.kind === 'move') return `${item.params.source} \u2192 ${item.target}`;
-            return item.target ?? '';
         }
 
         function jobEl(tag, className, text) {
@@ -1048,48 +1272,6 @@
             if (className) node.className = className;
             if (text != null) node.textContent = text;
             return node;
-        }
-
-        function jobRow(item) {
-            const job = item.job;
-            const row = jobEl('div', 'job-row');
-            const line = jobEl('div', 'job-line');
-            const title = jobEl('span', 'job-title', `${JOB_KIND_LABEL[item.kind] || item.kind}: ${jobTarget(item)}`);
-            title.title = title.textContent;
-            line.append(title, jobEl('span', `job-badge ${job.status}`,
-                job.cancel_requested && job.status === 'running' ? 'canceling' : job.status));
-            if (JOB_ACTIVE.has(job.status) && !job.cancel_requested) {
-                const cancel = jobEl('button', 'job-cancel', 'Cancel');
-                cancel.type = 'button';
-                cancel.onclick = async () => {
-                    const response = await fetch(`/v1/jobs/${encodeURIComponent(job.id)}/cancel`, { method: 'POST' });
-                    if (!response.ok) alert(await apiError(response));
-                    refreshJobs();
-                };
-                line.append(cancel);
-            }
-            row.append(line);
-            if (job.status === 'running') {
-                const pct = job.progress_percent ?? 0;
-                const fill = jobEl('div');
-                fill.style.width = `${pct}%`;
-                const bar = jobEl('div', 'job-bar');
-                bar.append(fill);
-                row.append(bar, jobEl('div', 'job-sub', `${pct}% \u00b7 ${job.progress_stage || 'starting'}`));
-            } else if (job.status === 'queued') {
-                row.append(jobEl('div', 'job-sub', job.progress_stage || 'Waiting for a worker'));
-            }
-            if (job.error_message && job.status !== 'succeeded') {
-                row.append(jobEl('div', 'job-sub err', job.error_message));
-            }
-            for (const warning of item.result?.warnings || []) row.append(jobEl('div', 'job-sub', warning));
-            if (item.kind === 'compilation' && job.status === 'succeeded') {
-                const reload = jobEl('button', 'job-cancel', 'Reload page to show it');
-                reload.type = 'button';
-                reload.onclick = () => location.reload();
-                row.append(reload);
-            }
-            return row;
         }
 
         function applyFinishedMoves(items) {
@@ -1108,42 +1290,25 @@
             updateSelectBar();
         }
 
-        function setJobsPanel(open) {
-            document.getElementById('jobsPanel').classList.toggle('jp-hidden', !open);
-            if (open) refreshJobs();
+        // A new transcript can be read right away in the player if its video is still open.
+        async function showNewTranscript(item) {
+            if (item.kind !== 'transcribe' || item.job.status !== 'succeeded' || !currentThumbnail) return;
+            const card = currentThumbnail;
+            const details = JSON.parse(card.dataset.details || '{}');
+            const { video, directory } = item.params;
+            if (video ? video !== details.absolute_path : !details.absolute_path?.startsWith(`${directory}/`)) return;
+            await loadSubtitleTracks(card.dataset.path);
+            if (card !== currentThumbnail || !transcriptState.tracks.length) return;
+            card.dataset.details = JSON.stringify({ ...details, has_subtitles: true });
+            if (!document.getElementById('transcriptPanel').hidden) setTranscriptOpen(true);
         }
 
-        function toggleJobsPanel() {
-            setJobsPanel(document.getElementById('jobsPanel').classList.contains('jp-hidden'));
-        }
-
-        async function refreshJobs() {
-            clearTimeout(jobsTimer);
-            const panelOpen = !document.getElementById('jobsPanel').classList.contains('jp-hidden');
-            let delay = panelOpen ? 5000 : 15000;
-            try {
-                const response = await fetch('/api/media-jobs?limit=15');
-                if (!response.ok) throw new Error(await apiError(response));
-                const items = (await response.json()).items;
-                const activeItems = items.filter(i => JOB_ACTIVE.has(i.job.status));
-                const active = activeItems.length;
-                const badge = document.getElementById('jobsBadge');
-                badge.textContent = active;
-                badge.classList.toggle('jp-hidden', active === 0);
-                document.getElementById('jobsFab').classList.toggle('busy', active > 0);
-                applyFinishedMoves(items);
-                const list = document.getElementById('jobsList');
-                const shown = items.filter(i => JOB_ACTIVE.has(i.job.status) || watchedJobs.has(i.job.id));
-                list.replaceChildren(...(shown.length ? shown.map(jobRow) : [jobEl('div', 'jobs-empty', 'No active jobs.')]));
-                if (active) delay = 2000;
-            } catch (err) {
-                document.getElementById('jobsList').replaceChildren(jobEl('div', 'jobs-empty', `Could not load jobs: ${err.message}`));
-            }
-            clearTimeout(jobsTimer);
-            jobsTimer = setTimeout(refreshJobs, delay);
-        }
-
-        refreshJobs();
+        JobsPanel.mount({
+            path: galleryPath,
+            onItems: applyFinishedMoves,
+            onFinished: showNewTranscript,
+            showsAfterReload: (item) => ['compilation', 'optical_flow', 'studio'].includes(item.kind),
+        });
 
         // ------------------------------------------------------------ Multi-select move/delete
         let selectMode = false;
@@ -1197,6 +1362,8 @@
             document.getElementById('selectAllVideos').disabled = videos.length === 0;
             document.getElementById('selectAllLabel').textContent = allSelected ? 'Deselect all videos' : 'Select all videos';
             document.body.classList.toggle('has-selection', count > 0);
+            document.getElementById('selectPlaylist').disabled = count === 0;
+            document.getElementById('selectTranscripts').disabled = count === 0;
             document.getElementById('selectMove').disabled = count === 0;
             const compile = document.getElementById('selectCompile');
             compile.disabled = count < 2 || [...selectedCards].some(card => !isVideoCard(card));
@@ -1255,9 +1422,8 @@
                 folder,
                 taken: siblingNames(folder === '.' ? '' : folder),
                 onQueued: (jobId) => {
-                    watchedJobs.add(jobId);
                     setSelectMode(false);
-                    setJobsPanel(true);
+                    JobsPanel.watch([jobId]);
                 },
             });
         }
@@ -1364,13 +1530,32 @@
             status.classList.toggle('error', isError);
         }
 
+        function setTranscriptCues(cues) {
+            transcriptState.cues = cues;
+            for (const id of ['copyTranscriptText', 'copyTranscriptTimed']) {
+                document.getElementById(id).disabled = !cues.length;
+            }
+        }
+
+        async function copyTranscript(button, withTimestamps) {
+            const text = transcriptState.cues.map(cue => {
+                const line = cue.text.replace(/\s*\n\s*/g, ' ');
+                return withTimestamps ? `[${transcriptTime(cue.start)} – ${transcriptTime(cue.end)}] ${line}` : line;
+            }).join('\n');
+            const label = button.querySelector('span');
+            button.dataset.label ||= label.textContent;
+            label.textContent = await copyText(text) ? 'Copied' : 'Could not copy';
+            clearTimeout(button.labelTimer);
+            button.labelTimer = setTimeout(() => { label.textContent = button.dataset.label; }, 1500);
+        }
+
         function resetTranscript() {
             transcriptState.token++;
             transcriptState.cueToken++;
             transcriptState.path = '';
             transcriptState.tracks = [];
             transcriptState.selectedIndex = null;
-            transcriptState.cues = [];
+            setTranscriptCues([]);
             document.getElementById('videoTrack').removeAttribute('src');
             delete document.getElementById('videoTrack').dataset.streamIndex;
             document.getElementById('transcriptPanel').hidden = true;
@@ -1380,7 +1565,7 @@
             subtitleButton.disabled = true;
             subtitleButton.setAttribute('aria-pressed', 'false');
             subtitleButton.setAttribute('aria-label', 'Subtitles unavailable');
-            subtitleButton.title = 'No embedded subtitles';
+            subtitleButton.title = 'No transcript';
             document.getElementById('subtitleTrackSelect').replaceChildren();
             document.getElementById('transcriptCues').replaceChildren();
             setTranscriptStatus('');
@@ -1440,13 +1625,13 @@
             transcriptState.path = path;
             transcriptState.tracks = [];
             transcriptState.selectedIndex = null;
-            transcriptState.cues = [];
+            setTranscriptCues([]);
             const button = document.getElementById('transcriptBtn');
             const subtitleButton = document.getElementById('subtitleToggleBtn');
             button.disabled = true;
             subtitleButton.disabled = true;
-            button.title = 'Checking for embedded subtitles…';
-            subtitleButton.title = 'Checking for embedded subtitles…';
+            button.title = 'Checking for a transcript…';
+            subtitleButton.title = 'Checking for a transcript…';
 
             try {
                 const response = await fetch(
@@ -1458,10 +1643,10 @@
                 if (token !== transcriptState.token) return;
                 transcriptState.tracks = data.items;
                 if (!data.items.length) {
-                    button.title = 'No embedded text subtitles';
-                    button.setAttribute('aria-label', 'Transcript unavailable: no embedded text subtitles');
-                    subtitleButton.title = 'No embedded text subtitles';
-                    subtitleButton.setAttribute('aria-label', 'Subtitles unavailable: no embedded text subtitles');
+                    button.title = 'No transcript';
+                    button.setAttribute('aria-label', 'Transcript unavailable');
+                    subtitleButton.title = 'No transcript';
+                    subtitleButton.setAttribute('aria-label', 'Subtitles unavailable');
                     return;
                 }
 
@@ -1512,7 +1697,7 @@
                     cues = parseWebVtt(await response.text());
                 }
                 if (cueToken !== transcriptState.cueToken || token !== transcriptState.token) return;
-                transcriptState.cues = cues;
+                setTranscriptCues(cues);
                 renderTranscriptCues();
                 setTranscriptStatus(
                     cues.length
@@ -1563,7 +1748,7 @@
             const track = transcriptState.tracks.find(item => item.index === streamIndex);
             if (!track) return;
             transcriptState.selectedIndex = streamIndex;
-            transcriptState.cues = [];
+            setTranscriptCues([]);
             setVideoSubtitleTrack(track);
             if (!document.getElementById('transcriptPanel').hidden) await loadTranscript(streamIndex);
         }
@@ -1873,6 +2058,7 @@
             document.getElementById('openLink').href = videoSrc;
             document.getElementById('videoElement').load();
             document.getElementById('videoPlayer').style.display = 'block';
+            document.body.classList.add('player-open');
             document.body.style.overflow = 'hidden';
             document.getElementById('videoElement').loop = playbackMode === 'loop';
             if (shuffleNext && playbackMode === 'next') shufflePlayed.add(thumbnailElement);
@@ -1906,6 +2092,7 @@
 
         function closePlayer() {
             document.getElementById('videoPlayer').style.display = 'none';
+            document.body.classList.remove('player-open');
             const video = document.getElementById('videoElement');
             VideoTelemetry.end(video);
             video.pause();
@@ -1923,6 +2110,7 @@
         window.addEventListener('resize', closeCardMenu);
         window.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape') return;
+            closeReels();
             closeCardMenu();
         });
 
@@ -1995,6 +2183,8 @@
 
         // Enhanced Keyboard Controls
         document.body.addEventListener('keydown', function(e) {
+            // Keys typed in a dialog over the player are not playback shortcuts.
+            if (e.target.closest('.fp-modal, .gallery-dialog') || document.querySelector('.pl-dialog[open]')) return;
             if (e.key === "Escape") {
                 // Let the card-menu / folder-picker Escape handlers close just their overlay
                 if (openMenu || document.querySelector('.fp-modal:not(.fp-hidden)')) return;
@@ -2210,6 +2400,13 @@
 
             // Initialize swipe gestures
             setupSwipeGestures();
+            document.getElementById('rescanForm').addEventListener('submit', submitRescan);
+            document.getElementById('rescanClose').addEventListener('click', closeRescanDialog);
+            document.getElementById('rescanCancel').addEventListener('click', closeRescanDialog);
+            document.getElementById('rescanWhisper').addEventListener('change', event => {
+                document.getElementById('rescanWhisperModel').disabled = !event.target.checked;
+            });
+            if (new URLSearchParams(location.search).get('reels') === '1') openReels();
         });
 
         const PLAYBACK_MODE_UI = {

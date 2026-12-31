@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
-from apps.api.settings import OldSettings, ServerConfig, Settings
+from apps.api.composition import refuse_root_user
+from apps.api.settings import ServerConfig, Settings
 from mediatools.application import InvalidSettingError, LiveSettings, SettingsService
 from mediatools.application.database_view import MAX_ITEMS, MAX_TEXT, _plain
 from mediatools.application.studio.ai import StudioAssistant
@@ -91,6 +92,36 @@ def test_configured_folders_can_be_kept_while_missing(tmp_path: Path):
     assert set(view.unavailable) == {str(gone), str(thumbs)} and svc.settings.missing_thumb_folder() == thumbs
 
 
+def test_clear_flow_cache_removes_contents_but_keeps_folder(tmp_path: Path):
+    cache = tmp_path / "cache"
+    nested = cache / "video-settings"
+    nested.mkdir(parents=True)
+    (cache / "key.json").write_text("root")
+    (nested / "0000000.npy").write_bytes(b"flow")
+    (cache / "pointer").symlink_to(nested / "0000000.npy")
+    svc = service(FakeStore(flow_cache_path=str(cache)))
+
+    cleared = asyncio.run(svc.clear_flow_cache())
+
+    assert cache.is_dir() and not list(cache.iterdir())
+    assert (
+        cleared.path,
+        cleared.files,
+        cleared.directories,
+        cleared.bytes,
+    ) == (str(cache), 3, 1, 4 + len("root"))
+
+
+def test_clear_flow_cache_refuses_symlink_folder(tmp_path: Path):
+    real, cache = tmp_path / "real", tmp_path / "cache"
+    real.mkdir()
+    cache.symlink_to(real, target_is_directory=True)
+    svc = service(FakeStore(flow_cache_path=str(cache)))
+
+    with pytest.raises(InvalidSettingError, match="symlink"):
+        asyncio.run(svc.clear_flow_cache())
+
+
 def test_gemini_key_is_never_shown_and_switches_the_assistant_at_once():
     store = FakeStore()
     svc = service(store)
@@ -109,17 +140,33 @@ def test_gemini_key_is_never_shown_and_switches_the_assistant_at_once():
 
 
 def test_only_the_database_has_to_be_configured_at_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    for name in (*OldSettings().model_fields, "site_allowed_roots", "site_library_roots", "gemini_api_key"):
+    for name in ("site_allowed_roots", "site_library_roots", "gemini_api_key"):
         monkeypatch.delenv(name.upper(), raising=False)
     monkeypatch.setenv("SITE_MONGODB_URL", "mongodb://127.0.0.1")
     monkeypatch.setenv("SITE_DATABASE_NAME", "db")
-    monkeypatch.setenv("SITE_THUMB_PATH", "")  # e.g. from a Compose file
     config = ServerConfig.from_settings(Settings(_env_file=None))  # type: ignore[call-arg]
-    assert config.allowed_roots == (Path("/"),) and config.old_settings.names() == []
+    assert config.allowed_roots == (Path("/"),)
 
     # A limit set under the earlier name must not silently disappear.
     monkeypatch.setenv("SITE_LIBRARY_ROOTS", f'["{tmp_path}"]')
     assert ServerConfig.from_settings(Settings(_env_file=None)).allowed_roots == (tmp_path,)  # type: ignore[call-arg]
+
+
+def test_removed_one_time_settings_are_ignored(monkeypatch: pytest.MonkeyPatch):
+    removed = (
+        "SITE_ROOT_PATH", "SITE_THUMB_PATH", "SITE_MAX_CLIP_DURATION", "SITE_COPY_SOURCE_ROOTS",
+        "SITE_WORKER_CONCURRENCY", "SITE_JOB_LEASE_SECONDS", "SITE_FLOW_CACHE_PATH",
+    )
+    for name in removed:
+        monkeypatch.setenv(name, '["/does/not/exist"]')
+    settings = Settings(site_mongodb_url="mongodb://127.0.0.1", site_database_name="db", _env_file=None)  # type: ignore[call-arg]
+    assert not any(name.lower() in settings.model_fields_set for name in removed)
+
+
+def test_server_refuses_to_run_as_root(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("apps.api.composition.os.geteuid", lambda: 0)
+    with pytest.raises(RuntimeError, match="refuses to run as root"):
+        refuse_root_user()
 
 
 def test_documents_are_shortened_and_converted_to_json():

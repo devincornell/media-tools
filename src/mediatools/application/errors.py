@@ -50,6 +50,18 @@ class GraphConflictError(GalleryError):
     '''A save or delete clashes with another graph (name taken, changed meanwhile, still in use).'''
 
 
+class PlaylistNotFoundError(GalleryError):
+    '''No playlist with this ID.'''
+
+
+class PlaylistConflictError(GalleryError):
+    '''The playlist's name is taken, or it is being changed by someone else.'''
+
+
+class PlaylistTooLongError(GalleryError):
+    '''The change would put too many videos in the playlist.'''
+
+
 class StudioAIUnavailableError(GalleryError):
     '''The ffstudio assistant is disabled because there is no Gemini API key.'''
 

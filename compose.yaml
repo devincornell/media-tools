@@ -1,14 +1,14 @@
 # Reads the values below from .env in this directory for interpolation only; the rest of .env is not passed in.
 # SITE_MEDIA_DIR is mounted at the same absolute path as on the host because the index stores absolute paths. The
 # container can only see mounted folders, so mount every folder that should become a library or is used in a setting.
-# Mounts are writable because jobs write thumbnails and can move/delete media; the container runs as
-# UID/GID (default 1000) so files it creates belong to you.
+# Mounts are writable because jobs write thumbnails and can move/delete media. The container always runs as non-root
+# UID/GID 1000, which must have the required permissions on mounted folders.
 services:
   api:
     build:
       context: .
     image: mediatools-api
-    user: "${UID:-1000}:${GID:-1000}"
+    user: "1000:1000"
     ports:
       - "${SITE_PORT:-8000}:8000"
     environment:

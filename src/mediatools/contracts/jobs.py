@@ -13,6 +13,8 @@ from pydantic import (
     model_validator,
 )
 
+from ..constants import VIDEO_FILE_EXTENSIONS
+
 
 class _Contract(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -84,15 +86,15 @@ _PATH_DESC = "Directory, starting with the library name (`.` for every library).
 
 
 class ReindexRequest(_Contract):
-    '''Rescan a directory tree into the media index.'''
+    '''Rescan a directory tree into the media index, including the text subtitles embedded in its videos.'''
 
     path: Annotated[str, Field(description=_PATH_DESC)] = "."
     extract_subtitles: Annotated[
         bool,
         Field(
-            description="Extract embedded text subtitle tracks into MongoDB for indexed retrieval."
+            description="Ignored: embedded text subtitles are always read into MongoDB. Still accepted from older clients."
         ),
-    ] = False
+    ] = True
     overwrite_subtitles: Annotated[
         bool,
         Field(description="Re-extract subtitle data that was already stored in MongoDB."),
@@ -235,11 +237,10 @@ class CompilationRequest(_Contract):
 
 
 class OpticalFlowRequest(_Contract):
-    '''Estimate dense optical flow for one video, and optionally render it as an overlay video and/or a particle video.
+    '''Run a particle simulation for one video using estimated dense optical flow.
 
-    Flow is cached per frame pair, keyed by the video and the flow settings, so a repeated or extended request only
-    computes the pairs that are missing, and a job that is interrupted resumes where it stopped. With no output
-    given, the job only fills the cache.
+    By default, flow is kept in a temporary workspace and removed after the job. Enable `cache_flow` to keep
+    per-frame results for reuse and resume.
     '''
 
     video: Annotated[str, Field(description="Absolute path of the video; must be inside a library or a configured copy source root.")]
@@ -251,8 +252,9 @@ class OpticalFlowRequest(_Contract):
     raft_max_height: Annotated[int, Field(ge=16, le=2160, description="`raft` runs on frames downscaled to at most this height; GPU memory grows with the square of it.")] = 360
     raft_variant: Annotated[Literal["small", "large"], Field(description="`large` is more accurate and needs more memory.")] = "small"
     raft_flow_updates: Annotated[int | None, Field(ge=1, le=64, description="`raft` refinement iterations; the model default if omitted. More is slower, not larger in memory.")] = None
-    recompute: Annotated[bool, Field(description="Ignore cached flow for the selected pairs and overwrite it.")] = False
-    cache_dir: Annotated[str | None, Field(description="Absolute folder to cache flow in, created if missing; must be inside the server's default flow cache folder, a library or a copy source root. Omit for the server default.")] = None
+    cache_flow: Annotated[bool, Field(description="Keep intermediate flow files after the job so later runs can reuse them.")] = False
+    recompute: Annotated[bool, Field(description="Ignore cached flow for the selected pairs and overwrite it when `cache_flow` is enabled.")] = False
+    cache_dir: Annotated[str | None, Field(description="Absolute folder to cache flow in when `cache_flow` is enabled, created if missing; must be inside the server's default flow cache folder, a library or a copy source root. Omit for the server default.")] = None
 
     overlay_output: Annotated[str | None, Field(description="Write the overlay video (flow drawn over the source) to this `.mp4` path, starting with the library name.")] = None
     overlay_overwrite: Annotated[bool, Field(description="Replace the overlay output if it already exists.")] = False
@@ -288,7 +290,10 @@ class OpticalFlowRequest(_Contract):
 
 
 class TranscribeRequest(_Contract):
-    """Transcribe one video or all supported videos in a gallery directory."""
+    """Transcribe one video, or every video in a gallery directory, into the media index.
+
+    Source videos are only modified when `embed` is set.
+    """
 
     video: Annotated[
         str | None,
@@ -296,11 +301,11 @@ class TranscribeRequest(_Contract):
     ] = None
     directory: Annotated[
         str | None,
-        Field(description="Absolute gallery directory whose supported videos should be transcribed. Mutually exclusive with `video`."),
+        Field(description="Absolute gallery directory whose videos should be transcribed. Mutually exclusive with `video`."),
     ] = None
     recursive: Annotated[
         bool,
-        Field(description="Include supported videos in subdirectories when `directory` is used."),
+        Field(description="Include videos in subdirectories when `directory` is used."),
     ] = True
     model: Annotated[
         Literal["tiny", "base", "small", "medium", "large", "turbo"],
@@ -315,15 +320,25 @@ class TranscribeRequest(_Contract):
         ),
     ] = None
 
+    embed: Annotated[
+        bool,
+        Field(
+            description="Also write the transcript into each source video as a subtitle track (MP4, MOV and MKV only). "
+            "Reuses a stored transcript made with the same model."
+        ),
+    ] = False
+    overwrite: Annotated[
+        bool,
+        Field(description="Run Whisper even for videos that already have embedded subtitles or a stored transcript."),
+    ] = False
+
     @field_validator("video")
     @classmethod
-    def _supported_video(cls, video: str | None) -> str | None:
+    def _absolute_video(cls, video: str | None) -> str | None:
         if video is None:
             return None
         if not os.path.isabs(video):
             raise ValueError("video must be an absolute path inside a library.")
-        if os.path.splitext(video)[1].lower() not in {".mp4", ".mov", ".mkv"}:
-            raise ValueError("video must end in .mp4, .mov, or .mkv.")
         return video
 
     @field_validator("directory")
@@ -337,6 +352,10 @@ class TranscribeRequest(_Contract):
     def _one_source(self) -> TranscribeRequest:
         if (self.video is None) == (self.directory is None):
             raise ValueError("Give exactly one of video or directory.")
+        if self.video is not None:
+            allowed = (".mp4", ".mov", ".mkv") if self.embed else VIDEO_FILE_EXTENSIONS
+            if os.path.splitext(self.video)[1].lower() not in allowed:
+                raise ValueError(f"video must end in one of: {', '.join(allowed)}.")
         return self
 
     @field_validator("language")
@@ -375,4 +394,4 @@ class JobConfigView(_Contract):
 
     copy_source_roots: Annotated[list[str], Field(description="Directories that move jobs may read from (a site setting). Empty disables move jobs.")]
     worker_enabled: Annotated[bool, Field(description="Whether this server process runs a job worker.")]
-    flow_cache_path: Annotated[str, Field(description="Default folder optical flow jobs cache flow in.")]
+    flow_cache_path: Annotated[str, Field(description="Default folder particle-simulation jobs keep computed flow in when caching is enabled.")]

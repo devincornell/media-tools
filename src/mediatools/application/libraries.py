@@ -5,7 +5,7 @@ import dataclasses
 import logging
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 
@@ -208,6 +208,7 @@ class LibraryService:
     jobs: ActiveJobs
     records: JobRecords
     media_jobs: JobSubmitter
+    after_add: Callable[[], Awaitable[None]] | None = None
     _lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock, compare=False, repr=False)
 
     async def list(self) -> LibraryList:
@@ -232,6 +233,8 @@ class LibraryService:
             except LibraryExistsError as e:
                 raise LibraryConflictError(f"There is already a library with this name or folder: {name}") from e
             await self.libraries.refresh()
+            if self.after_add is not None:
+                await self.after_add()
         logger.info("Added library %r at %s", name, path)
         job_ids = []
         if request.scan:
@@ -243,8 +246,8 @@ class LibraryService:
     async def remove(self, name: str) -> LibraryRemoved:
         '''Drop a library and its folders from the index.
 
-        Probe data, subtitles, thumbnails, favorites and telemetry are kept: they are invisible without the library
-        and apply again if the folder is added back under the same name.
+        Probe data, subtitles, thumbnails, favorites, playlists and telemetry are kept: they are invisible (in playlists:
+        unavailable) without the library and apply again if the folder is added back under the same name.
         '''
         async with self._lock:
             await self.libraries.refresh()

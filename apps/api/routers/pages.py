@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
@@ -26,11 +28,13 @@ async def gallery_page(page_path: str, gallery: GalleryDep, renderer: RendererDe
 
 @router.get("/reel", include_in_schema=False)
 async def reel_redirect() -> RedirectResponse:
-    return RedirectResponse(url="/reel/")
+    return RedirectResponse(url="/page/?reels=1")
 
 
-@router.get("/reel/{page_path:path}", response_class=HTMLResponse)
-async def reels_page(page_path: str, gallery: GalleryDep, renderer: RendererDep) -> str:
+@router.get("/reel/{page_path:path}", response_class=HTMLResponse, response_model=None)
+async def reels_page(page_path: str, gallery: GalleryDep, renderer: RendererDep, embed: str | None = None) -> str | RedirectResponse:
+    if embed != "gallery":
+        return RedirectResponse(url=f"/page/{quote(page_path, safe='/')}?reels=1")
     return renderer.render_reels(await gallery.directory_page(page_path))
 
 

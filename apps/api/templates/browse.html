@@ -91,6 +91,9 @@
             border-radius: 0 0 var(--r-lg) var(--r-lg);
         }
         body { padding-bottom: var(--s-5); }
+        /* Keep the jobs button clear of the totals in the status bar. */
+        .jobs-fab { bottom: 72px; }
+        .jobs-panel { bottom: 128px; }
 
         @media (max-width: 760px) {
             .browse-head { padding: var(--s-3) var(--s-4) var(--s-2); }
@@ -110,8 +113,9 @@
         </a>
         <nav class="appnav" aria-label="Primary">
             <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
+            <a href="/playlists" title="Browse and play your playlists"><i class="fas fa-circle-play" aria-hidden="true"></i><span class="label">Playlists</span></a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
-            <a href="/jobs" title="View and run background jobs"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
+            <a class="nav-backend" href="/jobs" title="Background jobs on this server"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
             <a href="/admin#browse" aria-current="page" title="Manage the media server"><i class="fas fa-toolbox" aria-hidden="true"></i><span class="label">Admin</span></a>
         </nav>
     </header>
@@ -146,6 +150,7 @@
 <script src="/static/picker.js"></script>
 <script src="/static/itemops.js"></script>
 <script src="/static/clipform.js"></script>
+<script src="/static/jobspanel.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = 'browse.expanded';
@@ -388,13 +393,15 @@ function setNote(text) { $('statusNote').textContent = text; }
 
 // Queues one job per entry of `jobs` ({ row, endpoint, body }); the tree reloads once they have finished.
 async function submitJobs(jobs, note = '') {
-    const errors = [];
+    const errors = [], queued = [];
     for (const { row, endpoint, body } of jobs) {
         const { jobId, error } = await ItemOps.postJob(endpoint, body);
         if (error) { errors.push(`${row.item.path}: ${error}`); continue; }
         busy.add(keyOf(row));
         pending.set(jobId, keyOf(row));
+        queued.push(jobId);
     }
+    if (queued.length) JobsPanel.watch(queued);
     const problems = [note, ...errors].filter(Boolean);
     if (problems.length) alert(problems.join('\n'));
     setNote(pending.size ? `${ItemOps.plural(pending.size, 'job')} running...` : '');
@@ -422,7 +429,7 @@ async function pollJobs() {
     if (reloadNeeded) {
         try { await reload(); } catch (e) { setNote(`Could not refresh the index: ${e.message}`); }
     }
-    setNote(failed ? `${ItemOps.plural(failed, 'job')} failed or was canceled; see the Jobs page.`
+    setNote(failed ? `${ItemOps.plural(failed, 'job')} failed or was canceled; see Background jobs.`
         : pending.size ? `${ItemOps.plural(pending.size, 'job')} running...` : '');
     render();
     if (pending.size) schedulePoll(2000);
@@ -463,6 +470,7 @@ function compileSelected() {
         taken: siblingNames(folder),
         onQueued: (jobId) => {
             pending.set(jobId, `compile:${jobId}`);
+            JobsPanel.watch([jobId]);
             setNote(`${ItemOps.plural(pending.size, 'job')} running...`);
             schedulePoll(1000);
         },
@@ -562,6 +570,7 @@ async function init() {
     render();
     $('scroller').focus();
 }
+JobsPanel.mount();
 init();
 </script>
 </body>

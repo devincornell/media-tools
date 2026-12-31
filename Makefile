@@ -26,13 +26,13 @@ test:
 	uv run pytest tests/test_ffmpeg_interface.py
 	uv run pytest tests/test_image_processing.py
 	uv run pytest tests/test_media_management.py
-	uv run --group api pytest tests/test_api.py tests/test_fileops.py tests/test_libraries.py tests/test_site_settings.py
+	uv run --group api pytest tests/test_api.py tests/test_playlists.py tests/test_fileops.py tests/test_libraries.py tests/test_site_settings.py
 
 # Job tests need a disposable MongoDB (never point this at a real database).
 TEST_MONGODB_URL ?= mongodb://127.0.0.1:27099
 
 test_jobs:
-	TEST_MONGODB_URL=$(TEST_MONGODB_URL) uv run --group api pytest tests/test_jobs.py tests/test_media_jobs.py
+	TEST_MONGODB_URL=$(TEST_MONGODB_URL) uv run --group api pytest tests/test_jobs.py tests/test_media_jobs.py tests/test_playlists.py
 
 # mongo:8 refuses to start on Linux >= 6.19; apparmor=unconfined is needed on this host's Docker.
 test_mongo_up:
@@ -55,18 +55,9 @@ serve_dwhost: SERVE_PORT = 6969
 serve_gopro: SERVE_DB = gopro
 serve_gopro: SERVE_PORT = 8000
 
-# Libraries, folders and all other settings are stored in each database and changed on the Settings page.
-# FIRST_START holds what these sites used before that. It is imported the first time a database is started with
-# this version and ignored from then on: delete a site's line once it has been started.
-serve_osiris: FIRST_START = SITE_ROOT_PATH=/Users/devin/Movies/site SITE_THUMB_PATH=/Users/devin/Movies/site_thumbs SITE_COPY_SOURCE_ROOTS='["/Users/devin"]'
-serve_dwhost: FIRST_START = SITE_ROOT_PATH=/mnt/hdd-b/.sys SITE_THUMB_PATH=/mnt/hdd-b/.dwhelper_thumbs SITE_COPY_SOURCE_ROOTS='["/mnt/hdd-b"]'
-serve_gopro: FIRST_START = SITE_ROOT_PATH=/mnt/hdd-a/gopro/gopro_raw_organized SITE_THUMB_PATH=/mnt/hdd-a/gopro/gopro_raw_organized_thumbs SITE_COPY_SOURCE_ROOTS='[]'
-
-# SERVE_SUDO=sudo runs the server as root using the venv Python directly (not `uv run`, which would
-# leave root-owned files in .venv and uv's cache). No bytecode is written so the repo stays user-owned.
-SERVE_SUDO =
+# Libraries, folders and all other site settings are stored in each database and changed on the Admin page.
 serve_osiris serve_dwhost serve_gopro:
-	$(SERVE_SUDO) env $(FIRST_START) $(if $(SERVE_SUDO),PYTHONDONTWRITEBYTECODE=1 .venv/bin/python,uv run --group api --extra transcribe --extra vision python) -m apps.api \
+	uv run --group api --extra transcribe --extra vision python -m apps.api \
 		--database-name $(SERVE_DB) \
 		--port $(SERVE_PORT)
 

@@ -101,7 +101,7 @@ async def submit_optical_flow(request: OpticalFlowRequest, svc: MediaJobsDep) ->
 
 @router.post("/api/jobs/transcribe", status_code=202, responses=_INVALID)
 async def submit_transcribe(request: TranscribeRequest, svc: MediaJobsDep) -> JobAccepted:
-    """Transcribe a gallery video and embed the subtitles in the original container."""
+    """Store Whisper transcripts of gallery videos in the index; `embed` also writes them into the video files."""
     return await _submit(svc, request)
 
 
