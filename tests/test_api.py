@@ -800,6 +800,8 @@ def test_gallery_page_has_card_menus_and_jobs_viewer(client: TestClient):
     assert 'id="reelsOverlay"' in html and 'onclick="openReels()"' in html
     assert "> Upload here" in html and "/admin?dest=media#upload" in html
     assert 'id="playbackModeBtn"' in html and 'id="nextOrderBtn"' in html
+    assert 'class="player-control-group player-mode-controls"' in html
+    assert 'id="playPauseBtn"' in html and 'onclick="toggleVideoPlayback()"' in html
     assert "/static/video_seek.js" in html and "/static/video_seek.css" in html
     assert 'aria-label="Back 10 seconds"' in html and 'aria-label="Forward 10 seconds"' in html
     assert 'id="playbackModeBtn"' in html and html.count('class="nav-btn playback-mode-btn"') == 1

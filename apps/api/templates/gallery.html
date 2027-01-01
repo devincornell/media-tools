@@ -400,6 +400,17 @@
                     </video>
                     
                     <div class="player-controls">
+                        <div class="player-control-group player-mode-controls" role="group" aria-label="Playback end controls">
+                            <button type="button" class="nav-btn playback-mode-btn" id="playbackModeBtn" onclick="cyclePlaybackMode()" title="Stop after this video">
+                                <i class="fas fa-stop" aria-hidden="true"></i>
+                                <span class="visually-hidden">Stop after this video</span>
+                            </button>
+                            <button type="button" class="nav-btn next-order-btn" id="nextOrderBtn" aria-pressed="false" onclick="toggleNextOrder()" title="Play videos in gallery order" disabled>
+                                <i class="fas fa-list-ol" aria-hidden="true"></i>
+                                <span class="visually-hidden">Play videos in gallery order</span>
+                            </button>
+                        </div>
+
                         <div class="player-control-group playback-controls" role="group" aria-label="Playback controls">
                             <button class="nav-btn" onclick="navigateVideo(-1)" title="Previous Video" aria-label="Previous Video">
                                 <i class="fas fa-backward-step" aria-hidden="true"></i>
@@ -418,17 +429,9 @@
                                 <option value="4">4×</option>
                                 <option value="8">8×</option>
                             </select>
-
-                            <div class="player-mode-group" role="group" aria-label="Playback modes">
-                                <button type="button" class="nav-btn playback-mode-btn" id="playbackModeBtn" onclick="cyclePlaybackMode()" title="Stop after this video">
-                                    <i class="fas fa-stop" aria-hidden="true"></i>
-                                    <span class="visually-hidden">Stop after this video</span>
-                                </button>
-                                <button type="button" class="nav-btn next-order-btn" id="nextOrderBtn" aria-pressed="false" onclick="toggleNextOrder()" title="Play videos in gallery order" disabled>
-                                    <i class="fas fa-list-ol" aria-hidden="true"></i>
-                                    <span class="visually-hidden">Play videos in gallery order</span>
-                                </button>
-                            </div>
+                            <button type="button" class="nav-btn" id="playPauseBtn" onclick="toggleVideoPlayback()" title="Pause" aria-label="Pause">
+                                <i class="fas fa-pause" aria-hidden="true"></i>
+                            </button>
 
                             <button type="button" class="nav-btn seek-btn" onclick="seekVideo(10)" title="Forward 10 seconds" aria-label="Forward 10 seconds">
                                 <i class="fas fa-rotate-right" aria-hidden="true"></i><small>10</small>
@@ -2494,6 +2497,9 @@
         const video = document.getElementById('videoElement');
         VideoSeek.attach(video);
         video.addEventListener('timeupdate', updateTranscriptHighlight);
+        video.addEventListener('play', renderVideoPlayPause);
+        video.addEventListener('pause', renderVideoPlayPause);
+        video.addEventListener('ended', renderVideoPlayPause);
         document.getElementById('speedSelect').addEventListener('change', e => {
             video.playbackRate = parseFloat(e.target.value);
         });
@@ -2510,6 +2516,20 @@
 
         function seekVideo(seconds) {
             VideoSeek.seekBy(video, seconds);
+        }
+
+        function renderVideoPlayPause() {
+            const button = document.getElementById('playPauseBtn');
+            if (!button) return;
+            const paused = video.paused;
+            button.querySelector('i').className = paused ? 'fas fa-play' : 'fas fa-pause';
+            button.title = paused ? 'Play' : 'Pause';
+            button.setAttribute('aria-label', button.title);
+        }
+
+        function toggleVideoPlayback() {
+            if (video.paused) video.play().catch(() => renderVideoPlayPause());
+            else video.pause();
         }
 
         // Click left/right side of image to navigate previous/next
@@ -2686,6 +2706,7 @@
                 orderButton.setAttribute('aria-label', orderButton.title);
             }
             document.getElementById('videoElement').loop = playbackMode === 'loop';
+            renderVideoPlayPause();
         }
 
         function cyclePlaybackMode() {
