@@ -41,8 +41,8 @@ async def list_videos(gallery: GalleryDep) -> PathList:
 
 
 @api_router.get("/directory/{dir_path:path}", responses={404: {"model": ErrorResponse}})
-async def get_directory(dir_path: str, gallery: GalleryDep) -> DirectoryPage:
-    return await gallery.directory_page(dir_path)
+async def get_directory(dir_path: str, gallery: GalleryDep, flatten: bool = False) -> DirectoryPage:
+    return await gallery.directory_page(dir_path, flatten)
 
 
 @api_router.get("/stream-sources/{dir_path:path}", responses={404: {"model": ErrorResponse}})

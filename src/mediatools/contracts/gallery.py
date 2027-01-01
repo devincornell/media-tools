@@ -117,6 +117,7 @@ class DirectoryPage(_Contract):
     '''Everything needed to display one indexed directory.'''
 
     page_path_rel: Annotated[str, Field(description="Gallery path of the folder, starting with the library name (`.` for the list of libraries).")]
+    flattened: Annotated[bool, Field(description="Whether this page lists files from the folder and all descendants instead of only direct children.")] = False
     directory_paths: Annotated[list[str], Field(description="Absolute folders on disk whose new files appear in this folder (all libraries at the top level). The first one receives files made for it, and may not exist yet.")]
     disk_folder: Annotated[str, Field(description="The first of `directory_paths` as `<library>/<path>`, for jobs and uploads; `.` at the top level.")]
     idx: Annotated[str, Field(description="HTML-safe identifier derived from the directory name.")]

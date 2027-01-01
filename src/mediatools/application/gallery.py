@@ -78,12 +78,12 @@ class GalleryService:
     favorites: FavoriteReader
     favorite_folders: FavoriteReader
 
-    async def directory_page(self, rel_path: str = ".") -> DirectoryPage:
+    async def directory_page(self, rel_path: str = ".", flatten: bool = False) -> DirectoryPage:
         if self.libraries.is_top(rel_path):
-            return await self._top_page()
+            return await self._top_page(flatten)
         folder = await self._folder(rel_path)
         beneath = await self.tree.beneath(folder.path)
-        return await self._build_page(folder, beneath)
+        return await self._build_page(folder, beneath, flatten)
 
     async def _folder(self, rel_path: str) -> GalleryEntry:
         folder = await self.tree.folder(rel_path)
@@ -91,7 +91,22 @@ class GalleryService:
             raise DirectoryNotIndexedError(f"Page not found: {rel_path}")
         return folder
 
-    async def _top_page(self) -> DirectoryPage:
+    async def _top_page(self, flattened: bool = False) -> DirectoryPage:
+        if flattened:
+            beneath = [entry for library in self.libraries.items for entry in await self.tree.beneath(library.name)]
+            root = GalleryEntry(
+                kind="folder",
+                path=".",
+                dirs=[str(self.libraries.items[0].path)] if self.libraries.items else [],
+            )
+            page = await self._build_page(root, beneath, True)
+            return page.model_copy(update={
+                "page_path_rel": ".",
+                "directory_paths": [str(r.path) for r in self.libraries.items],
+                "disk_folder": ".",
+                "idx": fname_to_id("Libraries"),
+                "name": "Libraries",
+            })
         subpages = await self._subpages({r.name: await self.tree.beneath(r.name) for r in self.libraries.items})
         return DirectoryPage(
             page_path_rel=".", directory_paths=[str(r.path) for r in self.libraries.items], disk_folder=".",
@@ -235,8 +250,15 @@ class GalleryService:
     def has_thumb(self, file_hash: str) -> bool:
         return (self.settings.thumb_path / f"{file_hash}.gif").exists()
 
-    async def _build_page(self, folder: GalleryEntry, beneath: list[GalleryEntry]) -> DirectoryPage:
-        direct = sorted((e for e in beneath if e.parent == folder.path), key=lambda e: e.name.lower())
+    async def _build_page(
+        self, folder: GalleryEntry, beneath: list[GalleryEntry], flattened: bool = False,
+    ) -> DirectoryPage:
+        files = (
+            [e for e in beneath if not e.is_folder]
+            if flattened
+            else [e for e in beneath if e.parent == folder.path]
+        )
+        direct = sorted(files, key=lambda e: (e.name.lower(), e.path.lower()))
         videos = [e for e in direct if e.kind == "video"]
         images = [e for e in direct if e.kind == "image"]
         summaries = await self.video_summaries(videos)
@@ -249,17 +271,21 @@ class GalleryService:
         # Stable sort: favorites first, name order within each group.
         video_items.sort(key=lambda v: not v.is_favorite)
 
-        folders: dict[str, list[GalleryEntry]] = {e.path: [] for e in direct if e.is_folder}
-        start = len(folder.path) + 1
-        for entry in beneath:
-            top = f"{folder.path}/{entry.path[start:].partition('/')[0]}"
-            if entry.path != top and top in folders:
-                folders[top].append(entry)
-        subpages = await self._subpages(folders)
+        folders: dict[str, list[GalleryEntry]] = {}
+        subpages: list[SubdirectorySummary] = []
+        if not flattened:
+            folders = {e.path: [] for e in beneath if e.is_folder and e.parent == folder.path}
+            start = len(folder.path) + 1
+            for entry in beneath:
+                top = f"{folder.path}/{entry.path[start:].partition('/')[0]}"
+                if entry.path != top and top in folders:
+                    folders[top].append(entry)
+            subpages = await self._subpages(folders)
         return DirectoryPage(
             page_path_rel=folder.path,
+            flattened=flattened,
             directory_paths=folder.dirs,
-            disk_folder=self.libraries.rel(Path(folder.dirs[0])),
+            disk_folder=self.libraries.rel(Path(folder.dirs[0])) if folder.dirs else ".",
             idx=fname_to_id(folder.name),
             name=self._title(folder.path),
             files_size_str=format_memory(sum(e.size for e in (*videos, *images))),
@@ -311,6 +337,8 @@ class GalleryService:
         if "creation_time" in tags:
             try:
                 created_ts = datetime.datetime.fromisoformat(str(tags["creation_time"]))
+                if created_ts.tzinfo is None:
+                    created_ts = created_ts.replace(tzinfo=datetime.UTC)
             except (ValueError, TypeError):
                 pass
 

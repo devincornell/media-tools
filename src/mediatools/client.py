@@ -82,9 +82,10 @@ class GalleryClient:
             http_client = httpx.Client(base_url=base_url, timeout=timeout, headers=headers)
         self._http = http_client
 
-    def get_directory(self, rel_path: str = ".") -> DirectoryPage:
-        '''Get the page data for a gallery path (`<library>/<folder>`), or `.` for the list of libraries.'''
-        response = self._http.get(f"/api/directory/{quote(rel_path)}")
+    def get_directory(self, rel_path: str = ".", *, flatten: bool = False) -> DirectoryPage:
+        '''Get a gallery path, optionally with every file below it instead of only direct children.'''
+        params = {"flatten": "true"} if flatten else None
+        response = self._http.get(f"/api/directory/{quote(rel_path)}", params=params)
         if response.status_code == 404:
             raise DirectoryNotIndexedError(self._detail(response))
         return DirectoryPage.model_validate(self._ok(response).json())

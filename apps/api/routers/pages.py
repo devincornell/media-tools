@@ -22,8 +22,10 @@ async def page_redirect() -> RedirectResponse:
 
 
 @router.get("/page/{page_path:path}", response_class=HTMLResponse)
-async def gallery_page(page_path: str, gallery: GalleryDep, renderer: RendererDep) -> str:
-    return renderer.render_gallery(await gallery.directory_page(page_path))
+async def gallery_page(
+    page_path: str, gallery: GalleryDep, renderer: RendererDep, flatten: bool = False,
+) -> str:
+    return renderer.render_gallery(await gallery.directory_page(page_path, flatten))
 
 
 @router.get("/gallery-for/{disk_path:path}", include_in_schema=False)
@@ -39,10 +41,14 @@ async def reel_redirect() -> RedirectResponse:
 
 
 @router.get("/reel/{page_path:path}", response_class=HTMLResponse, response_model=None)
-async def reels_page(page_path: str, gallery: GalleryDep, renderer: RendererDep, embed: str | None = None) -> str | RedirectResponse:
+async def reels_page(
+    page_path: str, gallery: GalleryDep, renderer: RendererDep, embed: str | None = None,
+    flatten: bool = False,
+) -> str | RedirectResponse:
     if embed != "gallery":
-        return RedirectResponse(url=f"/page/{quote(page_path, safe='/')}?reels=1")
-    return renderer.render_reels(await gallery.directory_page(page_path))
+        query = "?reels=1&flatten=1" if flatten else "?reels=1"
+        return RedirectResponse(url=f"/page/{quote(page_path, safe='/')}{query}")
+    return renderer.render_reels(await gallery.directory_page(page_path, flatten))
 
 
 @router.get("/browse", include_in_schema=False)

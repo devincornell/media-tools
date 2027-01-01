@@ -194,6 +194,16 @@
 .thumbnail:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
 .thumbnail:focus-visible,
 .thumbnail:has(> a:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.thumbnail-path {
+    margin: 0 0 5px;
+    overflow: hidden;
+    color: var(--text-3);
+    font-size: 11px;
+    line-height: 1.25;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.thumbnail-path i { margin-right: 4px; }
 
 .thumbnail-image-wrapper {
     position: relative;

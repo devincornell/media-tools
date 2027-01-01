@@ -295,6 +295,35 @@ def test_directory_page_splits_videos_and_clips(gallery: GalleryService):
     assert page.subpages[0].num_other == 0
 
 
+def test_directory_page_can_flatten_all_descendants(
+    gallery: GalleryService, media_root: Path,
+):
+    beach = media_root / "trip" / "beach.mp4"
+    gallery.videos.docs["hash_beach"] = VideoIndexDoc(  # type: ignore[attr-defined]
+        path_str=str(beach), file_hash="hash_beach", probe=_probe(beach, 7.5),
+        stat=FileStatResult.read_from_path(beach),
+    )
+
+    page = asyncio.run(gallery.directory_page("media", flatten=True))
+
+    assert page.flattened
+    assert [v.vid_path_rel for v in page.vids] == ["media/long_video.mp4"]
+    assert [v.vid_path_rel for v in page.clips] == [
+        "media/trip/beach.mp4", "media/short_clip.mp4",
+    ]
+    assert [image.img_path_rel for image in page.images] == ["media/photo.jpg"]
+    assert page.subpages == []
+    assert page.num_vids == 4
+    assert page.num_imgs == 1
+    assert page.num_subpages == 0
+    assert not asyncio.run(gallery.directory_page("media")).flattened
+    top = asyncio.run(gallery.directory_page(".", flatten=True))
+    assert top.flattened and top.page_path_rel == "."
+    assert {video.vid_path_rel for video in top.vids + top.clips} == {
+        "media/long_video.mp4", "media/short_clip.mp4", "media/trip/beach.mp4",
+    }
+
+
 def test_subdirectory_summary_counts_files_recursively(tmp_path: Path):
     root = tmp_path / "library"
     child = root / "folder"
@@ -771,6 +800,35 @@ def test_gallery_page_renders_favorite_state(client: TestClient):
     assert html.count('class="card-menu-btn"') == 3  # two videos and the `trip` folder, no menu on images
 
 
+def test_flattened_gallery_page_and_sort_controls(
+    client: TestClient, gallery: GalleryService, media_root: Path,
+):
+    beach = media_root / "trip" / "beach.mp4"
+    gallery.videos.docs["hash_beach"] = VideoIndexDoc(  # type: ignore[attr-defined]
+        path_str=str(beach), file_hash="hash_beach", probe=_probe(beach, 7.5),
+        stat=FileStatResult.read_from_path(beach),
+    )
+
+    body = client.get("/api/directory/media", params={"flatten": "true"}).json()
+    assert body["flattened"] is True
+    assert body["subpages"] == []
+    assert {
+        video["vid_path_rel"] for video in body["vids"] + body["clips"]
+    } == {"media/long_video.mp4", "media/short_clip.mp4", "media/trip/beach.mp4"}
+
+    html = client.get("/page/media?flatten=1").text
+    assert 'id="flattenToggleBtn" aria-pressed="true"' in html
+    assert 'data-path="media/trip/beach.mp4"' in html
+    assert 'data-type="folder"' not in html
+    assert 'value="size-asc"' in html and 'value="size-desc"' in html
+    assert 'value="created-asc"' in html and 'value="created-desc"' in html
+    assert 'data-video-size="1000"' in html
+    assert 'data-created-ts="1714566600.0"' in html
+    assert "All subfolders included" in html
+    assert "function toggleFlattenedView()" in html
+    assert 'data-path="media/trip/beach.mp4"' in client.get("/page/?flatten=1").text
+
+
 def test_stream_sources_are_recursive_with_durations(client: TestClient, gallery: GalleryService, media_root: Path):
     beach = media_root / "trip" / "beach.mp4"
     gallery.videos.docs["hash_beach"] = VideoIndexDoc(  # type: ignore[attr-defined]
@@ -843,6 +901,9 @@ def test_reels_open_inside_gallery(client: TestClient):
     assert 'class="reels-feed"' in embed.text
     assert "/static/video_seek.js" in embed.text
     assert embed.text.count('class="reel-action-btn seek-btn"') == 4
+    assert client.get("/reel/media?flatten=1", follow_redirects=False).headers["location"] == (
+        "/page/media?reels=1&flatten=1"
+    )
 
 
 def test_favorite_folders_sort_first(tmp_path: Path):
@@ -933,6 +994,9 @@ def test_sdk_matches_service(client: TestClient, gallery: GalleryService):
     assert sdk.get_directory("media") == asyncio.run(gallery.directory_page("media"))
     assert sdk.get_directory("media/trip") == asyncio.run(gallery.directory_page("media/trip"))
     assert isinstance(sdk.get_directory(), DirectoryPage)
+    assert sdk.get_directory("media", flatten=True) == asyncio.run(
+        gallery.directory_page("media", flatten=True)
+    )
     assert sorted(sdk.list_videos()) == sorted(asyncio.run(gallery.list_videos()))
     assert sorted(sdk.list_directories()) == sorted(asyncio.run(gallery.list_directories()))
 

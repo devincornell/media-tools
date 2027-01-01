@@ -68,6 +68,7 @@
                     {% if vids|length > 0 %}<a href="#videos"><i class="fas fa-video" aria-hidden="true"></i>{{ vids|length }} {{ 'video' if vids|length == 1 else 'videos' }}</a>{% endif %}
                     {% if clips|length > 0 %}<a href="#clips"><i class="fas fa-scissors" aria-hidden="true"></i>{{ clips|length }} {{ 'clip' if clips|length == 1 else 'clips' }}</a>{% endif %}
                     {% if images|length > 0 %}<a href="#images"><i class="fas fa-image" aria-hidden="true"></i>{{ images|length }} {{ 'image' if images|length == 1 else 'images' }}</a>{% endif %}
+                    {% if flattened %}<span><i class="fas fa-layer-group" aria-hidden="true"></i>All subfolders included</span>{% endif %}
                     {% if not is_top %}<span><i class="fas fa-hard-drive" aria-hidden="true"></i>{{ files_size_str }}</span>{% endif %}
                 </p>
             </div>
@@ -106,7 +107,7 @@
         <div class="toolbar" role="toolbar" aria-label="Gallery controls">
             <div class="search-box">
                 <i class="fas fa-search search-icon" aria-hidden="true"></i>
-                <input type="search" class="input search-input" id="searchInput" placeholder="Search this folder  ( / )" aria-label="Search this folder" autocomplete="off" oninput="filterMedia()">
+                <input type="search" class="input search-input" id="searchInput" placeholder="Search {{ 'all subfolders' if flattened else 'this folder' }}  ( / )" aria-label="Search {{ 'all subfolders' if flattened else 'this folder' }}" autocomplete="off" oninput="filterMedia()">
             </div>
             <select id="sortSelect" class="select sort-select" aria-label="Sort by" onchange="sortMedia()">
                 <option value="">Sort by…</option>
@@ -114,7 +115,16 @@
                 <option value="name-desc">Name (Z–A)</option>
                 <option value="duration-asc">Duration (short–long)</option>
                 <option value="duration-desc">Duration (long–short)</option>
+                <option value="size-asc">File size (smallest–largest)</option>
+                <option value="size-desc">File size (largest–smallest)</option>
+                <option value="created-asc">Created (oldest–newest)</option>
+                <option value="created-desc">Created (newest–oldest)</option>
             </select>
+            {% if num_subpages > 0 or flattened %}
+            <button type="button" class="btn {{ 'active' if flattened else '' }}" id="flattenToggleBtn" aria-pressed="{{ 'true' if flattened else 'false' }}" onclick="toggleFlattenedView()" title="{{ 'Show folders and direct children' if flattened else 'Show files from this folder and all subfolders' }}">
+                <i class="fas fa-{{ 'folder-tree' if flattened else 'layer-group' }}" aria-hidden="true"></i> {{ 'Folder view' if flattened else 'All subfolders' }}
+            </button>
+            {% endif %}
             <button type="button" class="btn" id="shuffleBtn" onclick="shuffleMedia()" title="Shuffle items within each gallery section until this page is reloaded">
                 <i class="fas fa-shuffle" aria-hidden="true"></i> Shuffle
             </button>
@@ -223,6 +233,8 @@
                              data-video-title="{{ vid.vid_title }}"
                              data-video-info="{{ vid.duration_str }} | {{ vid.vid_size_str }} | {{ vid.res_str }}"
                              data-video-duration="{{ vid.duration }}"
+                             data-video-size="{{ vid.vid_size }}"
+                             data-created-ts="{{ vid.created_ts if vid.created_ts is not none else '' }}"
                              data-has-subtitles="{{ 'true' if vid.has_subtitles else 'false' }}"
                              data-details='{{ {
                                  "file_name": vid.file_name,
@@ -257,6 +269,7 @@
                             </div>
                             <div class="thumbnail-content">
                                 <div class="thumbnail-title">{{ vid.vid_title }}</div>
+                                {% if flattened %}<div class="thumbnail-path" title="{{ vid.vid_path_rel }}"><i class="fas fa-folder-tree" aria-hidden="true"></i> {{ vid.vid_path_rel }}</div>{% endif %}
                                 <div class="thumbnail-info">
                                     <i class="fas fa-clock"></i> {{ vid.duration_str }} &bull;
                                     <i class="fas fa-hdd"></i> {{ vid.vid_size_str }} &bull;
@@ -289,6 +302,8 @@
                              data-video-title="{{ vid.vid_title }}"
                              data-video-info="{{ vid.duration_str }} | {{ vid.vid_size_str }} | {{ vid.res_str }}"
                              data-video-duration="{{ vid.duration }}"
+                             data-video-size="{{ vid.vid_size }}"
+                             data-created-ts="{{ vid.created_ts if vid.created_ts is not none else '' }}"
                              data-has-subtitles="{{ 'true' if vid.has_subtitles else 'false' }}"
                              data-details='{{ {
                                  "file_name": vid.file_name,
@@ -323,6 +338,7 @@
                             </div>
                             <div class="thumbnail-content">
                                 <div class="thumbnail-title">{{ vid.vid_title }}</div>
+                                {% if flattened %}<div class="thumbnail-path" title="{{ vid.vid_path_rel }}"><i class="fas fa-folder-tree" aria-hidden="true"></i> {{ vid.vid_path_rel }}</div>{% endif %}
                                 <div class="thumbnail-info">
                                     <i class="fas fa-clock"></i> {{ vid.duration_str }} &bull;
                                     <i class="fas fa-hdd"></i> {{ vid.vid_size_str }} &bull;
@@ -355,6 +371,7 @@
                                 {% if img.title %}
                                 <div class="thumbnail-content">
                                     <div class="thumbnail-title">{{ img.title }}</div>
+                                    {% if flattened %}<div class="thumbnail-path" title="{{ img.img_path_rel }}"><i class="fas fa-folder-tree" aria-hidden="true"></i> {{ img.img_path_rel }}</div>{% endif %}
                                 </div>
                                 {% endif %}
                             </a>
@@ -670,6 +687,7 @@
             {% endfor %}
         };
         const galleryPath = {{ page_path_rel | tojson }};
+        const galleryFlattened = {{ flattened | tojson }};
         // Where jobs and uploads store files for this folder. It can be anywhere on disk.
         const galleryDiskFolder = {{ disk_folder | default(page_path_rel) | tojson }};
 
@@ -765,7 +783,7 @@
             let anyVisible = false;
 
             document.querySelectorAll('.thumbnail').forEach(thumbnail => {
-                const name = thumbnail.dataset.name || '';
+                const name = `${thumbnail.dataset.name || ''} ${thumbnail.dataset.path || ''}`;
                 const type = thumbnail.dataset.type || '';
                 thumbnail.hidden = !(name.includes(searchTerm) || type.includes(searchTerm));
             });
@@ -792,14 +810,31 @@
             thumbnails.sort((a, b) => {
                 if (isFav(a) !== isFav(b)) return isFav(a) ? -1 : 1;
 
+                const nameOrder = (a.dataset.name || '').localeCompare(b.dataset.name || '');
+                const pathOrder = (a.dataset.path || '').localeCompare(b.dataset.path || '');
                 if (sortValue.startsWith('duration')) {
-                    const aDuration = parseFloat(a.dataset.videoDuration) || 0;
-                    const bDuration = parseFloat(b.dataset.videoDuration) || 0;
-                    return sortValue === 'duration-asc' ? aDuration - bDuration : bDuration - aDuration;
+                    const aDuration = Number.parseFloat(a.dataset.videoDuration);
+                    const bDuration = Number.parseFloat(b.dataset.videoDuration);
+                    if (!Number.isFinite(aDuration) || !Number.isFinite(bDuration)) return nameOrder || pathOrder;
+                    return (sortValue === 'duration-asc' ? aDuration - bDuration : bDuration - aDuration)
+                        || nameOrder || pathOrder;
                 }
-                const aName = a.dataset.name || '';
-                const bName = b.dataset.name || '';
-                return sortValue === 'name-desc' ? bName.localeCompare(aName) : aName.localeCompare(bName);
+                if (sortValue.startsWith('size')) {
+                    const aSize = Number.parseFloat(a.dataset.videoSize);
+                    const bSize = Number.parseFloat(b.dataset.videoSize);
+                    if (!Number.isFinite(aSize) || !Number.isFinite(bSize)) return nameOrder || pathOrder;
+                    return (sortValue === 'size-asc' ? aSize - bSize : bSize - aSize) || nameOrder || pathOrder;
+                }
+                if (sortValue.startsWith('created')) {
+                    const aCreated = Number.parseFloat(a.dataset.createdTs);
+                    const bCreated = Number.parseFloat(b.dataset.createdTs);
+                    const aDated = Number.isFinite(aCreated);
+                    const bDated = Number.isFinite(bCreated);
+                    if (aDated !== bDated) return aDated ? -1 : 1;
+                    if (!aDated) return nameOrder || pathOrder;
+                    return (sortValue === 'created-asc' ? aCreated - bCreated : bCreated - aCreated) || nameOrder || pathOrder;
+                }
+                return (sortValue === 'name-desc' ? -nameOrder : nameOrder) || pathOrder;
             });
 
             thumbnails.forEach(thumbnail => gallery.appendChild(thumbnail));
@@ -814,6 +849,14 @@
                     sortGallery(gallery, false);
                 }
             });
+        }
+
+        function toggleFlattenedView() {
+            const url = new URL(location.href);
+            if (galleryFlattened) url.searchParams.delete('flatten');
+            else url.searchParams.set('flatten', '1');
+            url.hash = '';
+            location.assign(url);
         }
 
         function shuffleMedia() {
@@ -1514,7 +1557,7 @@
             const overlay = document.getElementById('reelsOverlay');
             const iframe = document.getElementById('reelsFrame');
             const path = galleryPath === '.' ? '' : galleryPath.split('/').map(encodeURIComponent).join('/');
-            iframe.src = `/reel/${path}?embed=gallery`;
+            iframe.src = `/reel/${path}?embed=gallery${galleryFlattened ? '&flatten=1' : ''}`;
             overlay.hidden = false;
             document.body.classList.add('reels-open');
             document.getElementById('reelsClose').focus();
