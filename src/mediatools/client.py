@@ -8,8 +8,21 @@ import httpx
 
 from .application.errors import DirectoryNotIndexedError, GalleryError
 from .contracts import (
+    AuthStatus,
+    ConflictScanResult,
+    ContentMetadata,
+    ContentMetadataUpdate,
+    ContentWatchUpdate,
     DirectoryPage,
+    DuplicateResolveRequest,
+    DuplicateResolveResult,
     ErrorResponse,
+    GalleryHistoryPage,
+    GalleryIssue,
+    GalleryIssueList,
+    GalleryIssueResolveRequest,
+    GalleryRollbackResult,
+    HealthDashboard,
     ItemRename,
     LibraryAdded,
     LibraryAddRequest,
@@ -34,6 +47,10 @@ from .contracts import (
     RestoreItemsRequest,
     SettingsUpdate,
     SettingsView,
+    UserCreateRequest,
+    UserList,
+    UserRole,
+    UserView,
 )
 
 __all__ = ["GalleryClient", "GalleryClientError"]
@@ -99,6 +116,110 @@ class GalleryClient:
         '''Bring removed items back, and return their gallery paths.'''
         request = RestoreItemsRequest(ids=list(ids))
         return RestoredItems.model_validate(self._ok(self._http.post("/api/gallery/restore", json=request.model_dump())).json()).paths
+
+    def gallery_history(self, *, limit: int = 100, offset: int = 0) -> GalleryHistoryPage:
+        '''List persisted gallery changes, newest first.'''
+        response = self._http.get("/api/gallery/history", params={"limit": limit, "offset": offset})
+        return GalleryHistoryPage.model_validate(self._ok(response).json())
+
+    def rollback_gallery(self, history_id: str) -> GalleryRollbackResult:
+        '''Restore an exact pre-change gallery state, if nothing has changed since it was recorded.'''
+        response = self._http.post(f"/api/gallery/history/{quote(history_id, safe='')}/rollback")
+        return GalleryRollbackResult.model_validate(self._ok(response).json())
+
+    def gallery_issues(
+        self, *, state: typing.Literal["active", "ignored", "resolved"] | None = None,
+        limit: int = 500, offset: int = 0,
+    ) -> GalleryIssueList:
+        '''List persisted storage and duplicate conflicts.'''
+        params: dict[str, str | int] = {"limit": limit, "offset": offset}
+        if state is not None:
+            params["state"] = state
+        return GalleryIssueList.model_validate(
+            self._ok(self._http.get("/api/gallery/issues", params=params)).json()
+        )
+
+    def scan_gallery_issues(self) -> ConflictScanResult:
+        '''Persistently scan the complete gallery for missing files, symlinks, unavailable libraries, and duplicates.'''
+        return ConflictScanResult.model_validate(
+            self._ok(self._http.post("/api/gallery/issues/scan")).json()
+        )
+
+    def resolve_gallery_issue(self, issue_id: str, resolution: str = "Resolved manually.") -> GalleryIssue:
+        request = GalleryIssueResolveRequest(resolution=resolution)
+        response = self._http.post(
+            f"/api/gallery/issues/{quote(issue_id, safe='')}/resolve", json=request.model_dump()
+        )
+        return GalleryIssue.model_validate(self._ok(response).json())
+
+    def resolve_duplicate(self, issue_id: str, keep_entry_id: str) -> DuplicateResolveResult:
+        '''Keep one duplicate in the gallery and remove the other gallery entries without deleting disk files.'''
+        request = DuplicateResolveRequest(keep_entry_id=keep_entry_id)
+        response = self._http.post(
+            f"/api/gallery/duplicates/{quote(issue_id, safe='')}/resolve", json=request.model_dump()
+        )
+        return DuplicateResolveResult.model_validate(self._ok(response).json())
+
+    def health(self, *, refresh: bool = False) -> HealthDashboard:
+        '''Get a persisted storage-health dashboard, optionally taking a fresh snapshot.'''
+        return HealthDashboard.model_validate(
+            self._ok(self._http.get("/api/health", params={"refresh": str(refresh).lower()})).json()
+        )
+
+    def get_content_metadata(self, content_hash: str) -> ContentMetadata:
+        return ContentMetadata.model_validate(
+            self._ok(self._http.get(f"/api/media-metadata/{quote(content_hash, safe='')}")).json()
+        )
+
+    def update_content_metadata(
+        self, content_hash: str, change: ContentMetadataUpdate, *, expected_revision: int | None = None,
+    ) -> ContentMetadata:
+        params = {} if expected_revision is None else {"expected_revision": expected_revision}
+        response = self._http.patch(
+            f"/api/media-metadata/{quote(content_hash, safe='')}",
+            params=params,
+            json=change.model_dump(mode="json", exclude_unset=True),
+        )
+        return ContentMetadata.model_validate(self._ok(response).json())
+
+    def update_watch_state(
+        self, content_hash: str, change: ContentWatchUpdate,
+    ) -> ContentMetadata:
+        response = self._http.post(
+            f"/api/media-metadata/{quote(content_hash, safe='')}/watch",
+            json=change.model_dump(mode="json"),
+        )
+        return ContentMetadata.model_validate(self._ok(response).json())
+
+    def auth_status(self) -> AuthStatus:
+        return AuthStatus.model_validate(self._ok(self._http.get("/api/auth/status")).json())
+
+    def bootstrap_user(self, username: str, password: str) -> UserView:
+        response = self._http.post(
+            "/api/auth/bootstrap", json={"username": username, "password": password}
+        )
+        return UserView.model_validate(self._ok(response).json())
+
+    def login(self, username: str, password: str) -> UserView:
+        response = self._http.post(
+            "/api/auth/login", json={"username": username, "password": password}
+        )
+        return UserView.model_validate(self._ok(response).json())
+
+    def logout(self) -> bool:
+        return bool(self._ok(self._http.post("/api/auth/logout")).json()["revoked"])
+
+    def list_users(self) -> list[UserView]:
+        return UserList.model_validate(
+            self._ok(self._http.get("/api/auth/users")).json()
+        ).users
+
+    def create_user(
+        self, username: str, password: str, role: UserRole = UserRole.VIEWER,
+    ) -> UserView:
+        request = UserCreateRequest(username=username, password=password, role=role)
+        response = self._http.post("/api/auth/users", json=request.model_dump(mode="json"))
+        return UserView.model_validate(self._ok(response).json())
 
     def list_libraries(self) -> list[LibraryView]:
         '''List the libraries with their folders and index totals.'''

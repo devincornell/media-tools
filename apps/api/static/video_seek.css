@@ -1,0 +1,40 @@
+.video-seek-host { position: relative; }
+.video-seekable { touch-action: pan-y; cursor: grab; }
+.video-seekable.seeking { cursor: grabbing; }
+
+.video-seek-feedback {
+    position: absolute;
+    top: 45%;
+    left: 50%;
+    z-index: 30;
+    display: grid;
+    place-items: center;
+    min-width: 72px;
+    padding: 10px 14px;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    opacity: 0;
+    background: rgba(5, 6, 10, 0.76);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 999px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    transform: translate(-50%, -40%) scale(0.92);
+    transition: opacity 0.12s ease, transform 0.12s ease;
+}
+.video-seek-feedback.visible { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+
+.seek-btn {
+    position: relative;
+    gap: 1px;
+}
+.seek-btn small {
+    position: absolute;
+    right: 3px;
+    bottom: 1px;
+    font-size: 8px;
+    font-weight: 700;
+    line-height: 1;
+}

@@ -16,6 +16,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="/static/ui.css" rel="stylesheet">
     <link href="/static/gallery.css" rel="stylesheet">
+    <link href="/static/video_seek.css" rel="stylesheet">
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -30,6 +31,7 @@
                 <i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span>
             </a>
             <a href="/playlists" title="Browse and play your playlists"><i class="fas fa-circle-play" aria-hidden="true"></i><span class="label">Playlists</span></a>
+            <a href="/editor" title="Cut videos together with music"><i class="fas fa-scissors" aria-hidden="true"></i><span class="label">Editor</span></a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs">
                 <i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span>
             </a>
@@ -386,6 +388,7 @@
             <div class="player-info">
                 <h2 class="player-title" id="videoTitle"></h2>
                 <p class="player-details" id="videoInfo"></p>
+                <div id="playerChapters" class="player-chapters" aria-label="Chapter markers" hidden></div>
             </div>
             
             <div class="player-main">
@@ -400,6 +403,9 @@
                         <div class="player-control-group playback-controls" role="group" aria-label="Playback controls">
                             <button class="nav-btn" onclick="navigateVideo(-1)" title="Previous Video" aria-label="Previous Video">
                                 <i class="fas fa-backward-step" aria-hidden="true"></i>
+                            </button>
+                            <button type="button" class="nav-btn seek-btn" onclick="seekVideo(-10)" title="Back 10 seconds" aria-label="Back 10 seconds">
+                                <i class="fas fa-rotate-left" aria-hidden="true"></i><small>10</small>
                             </button>
 
                             <select id="speedSelect" class="speed-control" aria-label="Playback speed">
@@ -424,6 +430,9 @@
                                 </button>
                             </div>
 
+                            <button type="button" class="nav-btn seek-btn" onclick="seekVideo(10)" title="Forward 10 seconds" aria-label="Forward 10 seconds">
+                                <i class="fas fa-rotate-right" aria-hidden="true"></i><small>10</small>
+                            </button>
                             <button class="nav-btn" onclick="navigateVideo(1)" title="Next Video" aria-label="Next Video">
                                 <i class="fas fa-forward-step" aria-hidden="true"></i>
                             </button>
@@ -544,6 +553,7 @@
         <span id="selectCount">0 selected</span>
         <button type="button" id="selectAllVideos" onclick="toggleSelectAllVideos()" title="Every video and clip shown on this page"><i class="fas fa-check-double" aria-hidden="true"></i> <span id="selectAllLabel">Select all videos</span></button>
         <button type="button" id="selectPlaylist" onclick="addSelectionToPlaylist()" disabled><i class="fas fa-circle-play"></i> Add to playlist...</button>
+        <button type="button" id="selectProject" onclick="editInProject([...selectedCards].filter(card => card.isConnected))" title="Cut the selected videos together in the video editor" disabled><i class="fas fa-scissors"></i> Edit in a project...</button>
         <button type="button" id="selectTranscripts" onclick="copySelectedTranscripts()" title="Copy the transcripts of the selected videos, and of all videos in selected folders, as one text" disabled><i class="far fa-copy"></i> Copy transcripts</button>
         <button type="button" id="selectMove" onclick="startBulkMove()" disabled><i class="fas fa-share"></i> Move to...</button>
         <button type="button" id="selectCompile" onclick="startCompile()" disabled><i class="fas fa-film"></i> Compile clips...</button>
@@ -609,6 +619,29 @@
         </form>
     </dialog>
 
+    <dialog class="gallery-dialog" id="metadataDialog" aria-labelledby="metadataTitle">
+        <form id="metadataForm">
+            <header>
+                <h2 id="metadataTitle"><i class="fas fa-tags" aria-hidden="true"></i> Notes and metadata</h2>
+                <button type="button" class="gallery-dialog-close" id="metadataClose" aria-label="Close"><i class="fas fa-xmark"></i></button>
+            </header>
+            <p class="muted" id="metadataSubject"></p>
+            <div class="gallery-dialog-field">
+                <label for="metadataRating">Rating</label>
+                <select id="metadataRating"><option value="">Not rated</option><option value="0">0 stars</option><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select>
+            </div>
+            <div class="gallery-dialog-field"><label for="metadataTags">Tags</label><input id="metadataTags" placeholder="travel, family, favorite"></div>
+            <div class="gallery-dialog-field"><label for="metadataNotes">Notes</label><textarea id="metadataNotes" rows="5"></textarea></div>
+            <div class="gallery-dialog-field"><label for="metadataChapters">Chapters (JSON)</label><textarea id="metadataChapters" rows="4" spellcheck="false" placeholder='[{"title":"Intro","start_seconds":0}]'></textarea><small>Each chapter can include title, start_seconds, and optional end_seconds.</small></div>
+            <div class="gallery-dialog-field"><label for="metadataCustom">Custom fields (JSON)</label><textarea id="metadataCustom" rows="4" spellcheck="false" placeholder='{"camera":"phone","event":"2026"}'></textarea></div>
+            <div class="gallery-dialog-msg" id="metadataMsg" role="status"></div>
+            <footer>
+                <button type="button" class="btn" id="metadataCancel">Cancel</button>
+                <button type="submit" class="btn btn-primary"><i class="fas fa-floppy-disk" aria-hidden="true"></i> Save</button>
+            </footer>
+        </form>
+    </dialog>
+
     <div class="reels-overlay" id="reelsOverlay" hidden>
         <button type="button" class="reels-close" id="reelsClose" onclick="closeReels()" aria-label="Close reels and return to gallery">
             <i class="fas fa-xmark" aria-hidden="true"></i> Close reels
@@ -623,7 +656,9 @@
     <script src="/static/jobform.js"></script>
     <script src="/static/jobspanel.js"></script>
     <script src="/static/telemetry.js"></script>
+    <script src="/static/video_seek.js"></script>
     <script src="/static/playlistdialog.js"></script>
+    <script src="/static/projectdialog.js"></script>
     <script>
         // Subfolder thumbnails data
         const subfolderThumbs = {
@@ -636,6 +671,8 @@
         const galleryDiskFolder = {{ disk_folder | default(page_path_rel) | tojson }};
 
         let currentThumbnail = null;
+        let currentContentMetadata = null;
+        let lastWatchSave = 0;
         const transcriptState = {
             token: 0,
             cueToken: 0,
@@ -956,7 +993,12 @@
                 run(toggleFavorite),
             ));
             actions.append(item('fas fa-circle-play', isFolder ? 'Add videos to playlist...' : 'Add to playlist...', '', run(addToPlaylist)));
+            if (isFolder || isVideo) actions.append(item('fas fa-scissors', isFolder ? 'Edit videos in a project...' : 'Edit in a project...', '', run(card => editInProject([card]))));
             if (isFolder) actions.append(item('far fa-copy', 'Copy all transcripts', '', run(c => copyTranscripts([c.dataset.path]))));
+            if (isVideo) actions.append(item('fas fa-tags', 'Notes, tags & chapters...', '', run(openMetadataDialog)));
+            if (card.dataset.diskPath) actions.append(item('fas fa-hard-drive', 'Reveal on disk...', '', run(card => {
+                location.href = `/browse?path=${encodeURIComponent(card.dataset.diskPath)}`;
+            })));
             if (ItemOps.isLibrary(card.dataset.path)) {
                 actions.append(item('fas fa-hard-drive', 'Manage libraries...', '', run(() => { location.href = '/admin#libraries'; })));
             } else {
@@ -1003,6 +1045,145 @@
                 paths: [card.dataset.path],
                 hash: card.dataset.hash || null,
             });
+        }
+
+        // Whole videos become clips of a project, to be cut there.
+        function editInProject(cards) {
+            const names = cards.map(card => ItemOps.baseName(card.dataset.path));
+            ProjectDialog.open({
+                subject: cards.length === 1 ? (cards[0].dataset.type === 'folder' ? `All videos in ${names[0]}` : names[0]) : plural(cards.length, 'item'),
+                paths: cards.map(card => card.dataset.path),
+                name: cards.length === 1 ? names[0].replace(/\.[^.]+$/, '') : '',
+                onAdded: () => { if (selectMode) setSelectMode(false); },
+            });
+        }
+
+        async function fetchContentMetadata(hash) {
+            const response = await fetch(`/api/media-metadata/${encodeURIComponent(hash)}`);
+            if (!response.ok) throw new Error(await apiError(response));
+            return response.json();
+        }
+
+        function renderPlayerChapters(metadata) {
+            const host = document.getElementById('playerChapters');
+            host.replaceChildren();
+            for (const chapter of metadata?.chapters || []) {
+                const button = jobEl('button', 'chapter-btn', chapter.title);
+                button.type = 'button';
+                button.title = `Seek to ${formatDuration(chapter.start_seconds)}`;
+                button.onclick = () => {
+                    document.getElementById('videoElement').currentTime = chapter.start_seconds;
+                    document.getElementById('videoElement').focus();
+                };
+                host.append(button);
+            }
+            host.hidden = !host.children.length;
+        }
+
+        async function loadPlayerMetadata(card) {
+            const video = document.getElementById('videoElement');
+            try {
+                const metadata = await fetchContentMetadata(card.dataset.hash);
+                if (currentThumbnail !== card) return;
+                currentContentMetadata = metadata;
+                renderPlayerChapters(metadata);
+                const resume = metadata.resume_position_seconds;
+                if (resume > 1) {
+                    const apply = () => {
+                        if (currentThumbnail !== card) return;
+                        if (!Number.isFinite(video.duration) || resume < video.duration - 3) {
+                            video.currentTime = resume;
+                            showToast(`Resumed at ${formatDuration(resume)}.`, {
+                                label: 'Start over',
+                                onclick: () => { video.currentTime = 0; },
+                            });
+                        }
+                    };
+                    if (video.readyState >= 1) apply();
+                    else video.addEventListener('loadedmetadata', apply, { once: true });
+                }
+            } catch (error) {
+                showToast(`Could not load notes and watch state: ${error.message}`, null, true);
+            }
+        }
+
+        async function saveWatchPosition(completed = false) {
+            const card = currentThumbnail;
+            const video = document.getElementById('videoElement');
+            if (!card || !card.dataset.hash || !Number.isFinite(video.currentTime)) return;
+            const watchState = completed || (Number.isFinite(video.duration) && video.currentTime >= video.duration - 3)
+                ? 'watched'
+                : video.currentTime > 1 ? 'watching' : 'unwatched';
+            try {
+                const response = await fetch(`/api/media-metadata/${encodeURIComponent(card.dataset.hash)}/watch`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        resume_position_seconds: watchState === 'watched' ? 0 : video.currentTime,
+                        watch_state: watchState,
+                        completed,
+                    }),
+                });
+                if (!response.ok) throw new Error(await apiError(response));
+                if (currentThumbnail === card) currentContentMetadata = await response.json();
+            } catch (error) {
+                showToast(`Could not save watch position: ${error.message}`, null, true);
+            }
+        }
+
+        async function openMetadataDialog(card) {
+            const dialog = document.getElementById('metadataDialog');
+            const message = document.getElementById('metadataMsg');
+            message.textContent = '';
+            document.getElementById('metadataSubject').textContent = card.dataset.path;
+            dialog.dataset.hash = card.dataset.hash;
+            try {
+                const metadata = await fetchContentMetadata(card.dataset.hash);
+                dialog.dataset.revision = metadata.revision;
+                document.getElementById('metadataRating').value = metadata.rating == null ? '' : String(metadata.rating);
+                document.getElementById('metadataTags').value = metadata.tags.join(', ');
+                document.getElementById('metadataNotes').value = metadata.notes;
+                document.getElementById('metadataChapters').value = JSON.stringify(metadata.chapters, null, 2);
+                document.getElementById('metadataCustom').value = JSON.stringify(metadata.custom_fields, null, 2);
+                dialog.showModal();
+            } catch (error) {
+                showToast(`Could not load notes and metadata: ${error.message}`, null, true);
+            }
+        }
+
+        async function saveMetadata(event) {
+            event.preventDefault();
+            const dialog = document.getElementById('metadataDialog');
+            const message = document.getElementById('metadataMsg');
+            const submit = event.submitter || event.currentTarget.querySelector('[type=submit]');
+            submit.disabled = true;
+            try {
+                const rawChapters = document.getElementById('metadataChapters').value.trim();
+                const rawCustom = document.getElementById('metadataCustom').value.trim();
+                const rating = document.getElementById('metadataRating').value;
+                const body = {
+                    rating: rating === '' ? null : Number(rating),
+                    tags: document.getElementById('metadataTags').value.split(',').map(value => value.trim()).filter(Boolean),
+                    notes: document.getElementById('metadataNotes').value,
+                    chapters: rawChapters ? JSON.parse(rawChapters) : [],
+                    custom_fields: rawCustom ? JSON.parse(rawCustom) : {},
+                };
+                const response = await fetch(`/api/media-metadata/${encodeURIComponent(dialog.dataset.hash)}?expected_revision=${encodeURIComponent(dialog.dataset.revision)}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                if (!response.ok) throw new Error(await apiError(response));
+                currentContentMetadata = await response.json();
+                if (currentThumbnail?.dataset.hash === dialog.dataset.hash) renderPlayerChapters(currentContentMetadata);
+                dialog.close();
+                showToast('Notes and metadata saved.');
+            } catch (error) {
+                message.className = 'gallery-dialog-msg error';
+                message.textContent = error.message;
+            } finally {
+                submit.disabled = false;
+            }
         }
 
         // The videos are added in the order they were selected.
@@ -1371,7 +1552,7 @@
             path: galleryPath,
             diskPath: galleryDiskFolder,
             onFinished: showNewTranscript,
-            showsAfterReload: (item) => ['compilation', 'optical_flow', 'studio'].includes(item.kind),
+            showsAfterReload: (item) => ['compilation', 'optical_flow', 'studio', 'project'].includes(item.kind),
         });
 
         // ------------------------------------------------------------ Multi-select
@@ -1427,6 +1608,7 @@
             document.getElementById('selectAllLabel').textContent = allSelected ? 'Deselect all videos' : 'Select all videos';
             document.body.classList.toggle('has-selection', count > 0);
             document.getElementById('selectPlaylist').disabled = count === 0 || [...selectedCards].some(card => card.dataset.type === 'image');
+            document.getElementById('selectProject').disabled = document.getElementById('selectPlaylist').disabled;
             document.getElementById('selectTranscripts').disabled = count === 0;
             document.getElementById('selectMove').disabled = count === 0;
             const compile = document.getElementById('selectCompile');
@@ -2065,10 +2247,14 @@
         // Video Player Functions
         function openPlayer(thumbnailElement) {
             const playerWasOpen = document.getElementById('videoPlayer').style.display === 'block';
+            if (playerWasOpen && currentThumbnail !== thumbnailElement) saveWatchPosition();
             if (!playerWasOpen && playbackMode === 'next' && shuffleNext) {
                 shufflePlayed.clear();
             }
             currentThumbnail = thumbnailElement;
+            lastWatchSave = 0;
+            currentContentMetadata = null;
+            renderPlayerChapters(null);
             const video = document.getElementById('videoElement');
             resetTranscript();
             VideoTelemetry.start(video, {
@@ -2093,6 +2279,7 @@
             if (shuffleNext && playbackMode === 'next') shufflePlayed.add(thumbnailElement);
             renderPlaybackControls();
             loadSubtitleTracks(thumbnailElement.dataset.path);
+            loadPlayerMetadata(thumbnailElement);
             
             // Set up auto-play event listener
             setupAutoPlayListener();
@@ -2123,12 +2310,15 @@
             document.getElementById('videoPlayer').style.display = 'none';
             document.body.classList.remove('player-open');
             const video = document.getElementById('videoElement');
+            saveWatchPosition();
             VideoTelemetry.end(video);
             video.pause();
             // Remove auto-play event listener
             video.removeEventListener('ended', handleVideoEnd);
             document.body.style.overflow = 'auto';
             resetTranscript();
+            currentContentMetadata = null;
+            renderPlayerChapters(null);
             currentThumbnail = null;
         }
 
@@ -2302,6 +2492,7 @@
 
         // Video Speed Control
         const video = document.getElementById('videoElement');
+        VideoSeek.attach(video);
         video.addEventListener('timeupdate', updateTranscriptHighlight);
         document.getElementById('speedSelect').addEventListener('change', e => {
             video.playbackRate = parseFloat(e.target.value);
@@ -2316,6 +2507,10 @@
                 this.pause();
             }
         });
+
+        function seekVideo(seconds) {
+            VideoSeek.seekBy(video, seconds);
+        }
 
         // Click left/right side of image to navigate previous/next
         const lightboxImage = document.getElementById('lightboxImage');
@@ -2435,6 +2630,17 @@
             document.getElementById('rescanWhisper').addEventListener('change', event => {
                 document.getElementById('rescanWhisperModel').disabled = !event.target.checked;
             });
+            document.getElementById('metadataForm').addEventListener('submit', saveMetadata);
+            document.getElementById('metadataClose').addEventListener('click', () => document.getElementById('metadataDialog').close());
+            document.getElementById('metadataCancel').addEventListener('click', () => document.getElementById('metadataDialog').close());
+            const player = document.getElementById('videoElement');
+            player.addEventListener('timeupdate', () => {
+                if (player.currentTime - lastWatchSave >= 10 || player.currentTime < lastWatchSave) {
+                    lastWatchSave = player.currentTime;
+                    saveWatchPosition();
+                }
+            });
+            player.addEventListener('ended', () => saveWatchPosition(true));
             if (new URLSearchParams(location.search).get('reels') === '1') openReels();
         });
 

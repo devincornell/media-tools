@@ -165,6 +165,23 @@ def _io(*extra) -> list:
     return [InputNode(id="in", name="in"), *extra, OutputNode(id="out", name="out")]
 
 
+def test_parse_filter_help_reads_list_options():
+    text = """Filter aformat
+  Convert the input audio to one of the specified formats.
+    Inputs:
+       #0: default (audio)
+    Outputs:
+       #0: default (audio)
+aformat AVOptions:
+   sample_fmts       [<sample_fmt>]..F.A...... A '|'-separated list of sample formats.
+   f                 [<sample_fmt>]..F.A...... A '|'-separated list of sample formats.
+   sample_rates      [<int>     ]..F.A...... A '|'-separated list of sample rates.
+"""
+    spec = parse_filter_help(text, FilterSummary(name="aformat", description="", inputs="A", outputs="A",
+                                                 timeline=False, slice_threading=False, category="Audio"))
+    assert [(o.name, o.type, o.aliases) for o in spec.options] == [("sample_fmts", "string", ["f"]), ("sample_rates", "string", [])]
+
+
 def test_compile_chains_and_maps(catalog: FilterCatalog):
     doc = _doc(_io(FilterNode(id="s", filter="scale", options={"w": "iw/2", "h": "-2"}), FilterNode(id="f", filter="hflip")),
                [("in", "v", "s", "0"), ("s", "0", "f", "0"), ("f", "0", "out", "v"), ("in", "a", "out", "a")])

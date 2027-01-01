@@ -45,10 +45,16 @@ async def file_endpoint(file_path: str, gallery: GalleryDep) -> FileResponse:
 
 
 @router.get("/video/{video_path:path}", response_class=FileResponse)
-async def video_endpoint(video_path: str, gallery: GalleryDep, v: str | None = None) -> FileResponse:
+async def video_endpoint(
+    video_path: str, request: Request, gallery: GalleryDep, v: str | None = None,
+) -> FileResponse:
     '''Stream a gallery video. Browsers keep it for a year if `v` identifies its content, such as with its hash.'''
     path = await gallery.media_file(video_path)
-    return _video_response(path, "public, max-age=31536000" if v else "no-cache")
+    auth = getattr(request.app.state, "auth", None)
+    cache = "no-cache"
+    if v:
+        cache = "private, max-age=31536000" if auth is not None and auth.enforcement_enabled else "public, max-age=31536000"
+    return _video_response(path, cache)
 
 
 @router.get("/disk/{disk_path:path}", response_class=FileResponse)

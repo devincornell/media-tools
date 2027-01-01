@@ -43,6 +43,7 @@ class SiteSettings(pydantic.BaseModel):
     worker_concurrency: WorkerConcurrency = 4
     job_lease_seconds: JobLeaseSeconds = 60.0
     gemini_api_key: pydantic.SecretStr | None = None
+    auth_required: bool = False
 
 
 def _encode(value: object) -> object:

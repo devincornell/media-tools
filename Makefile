@@ -32,7 +32,7 @@ test:
 TEST_MONGODB_URL ?= mongodb://127.0.0.1:27099
 
 test_jobs:
-	TEST_MONGODB_URL=$(TEST_MONGODB_URL) uv run --group api pytest tests/test_jobs.py tests/test_media_jobs.py tests/test_playlists.py
+	TEST_MONGODB_URL=$(TEST_MONGODB_URL) uv run --group api pytest tests/test_jobs.py tests/test_media_jobs.py tests/test_playlists.py tests/test_editor.py
 
 # mongo:8 refuses to start on Linux >= 6.19; apparmor=unconfined is needed on this host's Docker.
 test_mongo_up:

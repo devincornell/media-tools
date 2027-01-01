@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import collections
 import os
 import shlex
 import time
@@ -12,10 +11,9 @@ from ...video.ffmpeg import FFMPEGError
 from ...video.ffmpeg.core.probe import probe
 from ...video.ffmpeg.filtergraph import CompiledGraph
 from ..errors import PathOutsideRootError
+from ..media_jobs.ffmpeg_run import failure_reason, run_ffmpeg
 from ..media_jobs.handlers import Result, _Base
 from ..paths import resolve_allowed_source
-
-LOGGED_LINES = 400
 
 
 def parse_time(value: str) -> float | None:
@@ -99,8 +97,7 @@ class StudioRenderHandler(_Base):
         try:
             code, tail = await self._run(argv, expected, ctx)
             if code != 0:
-                reason = next((ln for ln in reversed(tail) if ln and not ln.startswith(" ")), f"exit code {code}")
-                raise PermanentJobError(f"ffmpeg failed: {reason}", code="ffmpeg_failed")
+                raise PermanentJobError(f"ffmpeg failed: {failure_reason(code, tail)}", code="ffmpeg_failed")
             for node, path in tmp.items():
                 if not path.exists() or path.stat().st_size == 0:
                     raise PermanentJobError(f"ffmpeg wrote nothing to {self._rel(outputs[node])}", code="empty_output")
@@ -145,48 +142,12 @@ class StudioRenderHandler(_Base):
         return total or None
 
     async def _run(self, argv: list[str], expected: float | None, ctx: JobContext) -> tuple[int, list[str]]:
-        proc = await asyncio.create_subprocess_exec(
-            *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        tail: collections.deque[str] = collections.deque(maxlen=40)
+        async def progress(done: float, speed: str) -> None:
+            if expected:
+                pct: float | None = min(99.0, 100 * done / expected)
+                stage = f"Rendering {_fmt(done)} / {_fmt(expected)}"
+            else:
+                pct, stage = None, f"Rendering {_fmt(done)}"
+            await ctx.checkpoint(pct, f"{stage} ({speed})" if speed else stage)
 
-        async def read_stderr() -> None:
-            assert proc.stderr is not None
-            logged = 0
-            async for raw in proc.stderr:
-                line = raw.decode(errors="replace").rstrip()
-                if not line:
-                    continue
-                tail.append(line)
-                if logged < LOGGED_LINES:
-                    ctx.log(line)
-                    logged += 1
-                elif logged == LOGGED_LINES:
-                    ctx.log("... (further ffmpeg output omitted)")
-                    logged += 1
-
-        stderr_task = asyncio.create_task(read_stderr())
-        try:
-            assert proc.stdout is not None
-            stats: dict[str, str] = {}
-            async for raw in proc.stdout:
-                key, _, value = raw.decode(errors="replace").strip().partition("=")
-                stats[key] = value
-                if key != "progress":
-                    continue
-                done = parse_time(f"{stats.get('out_time_us', '0')}us") or 0.0
-                speed = stats.get("speed", "").strip()
-                if expected:
-                    pct: float | None = min(99.0, 100 * done / expected)
-                    stage = f"Rendering {_fmt(done)} / {_fmt(expected)}"
-                else:
-                    pct, stage = None, f"Rendering {_fmt(done)}"
-                await ctx.checkpoint(pct, f"{stage} ({speed})" if speed and speed != "N/A" else stage)
-            code = await proc.wait()
-            await stderr_task
-            return code, list(tail)
-        finally:
-            if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
-            stderr_task.cancel()
+        return await run_ffmpeg(argv, progress, ctx.log)

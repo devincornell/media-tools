@@ -58,3 +58,18 @@ async def layout_page() -> FileResponse:
 @router.get("/telemetry", include_in_schema=False)
 async def telemetry_page() -> FileResponse:
     return FileResponse(TEMPLATES_DIR / "telemetry.html", media_type="text/html")
+
+
+@router.get("/insights", include_in_schema=False)
+async def insights_page() -> FileResponse:
+    return FileResponse(TEMPLATES_DIR / "insights.html", media_type="text/html")
+
+
+@router.get("/security", include_in_schema=False)
+async def security_page() -> FileResponse:
+    return FileResponse(TEMPLATES_DIR / "security.html", media_type="text/html")
+
+
+@router.get("/login", include_in_schema=False)
+async def login_page() -> FileResponse:
+    return FileResponse(TEMPLATES_DIR / "login.html", media_type="text/html")

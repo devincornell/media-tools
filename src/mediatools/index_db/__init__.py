@@ -6,11 +6,17 @@ from .favorite_collection import FavoriteCollection
 from .media_job_collection import JOB_PATH_FIELDS, MediaJobCollection, MediaJobRecord
 from .filtergraph_collection import FilterGraphCollection, FilterGraphRecord, GraphNameTakenError
 from .playlist_collection import PlaylistCollection, PlaylistItemRecord, PlaylistNameTakenError, PlaylistRecord
+from .project_collection import ProjectCollection, ProjectRecord
 from .util import index_hash_func, path_prefix_regex
 from .telemetry_collection import TelemetryCollection
 from .library_collection import LibraryCollection, LibraryExistsError, LibraryRecord
 from .settings_collection import SECRET_SETTINGS, SETTINGS_COLLECTION, SettingsCollection, SiteSettings
 from .gallery_tree_collection import EntryKind, GalleryBusyError, GalleryEntry, GalleryTreeCollection
+from .content_metadata_collection import ContentMetadataCollection
+from .gallery_history_collection import GalleryHistoryCollection
+from .gallery_issue_collection import GalleryIssueCollection
+from .library_health_collection import LibraryHealthCollection
 from .library_migration import has_legacy_paths, migrate_to_libraries
 
 from .util import index_hash_func
+from .auth_collection import AUTH_SESSIONS_COLLECTION, AUTH_USERS_COLLECTION, MongoAuthStore

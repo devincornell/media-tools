@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Users and access · Media Gallery</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
+    <script src="/static/admin_embed.js"></script>
+    <link href="/static/admin_embed.css" rel="stylesheet">
+    <style>
+        .stack > * + * { margin-top: var(--s-4); }
+        .row { display: grid; grid-template-columns: 1fr 1fr 160px auto; gap: var(--s-3); align-items: end; }
+        .users { width: 100%; border-collapse: collapse; }
+        .users th, .users td { padding: var(--s-3); text-align: left; border-bottom: 1px solid var(--border); }
+        .users td.actions { text-align: right; }
+        #message { min-height: 1.4em; }
+        #message.error { color: var(--danger); }
+        #message.ok { color: var(--success); }
+        @media (max-width: 760px) { .row { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body class="ui">
+<main class="page">
+    <div class="page-head"><div><h1>Users and access</h1><p class="page-sub">Optional local accounts with viewer, organizer, and administrator permissions.</p></div></div>
+    <div id="message" role="status"></div>
+    <div class="stack">
+        <section class="panel">
+            <h2><i class="fas fa-shield-halved" aria-hidden="true"></i> Access mode</h2>
+            <p id="mode" class="muted"></p>
+            <label class="check"><input type="checkbox" id="required"> Require sign-in for the site</label>
+            <p class="hint">Create an administrator before enabling this. Sessions are opaque, HttpOnly, and stored in MongoDB only as hashes.</p>
+            <button type="button" class="primary" id="saveRequired">Save access mode</button>
+        </section>
+        <section class="panel">
+            <h2><i class="fas fa-user-plus" aria-hidden="true"></i> Add a local user</h2>
+            <form id="addUser" class="row">
+                <label>Username<input id="username" minlength="1" maxlength="128" required autocomplete="new-username"></label>
+                <label>Password<input id="password" type="password" minlength="8" maxlength="1024" required autocomplete="new-password"></label>
+                <label>Role<select id="role"><option value="viewer">Viewer</option><option value="organizer">Organizer</option><option value="admin">Administrator</option></select></label>
+                <button type="submit" class="primary">Add user</button>
+            </form>
+            <p class="hint">Viewers can browse and watch. Organizers can reorganize the gallery and run content jobs. Administrators can manage storage, settings, users, and destructive operations.</p>
+        </section>
+        <section class="panel">
+            <h2><i class="fas fa-users" aria-hidden="true"></i> Users</h2>
+            <table class="users"><thead><tr><th>User</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody id="users"></tbody></table>
+        </section>
+        <section class="panel">
+            <h2><i class="fas fa-right-from-bracket" aria-hidden="true"></i> Current session</h2>
+            <p id="current" class="muted"></p>
+            <button type="button" id="logout">Sign out</button>
+        </section>
+    </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const node = (tag, attrs = {}, ...children) => {
+    const result = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+        if (key === 'class') result.className = value;
+        else if (key.startsWith('on')) result.addEventListener(key.slice(2), value);
+        else result[key] = value;
+    }
+    result.append(...children.filter(value => value != null));
+    return result;
+};
+function show(kind, text) { $('message').className = kind; $('message').textContent = text; }
+async function api(path, method = 'GET', body) {
+    const response = await fetch(path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.detail || `HTTP ${response.status}`);
+    return data;
+}
+
+let bootstrapping = false;
+async function load() {
+    const [authStatus, settings, userPage, me] = await Promise.all([
+        api('/api/auth/status'), api('/api/settings'), api('/api/auth/users'), api('/api/auth/me'),
+    ]);
+    bootstrapping = authStatus.setup_required;
+    $('required').checked = settings.values.auth_required;
+    $('mode').textContent = authStatus.enforcement_enabled ? 'Sign-in is currently required.' : authStatus.setup_required
+        ? 'Single-user mode is active, but no local administrator exists yet.'
+        : 'Sign-in is configured but not required. All requests currently run with administrator access.';
+    $('current').textContent = me ? `${me.username} (${me.role})` : 'No session; this request is using compatibility single-user mode.';
+    $('addUser').querySelector('button').textContent = bootstrapping ? 'Create administrator' : 'Add user';
+    $('role').value = bootstrapping ? 'admin' : 'viewer';
+    $('role').disabled = bootstrapping;
+    $('users').replaceChildren(...userPage.users.map(user => node('tr', {},
+        node('td', {}, node('strong', {}, user.username), node('div', { class: 'hint' }, new Date(user.created_at).toLocaleDateString())),
+        node('td', {}, user.role),
+        node('td', {}, user.disabled ? 'Disabled' : 'Active'),
+        node('td', { class: 'actions' }, node('button', {
+            type: 'button',
+            onclick: async () => {
+                try { await api(`/api/auth/users/${encodeURIComponent(user.id)}/${user.disabled ? 'enable' : 'disable'}`, 'POST'); await load(); }
+                catch (error) { show('error', error.message); }
+            },
+        }, user.disabled ? 'Enable' : 'Disable')))));
+}
+
+$('addUser').addEventListener('submit', async event => {
+    event.preventDefault();
+    try {
+        const body = { username: $('username').value.trim(), password: $('password').value, role: $('role').value };
+        await api(bootstrapping ? '/api/auth/bootstrap' : '/api/auth/users', 'POST', bootstrapping ? { username: body.username, password: body.password } : body);
+        $('addUser').reset();
+        show('ok', bootstrapping ? 'Created the administrator and signed in.' : 'Created the user.');
+        await load();
+    } catch (error) { show('error', error.message); }
+});
+$('saveRequired').addEventListener('click', async () => {
+    try {
+        await api('/api/settings', 'PATCH', { auth_required: $('required').checked });
+        show('ok', $('required').checked ? 'Sign-in is now required.' : 'Returned to compatibility single-user mode.');
+        await load();
+    } catch (error) { show('error', error.message); }
+});
+$('logout').addEventListener('click', async () => {
+    await api('/api/auth/logout', 'POST');
+    if ($('required').checked) location.assign('/login');
+    else await load();
+});
+load().catch(error => show('error', error.message));
+</script>
+</body>
+</html>

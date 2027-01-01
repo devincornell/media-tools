@@ -48,6 +48,7 @@ from .types import (
     MOVE,
     MOVE_ITEM,
     OPTICAL_FLOW,
+    PROJECT_RENDER,
     REINDEX,
     THUMBNAILS,
     TRANSCRIBE,
@@ -153,8 +154,15 @@ class MediaJobService:
         jobs, total = await self.jobs.list(status=status, job_type=job_type, limit=limit, offset=offset)
         records = await self.records.get_many(j.id for j in jobs)
         return MediaJobPage(
-            items=[self._view(j, records.get(j.id)) for j in jobs], total=total, limit=limit, offset=offset
+            items=[self._listed(j, records.get(j.id)) for j in jobs], total=total, limit=limit, offset=offset
         )
+
+    def _listed(self, job: Job, record: MediaJobRecord | None) -> MediaJobView:
+        '''Without the contents of a video project, which would make the list, that pages poll, very large.'''
+        view = self._view(job, record)
+        if job.job_type != PROJECT_RENDER:
+            return view
+        return view.model_copy(update={"params": {k: v for k, v in view.params.items() if k != "plan"}})
 
     async def _confirm_layout(self, request: ApplyLayoutRequest, job_id: str) -> None:
         '''Accept only exactly what the user has reviewed, and mark the files that the job may delete.'''

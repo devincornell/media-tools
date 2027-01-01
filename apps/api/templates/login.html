@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign in · Media Gallery</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
+    <style>
+        main { width: min(440px, calc(100% - 2rem)); margin: 10dvh auto; }
+        .brand-large { display: flex; align-items: center; justify-content: center; gap: var(--s-3); margin-bottom: var(--s-5); font-size: 1.25rem; font-weight: 700; }
+        form { display: grid; gap: var(--s-4); }
+        label { display: grid; gap: var(--s-2); font-size: 14px; }
+        #message { min-height: 1.5em; color: var(--danger); }
+    </style>
+</head>
+<body class="ui">
+<main>
+    <div class="brand-large"><i class="fas fa-photo-film" aria-hidden="true"></i> Media Gallery</div>
+    <section class="panel">
+        <h1 id="title">Sign in</h1>
+        <p id="explain" class="muted">Use a local account configured for this server.</p>
+        <form id="form">
+            <label>Username <input id="username" autocomplete="username" required autofocus></label>
+            <label>Password <input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
+            <button class="primary" type="submit" id="submit">Sign in</button>
+            <div id="message" role="status" aria-live="polite"></div>
+        </form>
+    </section>
+</main>
+<script>
+const form = document.getElementById('form');
+const message = document.getElementById('message');
+const params = new URLSearchParams(location.search);
+
+async function status() {
+    const response = await fetch('/api/auth/status');
+    const data = await response.json();
+    if (!data.enforcement_enabled && !data.setup_required) return;
+    if (data.setup_required) {
+        document.getElementById('title').textContent = 'Create the first administrator';
+        document.getElementById('explain').textContent = 'This account can enable sign-in and manage the other users of this server.';
+        document.getElementById('submit').textContent = 'Create administrator';
+        document.getElementById('password').autocomplete = 'new-password';
+        form.dataset.action = 'bootstrap';
+    }
+}
+
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+    document.getElementById('submit').disabled = true;
+    message.textContent = '';
+    const action = form.dataset.action || 'login';
+    try {
+        const response = await fetch(`/api/auth/${action}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                username: document.getElementById('username').value,
+                password: document.getElementById('password').value,
+            }),
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(data?.detail || `HTTP ${response.status}`);
+        const next = params.get('next');
+        location.assign(next?.startsWith('/') && !next.startsWith('//') ? next : '/page/');
+    } catch (error) {
+        message.textContent = error.message;
+    } finally {
+        document.getElementById('submit').disabled = false;
+    }
+});
+
+status().catch(() => { message.textContent = 'Could not check sign-in status.'; });
+</script>
+</body>
+</html>

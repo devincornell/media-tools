@@ -11,6 +11,7 @@ OPTICAL_FLOW = "media.optical_flow.v1"
 TRANSCRIBE = "media.transcribe.v1"
 APPLY_LAYOUT = "media.apply_layout.v1"
 STUDIO_RENDER = "studio.render.v1"
+PROJECT_RENDER = "editor.render.v1"
 
 KIND_BY_TYPE = {
     REINDEX: "reindex",
@@ -26,5 +27,6 @@ KIND_BY_TYPE = {
     TRANSCRIBE: "transcribe",
     APPLY_LAYOUT: "apply_layout",
     STUDIO_RENDER: "studio",
+    PROJECT_RENDER: "project",
 }
 TYPE_BY_KIND = {kind: job_type for job_type, kind in KIND_BY_TYPE.items()}

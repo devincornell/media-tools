@@ -53,6 +53,7 @@
         <nav class="appnav" aria-label="Primary">
             <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
             <a href="/playlists" title="Browse and play your playlists"><i class="fas fa-circle-play" aria-hidden="true"></i><span class="label">Playlists</span></a>
+            <a href="/editor" title="Cut videos together with music"><i class="fas fa-scissors" aria-hidden="true"></i><span class="label">Editor</span></a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
             <a class="nav-backend" href="/jobs" aria-current="page" title="Background jobs on this server"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
             <a href="/admin" title="Manage the media server"><i class="fas fa-toolbox" aria-hidden="true"></i><span class="label">Admin</span></a>
@@ -87,7 +88,7 @@
                         <option value="">All</option>
                         <option value="reindex">Rescan</option><option value="thumbnails">Thumbnails</option>
                         <option value="cleanup">Cleanup</option><option value="convert_mp4">Convert</option>
-                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="apply_layout">Apply to disk</option><option value="montage">Montage</option><option value="compilation">Compilation</option><option value="optical_flow">Particle simulation</option><option value="transcribe">Transcribe</option><option value="studio">ffstudio render</option>
+                        <option value="move">Move</option><option value="move_item">Move item</option><option value="delete_item">Delete item</option><option value="apply_layout">Apply to disk</option><option value="montage">Montage</option><option value="compilation">Compilation</option><option value="optical_flow">Particle simulation</option><option value="transcribe">Transcribe</option><option value="studio">ffstudio render</option><option value="project">Video project</option>
                     </select>
                 </label>
             </div>
@@ -204,6 +205,9 @@ function summary(item) {
             case 'studio':
                 parts.push(`${item.params.graph_name}: ${(r.outputs || []).join(', ')}`);
                 break;
+            case 'project':
+                parts.push(`${r.clips} clips, ${fmtSeconds(r.duration)}, ${r.width}x${r.height} \u2192 ${r.output}`);
+                break;
             case 'move_item':
                 parts.push(r.outcome ? `${r.outcome}: ${r.dest}` : `${r.moved ?? 0} moved, ${r.deduplicated ?? 0} already present, ${(r.renamed || []).length} renamed`);
                 break;
@@ -296,6 +300,7 @@ function render(page) {
         const actions = el('td', {});
         // Applying the gallery to the disk always starts with a new review of the changes.
         actions.append(item.kind === 'apply_layout' ? el('a', { class: 'btn btn-sm', href: '/admin#layout' }, 'Review changes')
+            : item.kind === 'project' ? el('a', { class: 'btn btn-sm', href: `/editor/${encodeURIComponent(item.params.project_id)}`, target: '_top' }, 'Open project')
             : el('button', { class: 'small', onclick: () => JobForm.runAgain(item, { onQueued }) }, 'Run again'), ' ');
         actions.append(el('button', { class: 'small', onclick: () => {
             if (expanded.has(job.id)) { expanded.delete(job.id); } else { expanded.add(job.id); fetchLogs(job.id); }

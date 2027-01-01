@@ -179,7 +179,8 @@ def parse_filter_list(text: str) -> list[FilterSummary]:
     return out
 
 
-_OPTION_LINE = re.compile(r"^   (\S+)\s+<([\w ]+)>\s+([.A-Z]{11})(?:\s(.*))?$")
+# `[<type>]` is a list of values separated by `|`, with no space after it.
+_OPTION_LINE = re.compile(r"^   (\S+)\s+(\[)?<([\w ]+)>\s*\]?\s*([.A-Z]{11})(?:\s(.*))?$")
 _CONST_LINE = re.compile(r"^     (\S+)\s+(?:(\S+)\s+)?([.A-Z]{11})(?:\s(.*))?$")
 _PAD_LINE = re.compile(r"^\s+#(\d+):\s+(.+?)\s+\((\w+)\)\s*$")
 _DEFAULT = re.compile(r"\s*\(default (.*)\)\s*$")
@@ -245,7 +246,7 @@ def parse_filter_help(text: str, summary: FilterSummary) -> FilterSpec:
                 dynamic[side] = True
             continue
         if m := _OPTION_LINE.match(line):
-            name, otype, flags, rest = m.group(1), m.group(2).strip(), m.group(3), m.group(4) or ""
+            name, otype, flags, rest = m.group(1), "string" if m.group(2) else m.group(3).strip(), m.group(4), m.group(5) or ""
             help_text, default, vmin, vmax = _split_help(rest)
             key = (otype, help_text, default)
             media: list[MediaType] = [t for t, f in (("video", "V"), ("audio", "A")) if f in flags]  # type: ignore[misc]

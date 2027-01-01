@@ -4,25 +4,35 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from mediatools.application import (
+    AuthenticationRequiredError,
+    AuthNotConfiguredError,
+    AuthSetupCompleteError,
     CollectionNotFoundError,
     DirectoryNotIndexedError,
     GalleryConflictError,
     GraphConflictError,
     GraphNotFoundError,
+    InvalidCredentialsError,
     InvalidGalleryChangeError,
     InvalidJobRequestError,
     InvalidLibraryError,
+    InvalidProjectError,
     InvalidSettingError,
     LibraryConflictError,
     LibraryNotFoundError,
     MediaFileNotFoundError,
     PathOutsideRootError,
+    PermissionDeniedError,
     PlaylistConflictError,
     PlaylistNotFoundError,
     PlaylistTooLongError,
+    ProjectConflictError,
+    ProjectNotFoundError,
     StudioAIError,
     StudioAIUnavailableError,
     UploadError,
+    UserConflictError,
+    UserNotFoundError,
 )
 from mediatools.contracts import ErrorResponse
 from mediatools.index_db import GalleryBusyError
@@ -67,6 +77,14 @@ async def _bad_gateway(request: Request, exc: Exception) -> JSONResponse:
     return _error(502, str(exc))
 
 
+async def _unauthorized(request: Request, exc: Exception) -> JSONResponse:
+    return _error(401, str(exc))
+
+
+async def _forbidden(request: Request, exc: Exception) -> JSONResponse:
+    return _error(403, str(exc))
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DirectoryNotIndexedError, _not_found)
     app.add_exception_handler(MediaFileNotFoundError, _not_found)
@@ -86,8 +104,18 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(PlaylistNotFoundError, _not_found)
     app.add_exception_handler(PlaylistConflictError, _conflict)
     app.add_exception_handler(PlaylistTooLongError, _invalid_request)
+    app.add_exception_handler(ProjectNotFoundError, _not_found)
+    app.add_exception_handler(ProjectConflictError, _conflict)
+    app.add_exception_handler(InvalidProjectError, _invalid_request)
     app.add_exception_handler(UnknownFilterError, _not_found)
     app.add_exception_handler(GraphConflictError, _conflict)
     app.add_exception_handler(FFmpegUnavailableError, _unavailable)
     app.add_exception_handler(StudioAIUnavailableError, _unavailable)
     app.add_exception_handler(StudioAIError, _bad_gateway)
+    app.add_exception_handler(AuthenticationRequiredError, _unauthorized)
+    app.add_exception_handler(InvalidCredentialsError, _unauthorized)
+    app.add_exception_handler(PermissionDeniedError, _forbidden)
+    app.add_exception_handler(AuthNotConfiguredError, _unavailable)
+    app.add_exception_handler(AuthSetupCompleteError, _conflict)
+    app.add_exception_handler(UserConflictError, _conflict)
+    app.add_exception_handler(UserNotFoundError, _not_found)

@@ -384,6 +384,33 @@ class GalleryTree:
     async def videos_by_hash(self, hashes: Collection[str]) -> list[GalleryEntry]:
         return [e for e in await self.store.videos_by_hash(hashes) if self._listed(e)]
 
+    async def locate_videos(self, known: Iterable[tuple[str, str]]) -> dict[str, GalleryEntry]:
+        '''Where videos are now, by the hash and gallery path they were last seen with. The result is by that hash.
+
+        A video is recognized by its hash wherever it is; one that was changed in place, which gives it another hash,
+        by its path. Videos that can't be found are left out.
+        '''
+        paths = dict(known)
+        at_path = await self.videos(set(paths.values()))
+        found = {h: at_path[p] for h, p in paths.items() if p in at_path and at_path[p].hash == h}
+        if missing := paths.keys() - found.keys():
+            for entry in sorted(await self.videos_by_hash(missing), key=lambda e: e.path):
+                found.setdefault(entry.hash or "", entry)
+            for file_hash, path in paths.items():
+                if file_hash not in found and path in at_path:
+                    found[file_hash] = at_path[path]
+        return found
+
+    async def file_by_id(self, entry_id: str, path: str | None = None) -> GalleryEntry | None:
+        '''The file with this entry ID wherever it was moved, or else the one at `path`.'''
+        def usable(entry: GalleryEntry | None) -> bool:
+            return entry is not None and entry.visible and entry.file is not None and self._listed(entry)
+
+        entry = await self.store.get(entry_id)
+        if not usable(entry) and path is not None:
+            entry = (await self.store.at([path])).get(path)
+        return entry if usable(entry) else None
+
     def _listed(self, entry: GalleryEntry) -> bool:
         return self.libraries.get(entry.path.partition("/")[0]) is not None
 
@@ -424,6 +451,37 @@ class GalleryTree:
             return sorted(kept)
 
         return await asyncio.to_thread(outermost)
+
+    async def snapshot(self) -> list[GalleryEntry]:
+        '''A deep, complete copy of every entry, in stable order.'''
+        return sorted((e.model_copy(deep=True) for e in await self.store.everything()), key=lambda e: e.id)
+
+    async def rollback_snapshot(
+        self, expected: Iterable[GalleryEntry], target: Iterable[GalleryEntry],
+    ) -> list[GalleryEntry]:
+        '''Atomically restore an exact tree state, but only if `expected` is still the complete current state.'''
+        expected_entries, target_entries = list(expected), list(target)
+        expected_ids = {entry.id: entry for entry in expected_entries}
+        target_ids = {entry.id: entry for entry in target_entries}
+        if len(expected_ids) != len(expected_entries) or len(target_ids) != len(target_entries):
+            raise InvalidGalleryChangeError("A gallery snapshot contains duplicate entry IDs.")
+        async with self.store.lock():
+            current = await self.store.everything()
+            current_ids = {entry.id: entry for entry in current}
+            if len(current_ids) != len(current) or current_ids != expected_ids:
+                raise GalleryConflictError("The gallery changed after this history entry was recorded.")
+            await self.store.delete(current_ids)
+            try:
+                if target_entries:
+                    await self.store.write(e.model_copy(deep=True) for e in target_entries)
+                restored = await self.store.everything()
+                if {entry.id: entry for entry in restored} != target_ids:
+                    raise GalleryConflictError("The gallery could not be restored to the exact recorded state.")
+            except Exception:
+                await self.store.delete(target_ids)
+                await self.store.write(entry.model_copy(deep=True) for entry in current)
+                raise
+        return sorted((e.model_copy(deep=True) for e in target_entries), key=lambda e: e.id)
 
     # ------------------------------------------------------------ Changes by the user
 

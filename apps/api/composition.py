@@ -6,20 +6,26 @@ import os
 from pymongo.asynchronous.database import AsyncDatabase
 
 from mediatools.application import (
+    AuthService,
     BrowserService,
+    ContentMetadataService,
     DatabaseService,
     DiskLayoutService,
     FavoriteService,
     FolderFavoriteService,
+    GalleryHistoryService,
+    GalleryIssueService,
     GalleryService,
     GalleryTree,
     Libraries,
+    LibraryHealthService,
     LibraryService,
     LiveSettings,
     PlaylistService,
     SettingsService,
     TelemetryService,
 )
+from mediatools.application.editor import EditorService, build_editor_handlers
 from mediatools.application.folder_picker import FolderPicker
 from mediatools.application.media_jobs import (
     MediaJobDeps,
@@ -30,13 +36,19 @@ from mediatools.application.studio import StudioService, build_studio_handlers
 from mediatools.application.studio.ai import StudioAssistant
 from mediatools.application.uploads import UploadService
 from mediatools.index_db import (
+    ContentMetadataCollection,
     FavoriteCollection,
     FilterGraphCollection,
+    GalleryHistoryCollection,
+    GalleryIssueCollection,
     GalleryTreeCollection,
     LibraryCollection,
+    LibraryHealthCollection,
     MediaIndexDB,
     MediaJobCollection,
+    MongoAuthStore,
     PlaylistCollection,
+    ProjectCollection,
     SettingsCollection,
     TelemetryCollection,
 )
@@ -75,7 +87,13 @@ class Services:
     media_jobs: MediaJobService
     studio: StudioService
     studio_assistant: StudioAssistant
+    editor: EditorService
     telemetry: TelemetryService
+    gallery_history: GalleryHistoryService
+    gallery_issues: GalleryIssueService
+    library_health: LibraryHealthService
+    content_metadata: ContentMetadataService
+    auth: AuthService
     worker: JobWorker
 
 
@@ -97,6 +115,16 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
     await graphs.create_indexes()
     telemetry_store = TelemetryCollection.from_database(database)
     await telemetry_store.create_indexes()
+    history_store = GalleryHistoryCollection.from_database(database)
+    await history_store.create_indexes()
+    issue_store = GalleryIssueCollection.from_database(database)
+    await issue_store.create_indexes()
+    health_store = LibraryHealthCollection.from_database(database)
+    await health_store.create_indexes()
+    metadata_store = ContentMetadataCollection.from_database(database)
+    await metadata_store.create_indexes()
+    auth_store = MongoAuthStore.from_database(database)
+    await auth_store.create_indexes()
     library_store = LibraryCollection.from_database(database)
     await library_store.create_indexes()
     settings_store = SettingsCollection.from_database(database)
@@ -125,10 +153,11 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         records=records,
         tree=tree,
     )
+    catalog = FilterCatalog()
     studio = StudioService(
         libraries=libraries,
         settings=settings,
-        catalog=FilterCatalog(),
+        catalog=catalog,
         store=graphs,
         jobs=manager,
         records=records,
@@ -141,6 +170,19 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         videos=index.videos,
         favorites=favorites,
         favorite_folders=favorite_folders,
+    )
+    gallery_history = GalleryHistoryService(tree=tree, store=history_store)
+    gallery_issues = GalleryIssueService(tree=tree, store=issue_store)
+    content_metadata = ContentMetadataService(store=metadata_store)
+    library_health = LibraryHealthService(
+        tree=tree,
+        store=health_store,
+        issues=issue_store,
+        metadata=metadata_store,
+    )
+    auth = AuthService(
+        store=auth_store,
+        enforce=lambda: settings.values.auth_required,
     )
     return Services(
         settings=settings,
@@ -175,10 +217,26 @@ async def build_services(config: ServerConfig, database: AsyncDatabase) -> Servi
         media_jobs=media_jobs,
         studio=studio,
         studio_assistant=StudioAssistant(studio, settings),
+        editor=EditorService(
+            store=ProjectCollection.from_database(database),
+            tree=tree,
+            videos=index.videos,
+            gallery=gallery,
+            graphs=studio,
+            catalog=catalog,
+            libraries=libraries,
+            jobs=manager,
+            records=records,
+        ),
         telemetry=TelemetryService(libraries=libraries, store=telemetry_store),
+        gallery_history=gallery_history,
+        gallery_issues=gallery_issues,
+        library_health=library_health,
+        content_metadata=content_metadata,
+        auth=auth,
         worker=JobWorker(
             repo,
-            {**build_handlers(deps), **build_studio_handlers(deps)},
+            {**build_handlers(deps), **build_studio_handlers(deps), **build_editor_handlers(deps, catalog)},
             scope_id=manager.scope_id,
             logs=log_store,
             lease_seconds=settings.values.job_lease_seconds,

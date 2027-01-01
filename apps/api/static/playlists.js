@@ -157,6 +157,7 @@
         for (const id of ['playBtn', 'shufflePlayBtn']) $(id).disabled = !playable.length;
         $('sortSelect').disabled = items.length < 2;
         $('compileBtn').disabled = playable.length < 2 || playable.length > MAX_COMPILE;
+        $('projectBtn').disabled = !available().length || available().length > MAX_COMPILE;
         $('cleanBtn').hidden = !missing;
         $('cleanBtn').textContent = `Remove unavailable (${missing})`;
         renderPlayer();
@@ -350,6 +351,9 @@
 
     $('exportLink').href = `/api/playlists${base}/export.m3u8`;
 
+    $('projectBtn').addEventListener('click', () => ProjectDialog.open({
+        subject: playlist.name, name: playlist.name, paths: available().map(({ video }) => video.vid_path_rel),
+    }));
     $('compileBtn').addEventListener('click', async () => {
         const clips = available().map(({ hash, video }) => ({
             path: video.disk_path, hash, title: video.file_name, duration: video.duration, resolution: video.res_str, created: video.created,
@@ -364,6 +368,7 @@
     // ------------------------------------------------------------ Player
 
     const video = $('video');
+    VideoSeek.attach(video);
     const REPEAT = ['off', 'all', 'one'];
     const PROGRESS_KEY = `mediatools.playlist.progress.${playlistId}`;
     const player = {
@@ -557,6 +562,8 @@
         if (saved) play(saved.hash, saved.time);
     });
     $('prevBtn').addEventListener('click', () => step(-1));
+    $('back10Btn').addEventListener('click', () => VideoSeek.seekBy(video, -10));
+    $('forward10Btn').addEventListener('click', () => VideoSeek.seekBy(video, 10));
     $('nextBtn').addEventListener('click', () => step(1));
     $('closeBtn').addEventListener('click', closePlayer);
     $('shuffleBtn').addEventListener('click', () => setShuffle(!player.shuffle));

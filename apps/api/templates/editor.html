@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b0d12">
+    <title>Video editor · Media Gallery</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
+    <link href="/static/editor.css" rel="stylesheet">
+</head>
+<body class="ui editor">
+    <header class="ed-bar">
+        <a class="btn btn-ghost btn-sm" href="/editor" title="All projects"><i class="fas fa-chevron-left" aria-hidden="true"></i> Projects</a>
+        <input type="text" id="name" class="ed-name" aria-label="Project name" maxlength="120" autocomplete="off" spellcheck="false">
+        <span class="ed-saved" id="saved" role="status"></span>
+        <span class="ed-gap"></span>
+        <button type="button" class="btn-ghost btn-icon btn-sm" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo"><i class="fas fa-rotate-left" aria-hidden="true"></i></button>
+        <button type="button" class="btn-ghost btn-icon btn-sm" id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><i class="fas fa-rotate-right" aria-hidden="true"></i></button>
+        <button type="button" class="btn-ghost btn-sm" id="format" title="Size, frame rate and shape of the finished video"></button>
+        <button type="button" class="btn-ghost btn-icon btn-sm" id="help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><i class="fas fa-keyboard" aria-hidden="true"></i></button>
+        <button type="button" class="primary btn-sm" id="export"><i class="fas fa-film" aria-hidden="true"></i> Export video</button>
+    </header>
+
+    <main class="ed-main" id="main">
+        <section class="ed-library" id="library" aria-label="Library"></section>
+        <section class="ed-preview" aria-label="Preview">
+            <div class="ed-stage" id="stage">
+                <canvas id="screen"></canvas>
+                <div class="ed-stage-note" id="stageNote" hidden></div>
+                <div class="ed-empty" id="stageEmpty" hidden>
+                    <i class="fas fa-scissors" aria-hidden="true"></i>
+                    <h2>Pick a video to cut from</h2>
+                    <p>Click one in the library, mark the part you want with <kbd>I</kbd> and <kbd>O</kbd>, and press <kbd>Enter</kbd> to add it.</p>
+                </div>
+            </div>
+            <div class="ed-transport" id="transport"></div>
+        </section>
+        <aside class="ed-inspector" id="inspector" aria-label="Settings of the selection"></aside>
+        <section class="ed-trimmer" id="trimmer" aria-label="Clip"></section>
+        <section class="ed-timeline" id="timeline" aria-label="Timeline"></section>
+    </main>
+    <div class="ed-pool" id="pool" aria-hidden="true"></div>
+    <div class="empty-state ed-problem" id="problem" role="alert" hidden></div>
+
+    <script src="/static/picker.js"></script>
+    <script src="/static/jobspanel.js"></script>
+    <script src="/static/playlistdialog.js"></script>
+    <script type="module" src="/static/editor/main.js"></script>
+</body>
+</html>

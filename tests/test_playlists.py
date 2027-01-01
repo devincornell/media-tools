@@ -274,7 +274,10 @@ def test_playlist_api(service: PlaylistService, index: FakeIndex):
     assert client.post("/api/playlists", json={"name": "röad TRIP"}).status_code == 409
     assert client.post("/api/playlists", json={"name": "  "}).status_code == 422
     assert client.post(f"{url}/items", json={"paths": ["../etc"]}).status_code == 404
-    assert client.get(f"/playlists/{pid}").status_code == 200
+    page = client.get(f"/playlists/{pid}")
+    assert page.status_code == 200
+    assert "/static/video_seek.js" in page.text
+    assert 'id="back10Btn"' in page.text and 'id="forward10Btn"' in page.text
     assert client.delete(url).status_code == 204
     assert client.get(url).status_code == client.delete(url).status_code == 404
 

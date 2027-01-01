@@ -17,14 +17,21 @@ MAX_ITEMS = 25
 HIDDEN = "(hidden)"
 
 _DESCRIPTIONS = {
+    "auth_sessions": "Hashed opaque sessions for local users",
+    "auth_users": "Local users, roles, and password verifiers",
+    "content_metadata": "Notes, tags, chapters, ratings, and watch state by content hash",
     "favorite_folders": "Favorite folders",
     "favorites": "Favorite videos",
     "gallery_state": "Lock held while the gallery's structure is changed",
+    "gallery_history": "Exact before-and-after snapshots of gallery changes",
+    "gallery_history_snapshots": "Chunked snapshots used for safe gallery rollback",
+    "gallery_issues": "Persisted storage and duplicate conflict findings",
     "gallery_tree": "Where every file and folder is in the gallery, and which file on disk it is",
     "job_logs": "Log lines of jobs, kept for 30 days",
     "jobs": "Job queue and history",
     "libraries": "Libraries and their folders",
     "library_state": "One-time upgrades that were already done",
+    "library_health": "Historical storage and index health snapshots",
     "media_dir_index": "Every scanned folder on disk with its files",
     "media_jobs": "Parameters and results of media jobs",
     "playback_telemetry": "Playback events",
@@ -70,7 +77,15 @@ class DatabaseService:
         starts = {"$regex": f"^{re.escape(prefix)}"}
         query = {"$or": [{"_id": starts}, {"path_str": starts}]} if prefix else {}
         total = await source.count_documents(query) if query else await source.estimated_document_count()
-        secrets = SECRET_SETTINGS if collection == SETTINGS_COLLECTION else frozenset()
+        secrets = (
+            SECRET_SETTINGS
+            if collection == SETTINGS_COLLECTION
+            else {"password_hash", "password_salt"}
+            if collection == "auth_users"
+            else {"token_hash"}
+            if collection == "auth_sessions"
+            else frozenset()
+        )
         return DocumentPage(
             collection=collection,
             total=total,

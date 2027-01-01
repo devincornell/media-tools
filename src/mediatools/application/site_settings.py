@@ -75,6 +75,10 @@ class LiveSettings:
             return "settings"
         return "environment" if self._environment_gemini_api_key else None
 
+    @property
+    def auth_required(self) -> bool:
+        return self.values.auth_required
+
     async def worker_limits(self) -> tuple[int, float]:
         '''Current job concurrency and lease seconds.'''
         await self.refresh()
@@ -240,4 +244,5 @@ def _values(settings: SiteSettings) -> SettingsValues:
         flow_cache_path=str(settings.flow_cache_path),
         worker_concurrency=settings.worker_concurrency,
         job_lease_seconds=settings.job_lease_seconds,
+        auth_required=settings.auth_required,
     )

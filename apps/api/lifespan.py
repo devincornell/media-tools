@@ -46,7 +46,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.media_jobs = services.media_jobs
         app.state.studio = services.studio
         app.state.studio_assistant = services.studio_assistant
+        app.state.editor = services.editor
         app.state.telemetry = services.telemetry
+        app.state.gallery_history = services.gallery_history
+        app.state.gallery_issues = services.gallery_issues
+        app.state.library_health = services.library_health
+        app.state.content_metadata = services.content_metadata
+        app.state.auth = services.auth
         app.state.renderer = PageRenderer()
         if config.run_worker:
             worker_task = asyncio.create_task(services.worker.run(stop))

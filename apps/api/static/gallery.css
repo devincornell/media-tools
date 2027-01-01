@@ -531,7 +531,9 @@ body :is(.cp-overlay, .jf-overlay) { z-index: 2150; }
 .gallery-dialog-check strong { display: block; font-size: 14px; }
 .gallery-dialog-check small { display: block; margin-top: 3px; color: var(--text-2); line-height: 1.45; }
 .gallery-dialog-field { display: grid; grid-template-columns: 1fr 2fr; align-items: center; gap: var(--s-3); margin-top: var(--s-3); }
-.gallery-dialog-field select { width: 100%; }
+.gallery-dialog-field select, .gallery-dialog-field input, .gallery-dialog-field textarea { width: 100%; }
+.gallery-dialog-field textarea { resize: vertical; font: 12px/1.45 var(--mono); }
+.gallery-dialog-field small { grid-column: 2; color: var(--text-3); font-size: 12px; }
 .gallery-dialog-msg { min-height: 1.4em; margin-top: var(--s-3); font-size: 13px; color: var(--text-2); }
 .gallery-dialog-msg.error { color: var(--danger); }
 .transcripts-missing { margin-top: var(--s-3); font-size: 13px; }
@@ -733,6 +735,9 @@ body.reels-open { overflow: hidden; }
 .player-info { width: 100%; max-width: 1600px; margin-bottom: var(--s-4); padding-right: 108px; }
 .player-title { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .player-details { margin-top: 2px; color: var(--text-2); font-size: 14px; }
+.player-chapters { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+.chapter-btn { min-height: 30px; padding: 4px 9px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm); font-size: 12px; }
+.chapter-btn:hover { color: var(--text); border-color: var(--accent); }
 
 .player-main { display: flex; flex-direction: column; align-items: center; gap: var(--s-5); width: 100%; }
 

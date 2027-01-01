@@ -6,6 +6,7 @@
     <title>{{name}} — Reels</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="/static/video_seek.css" rel="stylesheet">
     <style>
         :root {
             --accent-primary: #4f5bf0;
@@ -350,6 +351,12 @@
                     </div>
 
                     <div class="reel-actions">
+                        <button class="reel-action-btn seek-btn" onclick="seekReel(event, this, -10)" title="Back 10 seconds" aria-label="Back 10 seconds">
+                            <i class="fas fa-rotate-left" aria-hidden="true"></i><small>10</small>
+                        </button>
+                        <button class="reel-action-btn seek-btn" onclick="seekReel(event, this, 10)" title="Forward 10 seconds" aria-label="Forward 10 seconds">
+                            <i class="fas fa-rotate-right" aria-hidden="true"></i><small>10</small>
+                        </button>
                         <button class="reel-action-btn reel-mute-btn" onclick="toggleMute(event)" title="Toggle sound">
                             <i class="fas fa-volume-mute"></i>
                         </button>
@@ -375,6 +382,7 @@
     {% endif %}
 
     <script src="/static/telemetry.js"></script>
+    <script src="/static/video_seek.js"></script>
     <script>
         let isMuted = localStorage.getItem('reelsMuted') !== 'false'; // default muted
         const items = Array.from(document.querySelectorAll('.reel-item'));
@@ -426,6 +434,12 @@
             video.currentTime = pct * video.duration;
         }
 
+        function seekReel(event, control, seconds) {
+            event.stopPropagation();
+            const item = control.closest('.reel-item');
+            VideoSeek.seekBy(ensureLoaded(item), seconds);
+        }
+
         function toggleInfo(event, btn) {
             event.stopPropagation();
             const item = btn.closest('.reel-item');
@@ -439,6 +453,7 @@
         items.forEach(item => {
             const video = item.querySelector('.reel-video');
             const fill = item.querySelector('.reel-progress-fill');
+            VideoSeek.attach(video);
 
             video.addEventListener('timeupdate', () => {
                 if (video.duration) {

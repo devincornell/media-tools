@@ -1,4 +1,24 @@
+from .auth import (
+    AuthStatus,
+    BootstrapRequest,
+    LoginRequest,
+    LoginView,
+    LogoutView,
+    Permission,
+    UserCreateRequest,
+    UserList,
+    UserRole,
+    UserView,
+)
 from .browser import FileEntry, FolderFiles, FolderNode, FolderTree
+from .content_metadata import (
+    ContentMetadata,
+    ContentMetadataPage,
+    ContentMetadataUpdate,
+    ContentWatchUpdate,
+    MediaChapter,
+    WatchState,
+)
 from .gallery import (
     CombinedTranscripts,
     DirectoryPage,
@@ -39,6 +59,24 @@ from .jobs import (
     ThumbnailsRequest,
     TranscribeRequest,
 )
+from .gallery_history import (
+    GalleryEntrySnapshot,
+    GalleryHistoryItem,
+    GalleryHistoryPage,
+    GalleryHistoryRecord,
+    GalleryRollbackResult,
+)
+from .gallery_issues import (
+    ConflictScanResult,
+    DuplicateGroup,
+    DuplicateResolveResult,
+    GalleryIssue,
+    GalleryIssueKind,
+    GalleryIssueList,
+    GalleryIssueState,
+    GalleryIssueResolveRequest,
+    DuplicateResolveRequest,
+)
 from .libraries import (
     LibraryAdded,
     LibraryAddRequest,
@@ -46,6 +84,7 @@ from .libraries import (
     LibraryRemoved,
     LibraryView,
 )
+from .library_health import HealthDashboard, LibraryHealth, StorageHealthSnapshot
 from .organize import (
     CreateFolderRequest,
     DiskDeletion,
@@ -102,9 +141,16 @@ from .telemetry import (
 
 __all__ = [
     "ApplyLayoutRequest",
+    "AuthStatus",
+    "BootstrapRequest",
     "CleanupRequest",
     "CollectionView",
     "CompilationRequest",
+    "ConflictScanResult",
+    "ContentMetadata",
+    "ContentMetadataPage",
+    "ContentMetadataUpdate",
+    "ContentWatchUpdate",
     "ConvertMp4Request",
     "CreateFolderRequest",
     "DatabaseView",
@@ -123,8 +169,19 @@ __all__ = [
     "FolderFiles",
     "FolderNode",
     "FolderTree",
+    "GalleryEntrySnapshot",
+    "GalleryHistoryItem",
     "GalleryFolder",
     "GalleryFolderListing",
+    "GalleryHistoryPage",
+    "GalleryHistoryRecord",
+    "GalleryIssue",
+    "GalleryIssueKind",
+    "GalleryIssueList",
+    "GalleryIssueState",
+    "GalleryIssueResolveRequest",
+    "DuplicateResolveRequest",
+    "GalleryRollbackResult",
     "GallerySubfolder",
     "ImageSummary",
     "ItemRename",
@@ -140,8 +197,17 @@ __all__ = [
     "LibraryList",
     "LibraryRemoved",
     "LibraryView",
+    "LibraryHealth",
+    "HealthDashboard",
+    "StorageHealthSnapshot",
+    "DuplicateGroup",
+    "DuplicateResolveResult",
+    "LoginRequest",
+    "LoginView",
+    "LogoutView",
     "MediaJobPage",
     "MediaJobView",
+    "MediaChapter",
     "MontageRequest",
     "MoveItemRequest",
     "MoveItemsRequest",
@@ -151,6 +217,7 @@ __all__ = [
     "OpticalFlowRequest",
     "PathList",
     "PathTelemetrySummary",
+    "Permission",
     "PlaylistAddRequest",
     "PlaylistAdded",
     "PlaylistCreateRequest",
@@ -187,6 +254,11 @@ __all__ = [
     "TelemetryPlayer",
     "ThumbnailsRequest",
     "TranscribeRequest",
+    "UserCreateRequest",
+    "UserList",
+    "UserRole",
+    "UserView",
     "VideoSummary",
     "VideoTelemetrySummary",
+    "WatchState",
 ]

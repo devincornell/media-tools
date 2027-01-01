@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Health and gallery conflicts · Media Gallery</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="/static/ui.css" rel="stylesheet">
+    <script src="/static/admin_embed.js"></script>
+    <link href="/static/admin_embed.css" rel="stylesheet">
+    <script src="/static/jobspanel.js"></script>
+    <style>
+        .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-3); }
+        .card { padding: var(--s-4); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-lg); }
+        .card b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+        .card span { color: var(--text-3); font-size: 13px; }
+        .danger b { color: var(--danger); }
+        .bar { height: 7px; margin-top: var(--s-2); overflow: hidden; background: var(--surface-3); border-radius: 99px; }
+        .bar i { display: block; height: 100%; background: var(--accent); }
+        .panel + .panel { margin-top: var(--s-4); }
+        .head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+        .scroll { max-height: 29rem; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { padding: var(--s-3); text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+        th { position: sticky; top: 0; z-index: 1; color: var(--text-3); background: var(--surface); }
+        td.num, th.num { text-align: right; white-space: nowrap; }
+        td.action { text-align: right; white-space: nowrap; }
+        .path { font: 12px var(--mono); overflow-wrap: anywhere; }
+        .badge.ignored { color: var(--text-2); background: var(--surface-3); }
+        #message { min-height: 1.5em; }
+        #message.error { color: var(--danger); }
+        #message.ok { color: var(--success); }
+        .duplicate { padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); }
+        .duplicate + .duplicate { margin-top: var(--s-3); }
+        .duplicate label { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) 0; }
+        .duplicate code { overflow-wrap: anywhere; }
+    </style>
+</head>
+<body class="ui">
+<main class="page">
+    <div class="page-head"><div><h1>Health and gallery conflicts</h1><p class="page-sub">Inspect storage, reconcile the index, review duplicates, and roll back gallery changes.</p></div></div>
+    <div id="message" role="status"></div>
+
+    <section class="panel">
+        <div class="head"><h2><i class="fas fa-heart-pulse"></i> Storage health</h2><button id="refresh" type="button"><i class="fas fa-rotate"></i> Refresh snapshot</button></div>
+        <div id="healthCards" class="cards"></div>
+        <div class="scroll" style="margin-top: var(--s-4)"><table><thead><tr><th>Library</th><th>Status</th><th class="num">Files</th><th class="num">Indexed</th><th class="num">Missing</th><th class="num">Removed</th><th class="num">Issues</th><th>Space</th></tr></thead><tbody id="libraries"></tbody></table></div>
+    </section>
+
+    <section class="panel">
+        <div class="head"><h2><i class="fas fa-triangle-exclamation"></i> Needs attention</h2><button id="scan" type="button" class="primary"><i class="fas fa-magnifying-glass"></i> Scan now</button></div>
+        <p class="muted">Active findings are persisted across restarts. Ignored findings stay ignored until they change or are resolved manually.</p>
+        <div class="scroll" style="margin-top: var(--s-3)"><table><thead><tr><th>Issue</th><th>Evidence</th><th>State</th><th></th></tr></thead><tbody id="issues"></tbody></table></div>
+    </section>
+
+    <section class="panel">
+        <h2><i class="fas fa-copy"></i> Duplicate management</h2>
+        <p class="muted">Choose the one gallery entry to retain. Other entries become removable-from-index items; no disk file is deleted.</p>
+        <div id="duplicates"></div>
+    </section>
+
+    <section class="panel">
+        <div class="head"><h2><i class="fas fa-clock-rotate-left"></i> Gallery history</h2><button id="reloadHistory" type="button">Reload</button></div>
+        <p class="muted">Rollback is allowed only while the complete gallery still matches the state immediately after that event.</p>
+        <div class="scroll" style="margin-top: var(--s-3)"><table><thead><tr><th>Change</th><th>By</th><th>When</th><th class="num">Entries</th><th></th></tr></thead><tbody id="history"></tbody></table></div>
+    </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const node = (tag, attrs = {}, ...children) => {
+    const result = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+        if (key === 'class') result.className = value;
+        else if (key.startsWith('on')) result.addEventListener(key.slice(2), value);
+        else result[key] = value;
+    }
+    result.append(...children.filter(value => value != null));
+    return result;
+};
+const size = bytes => {
+    if (bytes == null) return '—';
+    const units = ['B','KB','MB','GB','TB','PB']; let i = 0, value = bytes;
+    while (value >= 1000 && i < units.length - 1) { value /= 1000; i++; }
+    return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${units[i]}`;
+};
+const date = value => new Date(value).toLocaleString();
+const show = (kind, message) => { $('message').className = kind; $('message').textContent = message; };
+async function api(path, method = 'GET', body) {
+    const response = await fetch(path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.detail || `HTTP ${response.status}`);
+    return data;
+}
+async function loadHealth(refresh = false) {
+    const data = await api(`/api/health?refresh=${refresh ? 'true' : 'false'}`);
+    const s = data.snapshot;
+    const cards = [
+        ['Available libraries', `${s.available_libraries}/${s.library_count}`],
+        ['Indexed media', size(s.indexed_bytes)],
+        ['Missing', s.missing_count],
+        ['Removed from gallery', s.removed_count],
+        ['Active issues', data.active_issues],
+        ['Duplicate groups', data.duplicate_groups],
+        ['Files with metadata', data.metadata_entries],
+    ];
+    $('healthCards').replaceChildren(...cards.map(([label, value], index) =>
+        node('div', { class: `card ${index >= 4 && Number(value) ? 'danger' : ''}` }, node('b', {}, value), node('span', {}, label))));
+    $('libraries').replaceChildren(...s.libraries.map(library => {
+        const pct = library.total_bytes ? Math.max(0, Math.min(100, library.used_bytes * 100 / library.total_bytes)) : 0;
+        const capacity = library.total_bytes == null ? 'Unavailable' : `${size(library.free_bytes)} free of ${size(library.total_bytes)}`;
+        return node('tr', {},
+            node('td', {}, node('strong', {}, library.name), node('div', { class: 'path' }, library.path)),
+            node('td', {}, library.available ? 'Available' : 'Unavailable'),
+            node('td', { class: 'num' }, library.file_count.toLocaleString()),
+            node('td', { class: 'num' }, size(library.indexed_bytes)),
+            node('td', { class: 'num' }, library.missing_count.toLocaleString()),
+            node('td', { class: 'num' }, library.removed_count.toLocaleString()),
+            node('td', { class: 'num' }, library.active_issue_count.toLocaleString()),
+            node('td', {}, capacity, node('div', { class: 'bar' }, node('i', { style: `width:${pct}%` }))));
+    }));
+}
+async function loadIssues() {
+    const data = await api('/api/gallery/issues?limit=5000');
+    const actionable = (issue, label, action) => node('button', { type: 'button', class: label === 'Ignore' ? '' : 'primary', onclick: async event => {
+        event.currentTarget.disabled = true;
+        try { await action(); await Promise.all([loadIssues(), loadDuplicates(), loadHealth()]); }
+        catch (error) { show('error', error.message); event.currentTarget.disabled = false; }
+    } }, label);
+    $('issues').replaceChildren(...(data.items.length ? data.items.map(issue => {
+        const library = issue.paths[0]?.split('/')[0];
+        const actions = issue.state === 'resolved' ? [] : [
+            issue.state === 'active'
+                ? actionable(issue, 'Ignore', () => api(`/api/gallery/issues/${issue.id}/ignore`, 'POST'))
+                : null,
+            ' ',
+            ['missing', 'unindexed', 'unavailable'].includes(issue.kind) && library
+                ? actionable(issue, 'Rescan', async () => {
+                    const job = await api('/api/jobs/reindex', 'POST', { path: library });
+                    JobsPanel.watch([job.job_id]);
+                    show('ok', `Queued a rescan of ${library}.`);
+                })
+                : null,
+            ' ',
+            actionable(issue, 'Resolve', () => api(`/api/gallery/issues/${issue.id}/resolve`, 'POST', { resolution: 'Resolved after manual review.' })),
+        ];
+        return node('tr', {},
+            node('td', {}, node('strong', {}, issue.kind), node('div', { class: 'muted' }, issue.summary)),
+            node('td', {}, ...issue.paths.slice(0, 5).map(path => node('div', { class: 'path' }, path)), issue.paths.length > 5 ? node('div', { class: 'hint' }, `+${issue.paths.length - 5} more`) : null),
+            node('td', {}, node('span', { class: `badge ${issue.state}` }, issue.state)),
+            node('td', { class: 'action' }, ...actions));
+    }) : [node('tr', {}, node('td', { colspan: '4', class: 'muted' }, 'No persisted conflicts. Run a scan after files or index state changes.'))]));
+}
+async function loadDuplicates() {
+    const scan = await api('/api/gallery/issues?state=active&limit=5000');
+    const groups = scan.items.filter(issue => issue.kind === 'duplicate');
+    $('duplicates').replaceChildren(...(groups.length ? groups.map(issue => {
+        const name = `keep-${issue.id}`;
+        const group = node('div', { class: 'duplicate' }, node('strong', {}, `Same content appears ${issue.entry_ids.length} times · ${size(issue.wasted_bytes)} removable`),
+            node('div', { class: 'hint' }, issue.content_hash));
+        issue.entry_ids.forEach((entryId, index) => group.append(node('label', {},
+            node('input', { type: 'radio', name, value: entryId, checked: index === 0 }),
+            node('code', {}, issue.paths[index] || entryId))));
+        group.append(node('button', { type: 'button', class: 'primary', onclick: async event => {
+            const keep = group.querySelector('input:checked')?.value;
+            if (!keep || !confirm(`Keep ${issue.paths[issue.entry_ids.indexOf(keep)]} in the gallery and remove the other entries from the index? Files stay on disk.`)) return;
+            event.currentTarget.disabled = true;
+            try {
+                await api(`/api/gallery/duplicates/${issue.id}/resolve`, 'POST', { keep_entry_id: keep });
+                show('ok', 'Duplicate entries removed from the gallery. The files are still on disk.');
+                await Promise.all([loadIssues(), loadDuplicates(), loadHistory(), loadHealth(true)]);
+            } catch (error) { show('error', error.message); event.currentTarget.disabled = false; }
+        } }, 'Keep selected'));
+        return group;
+    }) : [node('p', { class: 'muted' }, 'No active duplicate groups.')]));
+}
+async function loadHistory() {
+    const page = await api('/api/gallery/history?limit=250');
+    $('history').replaceChildren(...(page.items.length ? page.items.map(event => node('tr', {},
+        node('td', {}, node('strong', {}, event.action), node('div', { class: 'muted' }, event.description || event.before?.map(item => item.path).join(', '))),
+        node('td', {}, event.actor),
+        node('td', {}, date(event.created_at), event.rolled_back_at ? node('div', { class: 'hint' }, `Rolled back ${date(event.rolled_back_at)}`) : null),
+        node('td', { class: 'num' }, event.entry_count.toLocaleString()),
+        node('td', { class: 'action' }, event.rolled_back_at ? null : node('button', { type: 'button', class: 'btn-danger', onclick: async click => {
+            if (!confirm('Restore the exact complete gallery state from before this change? This will fail safely if anything changed afterward.')) return;
+            click.currentTarget.disabled = true;
+            try { await api(`/api/gallery/history/${event.id}/rollback`, 'POST'); show('ok', 'Gallery state rolled back. No disk files were changed.'); await Promise.all([loadHistory(), loadHealth(true)]); }
+            catch (error) { show('error', error.message); click.currentTarget.disabled = false; }
+        } }, 'Rollback')))) : [node('tr', {}, node('td', { colspan: '5', class: 'muted' }, 'No gallery changes have been recorded yet.'))]));
+}
+$('refresh').addEventListener('click', async () => { try { await loadHealth(true); show('ok', 'Health snapshot refreshed.'); } catch (error) { show('error', error.message); } });
+$('scan').addEventListener('click', async event => {
+    event.currentTarget.disabled = true;
+    try { const result = await api('/api/gallery/issues/scan', 'POST'); show('ok', `Scanned ${result.scanned_entries.toLocaleString()} entries; ${result.active} active issue(s).`); await Promise.all([loadIssues(), loadDuplicates(), loadHealth(true)]); }
+    catch (error) { show('error', error.message); }
+    finally { event.currentTarget.disabled = false; }
+});
+$('reloadHistory').addEventListener('click', () => loadHistory().catch(error => show('error', error.message)));
+Promise.all([loadHealth(), loadIssues(), loadDuplicates(), loadHistory()]).catch(error => show('error', error.message));
+JobsPanel.mount();
+</script>
+</body>
+</html>

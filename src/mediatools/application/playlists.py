@@ -223,15 +223,7 @@ class PlaylistService:
 
     async def _locate(self, items: Collection[PlaylistItemRecord]) -> dict[str, GalleryEntry]:
         '''Where each item's video is now, by the item's hash. Unavailable videos are left out.'''
-        at_path = await self.tree.videos({i.path for i in items})
-        found = {i.hash: at_path[i.path] for i in items if i.path in at_path and at_path[i.path].hash == i.hash}
-        if missing := {i.hash for i in items} - found.keys():
-            for file in sorted(await self.tree.videos_by_hash(missing), key=lambda f: f.path):
-                found.setdefault(_hash_of(file), file)
-            for item in items:
-                if item.hash not in found and item.path in at_path:
-                    found[item.hash] = at_path[item.path]
-        return found
+        return await self.tree.locate_videos((i.hash, i.path) for i in items)
 
     async def _follow(self, record: PlaylistRecord, files: dict[str, GalleryEntry]) -> PlaylistRecord:
         '''Remember the current hash and path of videos that were moved or changed since the playlist was last read.'''

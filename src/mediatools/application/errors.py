@@ -70,6 +70,18 @@ class PlaylistTooLongError(GalleryError):
     '''The change would put too many videos in the playlist.'''
 
 
+class ProjectNotFoundError(GalleryError):
+    '''No video project with this ID.'''
+
+
+class ProjectConflictError(GalleryError):
+    '''The video project was changed since it was loaded.'''
+
+
+class InvalidProjectError(GalleryError):
+    '''A video project, or an effect in it, can't be used like this.'''
+
+
 class StudioAIUnavailableError(GalleryError):
     '''The ffstudio assistant is disabled because there is no Gemini API key.'''
 
@@ -112,3 +124,35 @@ class UploadStorageFullError(UploadError):
     '''The disk is full.'''
 
     status_code = 507
+
+
+class AuthError(Exception):
+    '''Base class for local authentication use-case errors.'''
+
+
+class AuthNotConfiguredError(AuthError):
+    '''The authentication backend was not configured.'''
+
+
+class AuthSetupCompleteError(AuthError):
+    '''The first local administrator has already been created.'''
+
+
+class InvalidCredentialsError(AuthError):
+    '''A username/password pair or session is not valid.'''
+
+
+class AuthenticationRequiredError(AuthError):
+    '''An authenticated user is required.'''
+
+
+class PermissionDeniedError(AuthError):
+    '''The authenticated user does not have the required permission.'''
+
+
+class UserConflictError(AuthError):
+    '''A username is already in use.'''
+
+
+class UserNotFoundError(AuthError):
+    '''No local user has this identifier.'''

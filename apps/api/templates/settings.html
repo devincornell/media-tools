@@ -75,6 +75,7 @@
         <nav class="appnav" aria-label="Primary">
             <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
             <a href="/playlists" title="Browse and play your playlists"><i class="fas fa-circle-play" aria-hidden="true"></i><span class="label">Playlists</span></a>
+            <a href="/editor" title="Cut videos together with music"><i class="fas fa-scissors" aria-hidden="true"></i><span class="label">Editor</span></a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
             <a class="nav-backend" href="/jobs" title="Background jobs on this server"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
             <a href="/admin" aria-current="page" title="Manage the media server"><i class="fas fa-toolbox" aria-hidden="true"></i><span class="label">Admin</span></a>
@@ -100,6 +101,7 @@
         </section>
         <section>
             <h2>Monitoring</h2>
+            <a href="#insights"><i class="fas fa-heart-pulse" aria-hidden="true"></i> Health &amp; conflicts</a>
             <a href="#telemetry"><i class="fas fa-chart-line" aria-hidden="true"></i> Telemetry</a>
         </section>
         <section>
@@ -107,6 +109,7 @@
             <a href="#gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i> Gallery &amp; thumbnails</a>
             <a href="#worker"><i class="fas fa-gears" aria-hidden="true"></i> Worker</a>
             <a href="#ai"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i> AI assistant</a>
+            <a href="#security"><i class="fas fa-user-shield" aria-hidden="true"></i> Users &amp; access</a>
             <a href="#database"><i class="fas fa-database" aria-hidden="true"></i> Database</a>
         </section>
     </nav>
@@ -241,6 +244,12 @@
     </div>
     <div data-tab="telemetry" class="hidden">
         <iframe class="admin-embed-frame" data-frame="/telemetry?embed=admin" title="Playback telemetry"></iframe>
+    </div>
+    <div data-tab="insights" class="hidden">
+        <iframe class="admin-embed-frame" data-frame="/insights?embed=admin" title="Storage health, conflicts, duplicates, and gallery history"></iframe>
+    </div>
+    <div data-tab="security" class="hidden">
+        <iframe class="admin-embed-frame" data-frame="/security?embed=admin" title="Local users and access control"></iframe>
     </div>
 
     <div data-tab="database" class="hidden">
@@ -426,6 +435,7 @@ const toText = (value) => Array.isArray(value) ? value.join('\n') : String(value
 // What to send for an input: null (the default) when it is empty or equals the default.
 function readInput(input) {
     const name = input.dataset.setting, fallback = current.defaults[name], text = input.value.trim();
+    if (input.type === 'checkbox') return input.checked === Boolean(fallback) ? null : input.checked;
     if (!text || lines(text).join('\n') === toText(fallback)) return null;
     return Array.isArray(fallback) ? lines(text) : typeof fallback === 'number' ? Number(text) : text;
 }
@@ -433,7 +443,8 @@ function readInput(input) {
 function fillForm(form) {
     for (const input of form.querySelectorAll('[data-setting]')) {
         const name = input.dataset.setting, value = current.values[name], fallback = current.defaults[name];
-        input.value = toText(value);
+        if (input.type === 'checkbox') input.checked = Boolean(value);
+        else input.value = toText(value);
         if (toText(fallback)) input.placeholder = toText(fallback);
         const box = input.closest('.setting');
         box.querySelectorAll('.warn, .reset').forEach(n => n.remove());
@@ -454,7 +465,10 @@ async function saveForm(event) {
     try {
         const body = {};
         for (const input of form.querySelectorAll('[data-setting]')) {
-            if (input.value !== toText(current.values[input.dataset.setting])) body[input.dataset.setting] = readInput(input);
+            const changed = input.type === 'checkbox'
+                ? input.checked !== Boolean(current.values[input.dataset.setting])
+                : input.value !== toText(current.values[input.dataset.setting]);
+            if (changed) body[input.dataset.setting] = readInput(input);
         }
         if (!Object.keys(body).length) { show('ok', 'Nothing to save.'); return; }
         current = await api('/api/settings', 'PATCH', body);

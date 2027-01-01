@@ -10,6 +10,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="/static/ui.css" rel="stylesheet">
     <link href="/static/playlists.css" rel="stylesheet">
+    <link href="/static/video_seek.css" rel="stylesheet">
 </head>
 <body class="ui">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -21,6 +22,7 @@
         <nav class="appnav" aria-label="Primary">
             <a href="/page/" title="Gallery"><i class="fas fa-table-cells-large" aria-hidden="true"></i><span class="label">Gallery</span></a>
             <a href="/playlists" aria-current="page" title="Browse and play your playlists"><i class="fas fa-circle-play" aria-hidden="true"></i><span class="label">Playlists</span></a>
+            <a href="/editor" title="Cut videos together with music"><i class="fas fa-scissors" aria-hidden="true"></i><span class="label">Editor</span></a>
             <a href="/studio" title="Build and run ffmpeg filtergraphs"><i class="fas fa-diagram-project" aria-hidden="true"></i><span class="label">ffstudio</span></a>
             <a class="nav-backend" href="/jobs" title="Background jobs on this server"><i class="fas fa-list-check" aria-hidden="true"></i><span class="label">Jobs</span></a>
             <a href="/admin" title="Manage the media server"><i class="fas fa-toolbox" aria-hidden="true"></i><span class="label">Admin</span></a>
@@ -77,6 +79,7 @@
                 <button type="button" class="small" id="editBtn"><i class="fas fa-pen" aria-hidden="true"></i> Edit details</button>
                 <button type="button" class="small" id="duplicateBtn"><i class="fas fa-copy" aria-hidden="true"></i> Duplicate</button>
                 <button type="button" class="small" id="compileBtn" title="Join the videos into one file, in this order"><i class="fas fa-film" aria-hidden="true"></i> Compile into one video…</button>
+                <button type="button" class="small" id="projectBtn" title="Cut these videos together in the video editor"><i class="fas fa-scissors" aria-hidden="true"></i> Edit in a project…</button>
                 <a class="btn btn-sm" id="exportLink" download title="M3U file that streams from this server, for players such as VLC"><i class="fas fa-file-export" aria-hidden="true"></i> Export M3U</a>
                 <button type="button" class="small" id="cleanBtn" hidden></button>
                 <button type="button" class="small btn-danger" id="deleteBtn"><i class="fas fa-trash" aria-hidden="true"></i> Delete playlist</button>
@@ -92,6 +95,8 @@
                         </div>
                         <div class="pl-controls">
                             <button type="button" class="btn-icon" id="prevBtn" title="Previous (P)" aria-label="Previous video"><i class="fas fa-backward-step" aria-hidden="true"></i></button>
+                            <button type="button" class="btn-icon seek-btn" id="back10Btn" title="Back 10 seconds" aria-label="Back 10 seconds"><i class="fas fa-rotate-left" aria-hidden="true"></i><small>10</small></button>
+                            <button type="button" class="btn-icon seek-btn" id="forward10Btn" title="Forward 10 seconds" aria-label="Forward 10 seconds"><i class="fas fa-rotate-right" aria-hidden="true"></i><small>10</small></button>
                             <button type="button" class="btn-icon" id="nextBtn" title="Next (N)" aria-label="Next video"><i class="fas fa-forward-step" aria-hidden="true"></i></button>
                             <button type="button" class="btn-icon pl-mode" id="shuffleBtn"><i class="fas fa-shuffle" aria-hidden="true"></i></button>
                             <button type="button" class="btn-icon pl-mode" id="repeatBtn"><i class="fas fa-repeat" aria-hidden="true"></i><span class="pl-one" aria-hidden="true">1</span></button>
@@ -139,7 +144,9 @@
     <script src="/static/clipform.js"></script>
     <script src="/static/jobspanel.js"></script>
     <script src="/static/telemetry.js"></script>
+    <script src="/static/video_seek.js"></script>
     <script src="/static/playlistdialog.js"></script>
+    <script src="/static/projectdialog.js"></script>
     <script src="/static/playlists.js"></script>
 </body>
 </html>

@@ -15,7 +15,7 @@ window.JobsPanel = (function () {
     const KIND_LABEL = {
         reindex: 'Rescan', thumbnails: 'Thumbnails', cleanup: 'Cleanup', convert_mp4: 'Convert', move: 'Move + rescan',
         move_item: 'Move', delete_item: 'Delete', montage: 'Montage', compilation: 'Compilation',
-        optical_flow: 'Particle simulation', transcribe: 'Transcribe', apply_layout: 'Apply to disk', studio: 'ffstudio render',
+        optical_flow: 'Particle simulation', transcribe: 'Transcribe', apply_layout: 'Apply to disk', studio: 'ffstudio render', project: 'Video project',
     };
     const ACTIVE = new Set(['queued', 'running']);
     const watched = new Set();
@@ -45,6 +45,7 @@ window.JobsPanel = (function () {
                 return `${p.path} \u2192 ${p.merge_into_dest ? `${p.dest} (merged)` : p.dest === '.' ? name : `${p.dest}/${name}`}`;
             }
             case 'delete_item': return p.path;
+            case 'project': return `${p.project_name} \u2192 ${p.output}`;
             case 'optical_flow': return p.video;
             case 'transcribe': return p.directory || p.video;
             case 'apply_layout': return p.library || 'All libraries';

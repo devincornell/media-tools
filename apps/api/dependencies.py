@@ -1,29 +1,36 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Never, TypeVar
 
 from fastapi import Depends, Request
 
 from mediatools.application import (
+    AuthService,
     BrowserService,
+    ContentMetadataService,
     DatabaseService,
     FavoriteService,
     FolderFavoriteService,
+    GalleryHistoryService,
+    GalleryIssueService,
     GalleryService,
+    LibraryHealthService,
     LibraryService,
     PlaylistService,
     SettingsService,
     TelemetryService,
 )
 from mediatools.application.disk_layout import DiskLayoutService
+from mediatools.application.editor import EditorService
 from mediatools.application.folder_picker import FolderPicker
 from mediatools.application.gallery_tree import GalleryTree
 from mediatools.application.media_jobs import MediaJobService
 from mediatools.application.studio import StudioService
 from mediatools.application.studio.ai import StudioAIService
 from mediatools.application.uploads import UploadService
-from mediatools.contracts import JobConfigView
+from mediatools.contracts import GalleryHistoryPage, JobConfigView
 from mediatools.jobs import JobManager
 
 from .rendering import PageRenderer
@@ -112,8 +119,32 @@ def get_studio_ai(request: Request) -> StudioAIService:
     return request.app.state.studio_assistant.current()
 
 
+def get_editor(request: Request) -> EditorService:
+    return request.app.state.editor
+
+
 def get_telemetry(request: Request) -> TelemetryService:
     return request.app.state.telemetry
+
+
+def get_gallery_history(request: Request) -> GalleryHistoryService | _NoGalleryHistory:
+    return getattr(request.app.state, "gallery_history", _NO_GALLERY_HISTORY)
+
+
+def get_gallery_issues(request: Request) -> GalleryIssueService:
+    return request.app.state.gallery_issues
+
+
+def get_library_health(request: Request) -> LibraryHealthService:
+    return request.app.state.library_health
+
+
+def get_content_metadata(request: Request) -> ContentMetadataService:
+    return request.app.state.content_metadata
+
+
+def get_auth(request: Request) -> AuthService:
+    return request.app.state.auth
 
 
 GalleryDep = Annotated[GalleryService, Depends(get_gallery)]
@@ -134,4 +165,33 @@ MediaJobsDep = Annotated[MediaJobService, Depends(get_media_jobs)]
 JobConfigDep = Annotated[JobConfigView, Depends(get_job_config)]
 StudioDep = Annotated[StudioService, Depends(get_studio)]
 StudioAIDep = Annotated[StudioAIService, Depends(get_studio_ai)]
+EditorDep = Annotated[EditorService, Depends(get_editor)]
 TelemetryDep = Annotated[TelemetryService, Depends(get_telemetry)]
+Result = TypeVar("Result")
+
+
+class _NoGalleryHistory:
+    async def record_change(
+        self,
+        action: str,
+        change: Callable[[], Awaitable[Result]],
+        description: str = "",
+        **actor: object,
+    ) -> tuple[Result, None]:
+        return await change(), None
+
+    async def history(self, limit: int = 100, offset: int = 0) -> GalleryHistoryPage:
+        return GalleryHistoryPage(items=[], total=0)
+
+    async def rollback(self, history_id: str) -> Never:
+        raise RuntimeError("Gallery history is unavailable because the application is not fully started.")
+
+
+_NO_GALLERY_HISTORY = _NoGalleryHistory()
+GalleryHistoryDep = Annotated[
+    GalleryHistoryService | _NoGalleryHistory, Depends(get_gallery_history)
+]
+GalleryIssuesDep = Annotated[GalleryIssueService, Depends(get_gallery_issues)]
+LibraryHealthDep = Annotated[LibraryHealthService, Depends(get_library_health)]
+ContentMetadataDep = Annotated[ContentMetadataService, Depends(get_content_metadata)]
+AuthDep = Annotated[AuthService, Depends(get_auth)]

@@ -45,3 +45,23 @@ from . import util
 #    VideoFileIndex,
 #)
 from .index_db import *
+from .contracts.auth import (
+    AuthStatus,
+    BootstrapRequest,
+    LoginRequest,
+    LoginView,
+    LogoutView,
+    Permission,
+    UserCreateRequest,
+    UserList,
+    UserRole,
+    UserView,
+)
+from .application.auth import (
+    AuthService,
+    AuthStore,
+    AuthenticationService,
+    has_permission,
+    require_permission,
+    role_allows,
+)

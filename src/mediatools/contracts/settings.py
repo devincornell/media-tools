@@ -31,6 +31,7 @@ class SettingsValues(_Contract):
     flow_cache_path: Annotated[str, Field(description="Folder used when particle-simulation jobs are configured to keep computed flow.")]
     worker_concurrency: Annotated[int, Field(description="Jobs that one worker runs at once.")]
     job_lease_seconds: Annotated[float, Field(description="Seconds without a sign of life after which another worker may resume a job.")]
+    auth_required: Annotated[bool, Field(description="Whether all non-login requests require a valid local-user session.")]
 
 
 class SettingsUpdate(_Contract):
@@ -47,6 +48,7 @@ class SettingsUpdate(_Contract):
     worker_concurrency: Annotated[WorkerConcurrency | None, Field(description="Jobs that one worker runs at once.")] = None
     job_lease_seconds: Annotated[JobLeaseSeconds | None, Field(description="Seconds.")] = None
     gemini_api_key: Annotated[SecretStr | None, Field(max_length=500, description="Stored in the database and never returned.")] = None
+    auth_required: Annotated[bool | None, Field(description="Require local-user sessions. Create an administrator before enabling it.")] = None
 
 
 class ServerInfo(_Contract):

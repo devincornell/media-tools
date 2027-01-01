@@ -46,6 +46,7 @@ from ...video.ffmpeg.filtergraph import (
     FilterGraphDoc,
     FilterNode,
     FilterSpec,
+    GraphNode,
     GraphRef,
     Issue,
     compile_graph,
@@ -206,6 +207,11 @@ class StudioService:
                 refs[gid] = GraphRef(name=rec.name, doc=sub)
                 todo |= referenced_graph_ids(sub) - refs.keys()
         return refs
+
+    async def graph_refs(self, graph_ids: typing.Collection[str]) -> dict[str, GraphRef]:
+        '''Saved graphs, along with the ones they embed. Unknown IDs are left out.'''
+        nodes = [GraphNode(id=f"g{i}", graph_id=graph_id) for i, graph_id in enumerate(graph_ids)]
+        return await self._load_refs(FilterGraphDoc(nodes=[*nodes]))
 
     # ------------------------------------------------------------------ library
 
