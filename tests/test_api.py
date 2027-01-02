@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -205,6 +206,10 @@ def gallery(media_root: Path, dirs: FakeDirs, favorites: FakeFavorites, folder_f
         VideoIndexDoc(path_str=str(root / name), file_hash=h, probe=_probe(root / name, dur), stat=stat(root / name))
         for name, (h, dur) in vids.items()
     ]
+    beach = root / "trip" / "beach.mp4"
+    video_docs.append(VideoIndexDoc(
+        path_str=str(beach), file_hash="hash_beach", probe=_probe(beach, 7.5), stat=stat(beach),
+    ))
     libraries = Libraries.of(media=root)
     return GalleryService(
         libraries=libraries,
@@ -293,6 +298,8 @@ def test_directory_page_splits_videos_and_clips(gallery: GalleryService):
     assert page.subpages[0].num_vids == 1
     assert page.subpages[0].num_imgs == 0
     assert page.subpages[0].num_other == 0
+    assert page.subpages[0].total_size == 5
+    assert page.subpages[0].total_duration == 7.5
 
 
 def test_directory_page_can_flatten_all_descendants(
@@ -362,13 +369,19 @@ def test_subdirectory_summary_counts_files_recursively(tmp_path: Path):
         libraries=libraries,
         settings=LiveSettings(SiteSettings(thumb_path=tmp_path / "thumbs")),
         tree=filled_tree(libraries, [root_doc, child_doc, grandchild_doc]),
-        videos=FakeVideos([]),
+        videos=FakeVideos([VideoIndexDoc(
+            path_str=str(grandchild / "video.mp4"),
+            file_hash="nested-video",
+            probe=_probe(grandchild / "video.mp4", 12.5),
+            stat=FileStatResult.read_from_path(grandchild / "video.mp4"),
+        )]),
         favorites=FakeFavorites(),
         favorite_folders=FakeFavorites(),
     )
 
     summary = asyncio.run(service.directory_page("library")).subpages[0]
     assert (summary.num_vids, summary.num_imgs, summary.num_other) == (1, 1, 1)
+    assert (summary.total_size, summary.total_duration) == (15, 12.5)
 
 
 def test_directory_page_not_indexed(gallery: GalleryService):
@@ -426,6 +439,26 @@ def test_html_pages_render(client: TestClient, url: str):
     r = client.get(url)
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
+
+
+def test_video_players_offer_the_same_playback_speed_steps(client: TestClient):
+    expected = ["0.015625", "0.03125", "0.0625", "0.125", "0.25", "0.5", "1", "1.5", "2", "3", "4", "5", "8", "10"]
+    for url in ("/page/media", "/playlists"):
+        html = client.get(url).text
+        select = html.split('id="speedSelect"', 1)[1].split("</select>", 1)[0]
+        assert re.findall(r'<option value="([^"]+)"', select) == expected
+
+
+def test_gallery_cards_carry_what_the_timeline_places_them_by(client: TestClient, gallery: GalleryService):
+    html = client.get("/page/media").text
+    assert 'id="timelineView"' in html and 'data-mode="timeline"' in html and "/static/timeline.js" in html
+    # A creation time without a zone is UTC, whatever the time zone of the server.
+    assert html.count('data-created-ts="1714566600.0"') == 2
+    assert 'data-video-duration="120.0"' in html
+    assert 'data-total-duration="7.5" data-total-size="5"' in html
+
+    gallery.videos.docs["hash_long"].probe.tags.pop("creation_time")  # type: ignore[attr-defined]
+    assert 'data-created-ts=""' in client.get("/page/media").text
 
 
 @pytest.mark.parametrize("url", ["/admin", "/browse", "/jobs", "/studio", "/telemetry", "/upload"])

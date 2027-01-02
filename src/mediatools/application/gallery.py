@@ -301,9 +301,15 @@ class GalleryService:
     async def _subpages(self, folders: dict[str, list[GalleryEntry]]) -> list[SubdirectorySummary]:
         '''Summaries of folders, given with everything beneath them.'''
         favorites = await self.favorite_folders.among(list(folders))
+        durations = await self.videos.durations({
+            _hash_of(entry)
+            for beneath in folders.values()
+            for entry in beneath
+            if entry.kind == "video" and entry.hash
+        })
         thumbs = await asyncio.to_thread(self._existing_thumbs)
         subpages = [
-            self._subdir_summary(path, folders[path], path in favorites, thumbs)
+            self._subdir_summary(path, folders[path], path in favorites, thumbs, durations)
             for path in sorted(folders, key=str.lower)
         ]
         subpages.sort(key=lambda s: not s.is_favorite)
@@ -417,7 +423,12 @@ class GalleryService:
         )
 
     def _subdir_summary(
-        self, path: str, beneath: list[GalleryEntry], is_favorite: bool, thumbs: set[str],
+        self,
+        path: str,
+        beneath: list[GalleryEntry],
+        is_favorite: bool,
+        thumbs: set[str],
+        durations: dict[str, float],
     ) -> SubdirectorySummary:
         kinds = collections.Counter(e.kind for e in beneath)
         return SubdirectorySummary(
@@ -428,6 +439,12 @@ class GalleryService:
             num_imgs=kinds["image"],
             num_other=kinds["other"],
             num_subpages=sum(e.is_folder and e.parent == path for e in beneath),
+            total_size=sum(e.size for e in beneath if not e.is_folder),
+            total_duration=sum(
+                durations.get(_hash_of(e), 0.0)
+                for e in beneath
+                if e.kind == "video"
+            ),
             subfolder_thumbs_all=[_hash_of(e) for e in beneath if e.kind == "video" and e.hash in thumbs],
             is_favorite=is_favorite,
         )

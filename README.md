@@ -129,6 +129,15 @@ with GalleryClient("http://localhost:8000") as client:
     client.add_library("/mnt/media/Shows")
 ```
 
+**Timeline view.** The third layout button of the gallery places every video by the `creation_time` in its container tags, as stored in MongoDB at indexing, and draws it as long as it lasts. Use it with **All subfolders** to see how cameras overlap; each subfolder gets a color and overlapping videos get their own lane.
+
+- **Stage:** thumbnails hang from the exact start of their video. Videos too close together form a stack; click it to zoom in until it splits, or to list its videos if they share one moment. Point at a video to see how long after the previous and before the next one it was filmed. The background is tinted by time of day.
+- **Elastic gaps** (on by default) squeezes long quiet periods and labels them with their real length. Footage is always to scale. Turn it off for a true scale everywhere.
+- **Overview:** the strip on top is always at true scale. Drag its window to move, its edges to resize, or drag across another period to zoom to it.
+- **Keys and gestures:** drag to move, pinch or Ctrl + scroll to zoom, `←` `→` to step through videos, Enter to play, `+` `-` to zoom, `0` to show everything.
+- **Times** are shown as tagged, which is UTC by the standard, and can be switched to the browser's local time. Many action cameras store their own clock time as if it were UTC; leave the switch on UTC for those.
+- **Videos without a creation time**, or with the 1904/1970 date of a camera whose clock was never set, are listed below the timeline. They are never placed by their file date.
+
 **Copying many transcripts.** The gallery copies the stored transcripts of several videos to the clipboard as one text, each below a `=== Library/folder/video.mp4 ===` heading. Choose **Select**, pick videos or folders and choose **Copy transcripts**; or use **Copy all transcripts** in a folder's menu, or **Copy transcripts** at the top of a folder's page. Folders include every video in them and their subfolders, sorted by path; selected items stay in the order they were selected. If a video has several tracks, the Whisper transcript is used, else the default track. Videos without a stored transcript are listed in the dialog. API: `POST /api/transcripts` with `{"paths": [...]}`.
 
 ### Admin

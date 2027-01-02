@@ -1,0 +1,139 @@
+/* Timeline view of the gallery. The rail, axis and time-of-day tint are drawn by timeline.js on a canvas. */
+
+body.timeline-view .gallery-section:has(> #videosGallery, > #clipsGallery),
+body.timeline-view #sortSelect,
+body.timeline-view #shuffleBtn,
+body.timeline-view #overlayToggleBtn { display: none; }
+
+.timeline { margin-bottom: var(--s-6); }
+
+/* The timeline gains from every pixel of width. */
+body.timeline-view .page { max-width: none; }
+
+.tl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-3); }
+.tl-summary { display: flex; flex: 1 1 260px; flex-direction: column; min-width: 0; font-variant-numeric: tabular-nums; }
+.tl-summary strong { min-height: 1.4em; font-size: 16px; font-weight: 600; line-height: 1.4; }
+.tl-summary span { min-height: 1.5em; color: var(--text-2); font-size: 13px; }
+.tl-bar .view-btn:disabled { opacity: 0.35; cursor: default; }
+
+.tl-legend { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-2); margin-bottom: var(--s-3); }
+.tl-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 28px;
+    padding: 0 10px;
+    color: var(--text-2);
+    font: 500 12px/1 var(--font);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-pill);
+    cursor: pointer;
+}
+.tl-chip:hover { color: var(--text); border-color: var(--border-strong); }
+.tl-chip[aria-pressed="true"] { color: var(--text); border-color: var(--tl-color); }
+.tl-chip i { width: 9px; height: 9px; background: var(--tl-color); border-radius: 3px; }
+.tl-chip span { color: var(--text-3); }
+
+.tl-frame { overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+.tl-overview { display: block; width: 100%; height: 64px; background: var(--bg); border-bottom: 1px solid var(--border); touch-action: pan-y; }
+.tl-stage { position: relative; overflow: hidden; cursor: grab; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+.tl-stage:focus-visible { outline-offset: -2px; }
+.tl-stage.tl-dragging { cursor: grabbing; }
+.tl-stage.tl-dragging .tl-card { pointer-events: none; }
+.tl-stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tl-cards { position: absolute; inset: 0; pointer-events: none; }
+.tl-readout {
+    min-height: 37px;
+    padding: var(--s-2) var(--s-4);
+    color: var(--text-2);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    border-top: 1px solid var(--border);
+}
+
+.tl-card {
+    --tl-edge: var(--tl-color);
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    width: var(--tl-card-w);
+    height: var(--tl-card-h);
+    overflow: hidden;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-left: 2px solid var(--tl-edge);
+    border-radius: 0 var(--r-md) var(--r-md) 0;
+    box-shadow: var(--shadow-md);
+    cursor: pointer;
+    pointer-events: auto;
+    transition: opacity 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+/* A stack shows the edges of the cards beneath it. */
+.tl-card.tl-stack { box-shadow: 4px 4px 0 -1px var(--surface-3), 4px 4px 0 0 var(--border-strong), 8px 8px 0 -1px var(--surface-2), 8px 8px 0 0 var(--border-strong); }
+.tl-card.tl-lit, .tl-card:hover { z-index: 2; border-color: var(--tl-color); }
+.tl-card.tl-dim { opacity: 0.22; }
+.tl-card.tl-selected { border-color: var(--accent-text); outline: 2px solid var(--accent-text); }
+.tl-card.tl-part { outline: 2px dashed var(--accent-text); }
+
+.tl-thumb { position: relative; display: grid; flex: 1; place-items: center; min-height: 0; overflow: hidden; color: var(--text-3); background: var(--surface-3); }
+.tl-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tl-badge {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    padding: 2px 6px;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background: rgba(8, 10, 15, 0.78);
+    border-radius: 5px;
+}
+.tl-stack .tl-badge { background: var(--accent); }
+.tl-star, .tl-check { position: absolute; top: 6px; left: 6px; display: none !important; font-size: 12px; }
+.tl-fav .tl-star { display: block !important; color: var(--favorite); filter: drop-shadow(0 1px 2px #000); }
+.tl-selected .tl-star { display: none !important; }
+.tl-selected .tl-check { display: grid !important; place-items: center; width: 22px; height: 22px; color: #fff; background: var(--accent); border-radius: 50%; }
+
+.tl-caption { display: flex; flex: none; flex-direction: column; height: 42px; padding: 4px 8px; line-height: 17px; }
+.tl-caption > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-caption b { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tl-caption span { padding-right: 24px; color: var(--text-2); font-size: 11px; }
+.tl-menu {
+    position: absolute;
+    right: 4px;
+    bottom: 1px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    color: var(--text-2);
+    background: transparent;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+}
+.tl-menu:hover { color: #fff; background: var(--accent); }
+
+.tl-empty, .tl-none .tl-frame, .tl-none .tl-bar, .tl-none .tl-legend { display: none; }
+.tl-none .tl-empty { display: block; }
+body:has(#noResults:not([hidden])) .tl-empty { display: none; }
+.tl-empty p + p { margin-top: var(--s-3); }
+
+.tl-undated { margin-top: var(--s-5); }
+.tl-undated .section-title { margin-bottom: var(--s-1); }
+.tl-undated > p { margin-bottom: var(--s-3); color: var(--text-2); font-size: 13px; }
+.tl-strip { display: flex; gap: var(--s-3); padding: 2px 2px var(--s-3); overflow-x: auto; }
+.tl-card.tl-static { position: relative; flex: none; box-shadow: none; }
+.tl-dialog { width: min(860px, calc(100vw - 32px)); }
+.tl-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s-3); max-height: 62vh; padding: 2px; overflow-y: auto; }
+.tl-list .tl-card { width: auto; height: 132px; }
+
+@media (max-width: 760px) {
+    .tl-bar .view-btn { min-width: 38px; height: 36px; }
+    .tl-readout { min-height: 56px; }
+}
+@media (prefers-reduced-motion: reduce) { .tl-card { transition: none; } }

@@ -109,6 +109,8 @@ class SubdirectorySummary(_Contract):
     num_imgs: Annotated[int, Field(description="Number of images in this subdirectory and all descendants.")]
     num_other: Annotated[int, Field(description="Number of other files in this subdirectory and all descendants.")]
     num_subpages: Annotated[int, Field(description="Number of direct child directories of this subdirectory.")]
+    total_size: Annotated[int, Field(description="Combined size in bytes of every file in this subdirectory and all descendants.")]
+    total_duration: Annotated[float, Field(description="Combined duration in seconds of every indexed video in this subdirectory and all descendants.")]
     subfolder_thumbs_all: Annotated[list[str], Field(description="Video hashes, recursively under this subdirectory, that have a thumbnail.")]
     is_favorite: Annotated[bool, Field(description="Whether the folder is starred.")] = False
 

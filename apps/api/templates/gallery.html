@@ -16,6 +16,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="/static/ui.css" rel="stylesheet">
     <link href="/static/gallery.css" rel="stylesheet">
+    <link href="/static/timeline.css" rel="stylesheet">
     <link href="/static/video_seek.css" rel="stylesheet">
 </head>
 <body>
@@ -150,6 +151,9 @@
                 <button type="button" class="view-btn" data-mode="list" aria-pressed="false" onclick="setViewMode('list')" title="List view">
                     <i class="fas fa-list" aria-hidden="true"></i><span class="visually-hidden">List view</span>
                 </button>
+                <button type="button" class="view-btn" data-mode="timeline" aria-pressed="false" onclick="setViewMode('timeline')" title="Timeline view: videos placed by when they were filmed">
+                    <i class="fas fa-timeline" aria-hidden="true"></i><span class="visually-hidden">Timeline view</span>
+                </button>
             </div>
         </div>
 
@@ -172,6 +176,8 @@
             </div>
         {% endif %}
 
+        <section class="timeline" id="timelineView" aria-label="Timeline" hidden></section>
+
         <!-- Folders Section -->
         {% if subpages|length > 0 %}
             <div class="gallery-section fade-in">
@@ -180,7 +186,7 @@
                 </h2>
                 <div class="gallery" id="foldersGallery">
                     {% for cp in subpages %}
-                        <div class="thumbnail" data-type="folder" data-path="{{ cp.page_path_rel }}" data-favorite="{{ 'true' if cp.is_favorite else 'false' }}" data-name="{{cp.name|lower}}">
+                        <div class="thumbnail" data-type="folder" data-path="{{ cp.page_path_rel }}" data-favorite="{{ 'true' if cp.is_favorite else 'false' }}" data-name="{{cp.name|lower}}" data-total-duration="{{ cp.total_duration }}" data-total-size="{{ cp.total_size }}">
                             <a href='/page/{{ cp.page_path_rel | urlencode }}' style="text-decoration: none; color: inherit;">
                                 <div class="thumbnail-image-wrapper">
                                     <div class="thumbnail-info-popover">
@@ -437,14 +443,20 @@
                             </button>
 
                             <select id="speedSelect" class="speed-control" aria-label="Playback speed">
-                                <option value="0.125">0.125×</option>
-                                <option value="0.25">0.25×</option>
-                                <option value="0.5">0.5×</option>
+                                <option value="0.015625">1/64×</option>
+                                <option value="0.03125">1/32×</option>
+                                <option value="0.0625">1/16×</option>
+                                <option value="0.125">1/8×</option>
+                                <option value="0.25">1/4×</option>
+                                <option value="0.5">1/2×</option>
                                 <option value="1" selected>1×</option>
                                 <option value="1.5">1.5×</option>
                                 <option value="2">2×</option>
+                                <option value="3">3×</option>
                                 <option value="4">4×</option>
+                                <option value="5">5×</option>
                                 <option value="8">8×</option>
+                                <option value="10">10×</option>
                             </select>
                             <button type="button" class="nav-btn" id="playPauseBtn" onclick="toggleVideoPlayback()" title="Pause" aria-label="Pause">
                                 <i class="fas fa-pause" aria-hidden="true"></i>
@@ -679,6 +691,7 @@
     <script src="/static/video_seek.js"></script>
     <script src="/static/playlistdialog.js"></script>
     <script src="/static/projectdialog.js"></script>
+    <script src="/static/timeline.js"></script>
     <script>
         // Subfolder thumbnails data
         const subfolderThumbs = {
@@ -716,8 +729,15 @@
         const shufflePlayed = new Set();
         let currentViewMode = 'grid';
 
+        const CARD_SIZES = {
+            grid: { key: 'gridCardSize', initial: '220' },
+            list: { key: 'listCardSize', initial: '220' },
+            timeline: { key: 'timelineCardSize', initial: '170' },
+        };
+
         // View Mode Toggle
         function setViewMode(mode) {
+            if (!CARD_SIZES[mode]) mode = 'grid';
             currentViewMode = mode;
             localStorage.setItem('viewMode', mode);
 
@@ -739,12 +759,13 @@
             });
 
             // Restore/apply slider value for the active view mode
-            const savedSize = localStorage.getItem(mode === 'list' ? 'listCardSize' : 'gridCardSize') || '220';
+            const savedSize = localStorage.getItem(CARD_SIZES[mode].key) || CARD_SIZES[mode].initial;
             const slider = document.getElementById('cardSizeSlider');
             if (slider) {
                 slider.value = savedSize;
             }
             updateCardSize(savedSize);
+            Timeline.setActive(mode === 'timeline');
         }
 
         // Toggle Card Overlays (names, info button, duration)
@@ -764,7 +785,10 @@
         // Update Card Size
         function updateCardSize(value) {
             const numValue = parseFloat(value);
-            if (currentViewMode === 'list') {
+            if (currentViewMode === 'timeline') {
+                localStorage.setItem('timelineCardSize', numValue);
+                Timeline.setCardSize(numValue);
+            } else if (currentViewMode === 'list') {
                 localStorage.setItem('listCardSize', numValue);
                 const listWidth = Math.floor(numValue * 0.45);
                 const listHeight = Math.floor(numValue * 0.3);
@@ -796,6 +820,7 @@
 
             const noResults = document.getElementById('noResults');
             if (noResults) noResults.hidden = anyVisible || !document.querySelector('.gallery-section');
+            Timeline.fit();
             updateSelectBar();
         }
 
@@ -813,15 +838,15 @@
                 const nameOrder = (a.dataset.name || '').localeCompare(b.dataset.name || '');
                 const pathOrder = (a.dataset.path || '').localeCompare(b.dataset.path || '');
                 if (sortValue.startsWith('duration')) {
-                    const aDuration = Number.parseFloat(a.dataset.videoDuration);
-                    const bDuration = Number.parseFloat(b.dataset.videoDuration);
+                    const aDuration = Number.parseFloat(a.dataset.totalDuration ?? a.dataset.videoDuration);
+                    const bDuration = Number.parseFloat(b.dataset.totalDuration ?? b.dataset.videoDuration);
                     if (!Number.isFinite(aDuration) || !Number.isFinite(bDuration)) return nameOrder || pathOrder;
                     return (sortValue === 'duration-asc' ? aDuration - bDuration : bDuration - aDuration)
                         || nameOrder || pathOrder;
                 }
                 if (sortValue.startsWith('size')) {
-                    const aSize = Number.parseFloat(a.dataset.videoSize);
-                    const bSize = Number.parseFloat(b.dataset.videoSize);
+                    const aSize = Number.parseFloat(a.dataset.totalSize ?? a.dataset.videoSize);
+                    const bSize = Number.parseFloat(b.dataset.totalSize ?? b.dataset.videoSize);
                     if (!Number.isFinite(aSize) || !Number.isFinite(bSize)) return nameOrder || pathOrder;
                     return (sortValue === 'size-asc' ? aSize - bSize : bSize - aSize) || nameOrder || pathOrder;
                 }
@@ -2298,6 +2323,7 @@
                 shufflePlayed.clear();
             }
             currentThumbnail = thumbnailElement;
+            Timeline.reveal(thumbnailElement);
             lastWatchSave = 0;
             currentContentMetadata = null;
             renderPlayerChapters(null);
@@ -2405,7 +2431,9 @@
         }
 
         function nextVideoThumbnail(direction) {
-            const videos = Array.from(document.querySelectorAll('.thumbnail[data-video-src]'));
+            const videos = currentViewMode === 'timeline'
+                ? Timeline.order()
+                : Array.from(document.querySelectorAll('.thumbnail[data-video-src]'));
             const currentIndex = videos.indexOf(currentThumbnail);
             if (!videos.length || currentIndex < 0) return null;
             if (direction > 0 && playbackMode === 'next' && shuffleNext && videos.length > 1) {
@@ -2500,35 +2528,24 @@
             } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
                 const video = document.getElementById('videoElement');
                 const speedSelect = document.getElementById('speedSelect');
+                const speeds = Array.from(speedSelect.options, option => Number(option.value));
                 const currentSpeed = video.playbackRate;
-                let newSpeed;
+                let index = speeds.findIndex(speed => Math.abs(speed - currentSpeed) < 1e-9);
+                const direction = e.key === "ArrowUp" ? 1 : -1;
 
-                if (e.key === "ArrowUp") {
-                    newSpeed = Math.min(currentSpeed + 0.25, 4);
+                if (index >= 0) {
+                    index = Math.max(0, Math.min(speeds.length - 1, index + direction));
+                } else if (direction > 0) {
+                    index = speeds.findIndex(speed => speed > currentSpeed);
+                    if (index < 0) index = speeds.length - 1;
                 } else {
-                    newSpeed = Math.max(currentSpeed - 0.25, 0.25);
+                    index = speeds.length - 1;
+                    while (index >= 0 && speeds[index] >= currentSpeed) index--;
+                    if (index < 0) index = 0;
                 }
 
-                video.playbackRate = newSpeed;
-                
-                // Update speed selector
-                let optionFound = false;
-                for (let option of speedSelect.options) {
-                    if (parseFloat(option.value) === newSpeed) {
-                        option.selected = true;
-                        optionFound = true;
-                        break;
-                    }
-                }
-
-                if (!optionFound) {
-                    let newOption = new Option(newSpeed.toFixed(2) + '×', newSpeed, true, true);
-                    speedSelect.add(newOption);
-                    // Sort options
-                    Array.from(speedSelect.options)
-                        .sort((a, b) => parseFloat(a.value) - parseFloat(b.value))
-                        .forEach(option => speedSelect.add(option));
-                }
+                speedSelect.selectedIndex = index;
+                video.defaultPlaybackRate = video.playbackRate = speeds[index];
                 e.preventDefault();
             } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
                 navigateVideo(e.key === "ArrowLeft" ? -1 : 1);
@@ -2544,7 +2561,7 @@
         video.addEventListener('pause', renderVideoPlayPause);
         video.addEventListener('ended', renderVideoPlayPause);
         document.getElementById('speedSelect').addEventListener('change', e => {
-            video.playbackRate = parseFloat(e.target.value);
+            video.defaultPlaybackRate = video.playbackRate = Number(e.target.value);
         });
 
         // Click video to toggle play/pause (no navigation)
@@ -2681,7 +2698,21 @@
             document.documentElement.style.setProperty('--list-thumb-width', `${Math.floor(parseFloat(savedListSize) * 0.45)}px`);
             document.documentElement.style.setProperty('--list-thumb-height', `${Math.floor(parseFloat(savedListSize) * 0.3)}px`);
 
-            // Restore saved view mode (grid or list)
+            const flattenButton = document.getElementById('flattenToggleBtn');
+            Timeline.init({
+                root: document.getElementById('timelineView'),
+                folder: galleryPath,
+                cards: selectableVideos,
+                isSearching: () => document.getElementById('searchInput').value.trim() !== '',
+                isSelecting: () => selectMode,
+                isSelected: card => selectedCards.has(card),
+                onSelect: (cards, on) => { cards.forEach(card => setCardSelected(card, on)); updateSelectBar(); },
+                onPlay: openPlayer,
+                onMenu: showCardMenu,
+                onIncludeSubfolders: flattenButton && !galleryFlattened ? toggleFlattenedView : null,
+            });
+
+            // Restore saved view mode
             const savedViewMode = localStorage.getItem('viewMode') || 'grid';
             setViewMode(savedViewMode);
 
